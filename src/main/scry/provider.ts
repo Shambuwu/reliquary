@@ -219,6 +219,8 @@ export class Sts2ScryProvider {
   private skipRecommendationRequestedFor = ''
   private skipRecommendationResultFor = ''
   private skipRecommendationInFlight = ''
+  private skipRecommendationPairAdviceFor = ''
+  private skipRecommendationRetryAt = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
   private adviceInFlight = new Set<string>()
@@ -836,9 +838,6 @@ export class Sts2ScryProvider {
     }
   }
 
-  private skipRecommendationPairAdviceFor = ''
-  private skipRecommendationRetryAt = 0
-
   private requestSkipRecommendation(
     key: string,
     offered: string[],
@@ -856,9 +855,13 @@ export class Sts2ScryProvider {
       this.skipRecommendationRequestedFor === key &&
       (!hasPairAdvice || resultAlreadyUsesPairAdvice)
     ) return
-    // Retry an unavailable coach occasionally, but let newly-arrived pairwise
-    // evidence bypass the timer because it can still produce a valid answer.
-    if (!hasPairAdvice && Date.now() < this.skipRecommendationRetryAt) return
+    // Retry unavailable results after a short cooldown. Newly arrived pairwise
+    // evidence may bypass a coach-only failure, but the same failed evidence set
+    // must not be retried on every 150 ms reader poll.
+    if (
+      Date.now() < this.skipRecommendationRetryAt &&
+      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
+    ) return
 
     this.skipRecommendationRequestedFor = key
     this.skipRecommendationInFlight = key
@@ -871,7 +874,7 @@ export class Sts2ScryProvider {
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = result
       this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
-      this.skipRecommendationRequestedFor = result || hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = result ? key : ''
       this.skipRecommendationRetryAt = result ? 0 : Date.now() + 15_000
       this.lastLayout = ''
       if (result) {
@@ -893,7 +896,7 @@ export class Sts2ScryProvider {
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = null
       this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
-      this.skipRecommendationRequestedFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = ''
       this.skipRecommendationRetryAt = Date.now() + 15_000
       this.lastLayout = ''
       console.warn('[codex-provider] skip recommendation failed', err)
