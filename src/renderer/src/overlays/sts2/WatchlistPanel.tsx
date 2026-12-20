@@ -40,7 +40,7 @@ export function WatchlistPanel({
       </Header>
       {!collapsed ? (
         <>
-          <Subhead>{pending ? 'Updating from winning runs…' : 'Based on similar winning decks'}</Subhead>
+          <Subhead>{pending ? 'Updating deck intelligence…' : 'Deck-conditioned synergy and winner support'}</Subhead>
           <List>
             {items.map((item, index) => {
               const info = cardData?.[item.id]
@@ -61,7 +61,7 @@ export function WatchlistPanel({
                     aria-hidden="true"
                   />
                   <Name>{item.name}</Name>
-                  <Score>{item.score}%</Score>
+                  <Score>{item.scoreType === 'synergy' ? item.score : `${item.score}%`}</Score>
                 </Item>
               )
             })}
@@ -70,10 +70,10 @@ export function WatchlistPanel({
             <Detail>
               <DetailTop>
                 <DetailName>{active.name}</DetailName>
-                <DetailScore>{active.score}%</DetailScore>
+                <DetailScore>{active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}</DetailScore>
               </DetailTop>
               <Reason>{active.reason}</Reason>
-              <Footnote>Share of the nearest winning decks carrying this card</Footnote>
+              <Footnote>{active.scoreType === 'synergy' ? 'Index from combined draft lift. 50 = neutral, 100 = 2× baseline pick rate.' : 'Share of the nearest winning decks carrying this card.'}</Footnote>
             </Detail>
           ) : (
             <Hint>Hover a card to see why it is recommended</Hint>
