@@ -5,7 +5,7 @@ import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
-import type { CodexStatus } from '@shared/types'
+import type { CodexStatus, Sts2ChoiceBadgeStats } from '@shared/types'
 import type { RawItem } from '../scry/readers'
 
 /**
@@ -316,8 +316,9 @@ export class CodexClient {
    * cards, relics and potions are all primed with metrics, and event/ancient
    * choices resolve through whichever table owns their id.
    */
-  contextStats(item: RawItem): {
+  contextStats(item: RawItem, actIndex = 0, source = ''): {
     rows: Array<[string, string]>
+    badge: Sts2ChoiceBadgeStats | null
     tier: string | null
     score: number | null
     confidence: 'high' | 'med' | 'low'
@@ -335,6 +336,7 @@ export class CodexClient {
     if (item.cost != null) rows.push(['Cost', `${item.cost}g`])
     const unknown = {
       rows,
+      badge: null,
       tier: null,
       score: null,
       confidence: 'low',
@@ -445,17 +447,45 @@ export class CodexClient {
     }
     this.idsResolved.add(id)
 
-    // Every rated row carries tier/score/win-rate/picks. Elo and pick rate are
-    // card-only in the data, so they are conditional rather than assumed — a
-    // relic showing "Elo 0" would be a fabricated rating, not a missing one.
+    // Shop shelves have their own offered/bought denominator and buyer outcomes.
+    // Never substitute general relic/card pick rate for a shop buy rate.
+    const shop = source === 'merchant' ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
+    const pickRate = shop?.buy_rate ?? (
+      hitKind === 'cards'
+        ? (m.pick_rate_by_act[actIndex] ?? m.pick_rate)
+        : m.pick_rate
+    )
+    const runWinDelta = shop ? shop.lift ?? null : m.lift
+    const winRate = shop?.win_rate ?? m.win_rate
+    const sample = shop?.seen ?? m.picks
+    const pickLabel = source === 'merchant' ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
+    const sampleLabel = source === 'merchant' ? 'Shelf appearances' : 'Picks'
+
+    // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
     if (m.elo != null) rows.push(['Elo', m.elo.toFixed(0)])
-    rows.push(['Win rate', `${m.win_rate.toFixed(0)}%`])
-    if (m.pick_rate != null) rows.push(['Pick rate', `${m.pick_rate.toFixed(0)}%`])
-    rows.push(['Sample', fmtCount(m.picks)])
+    rows.push(['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`])
+    if (pickRate != null) rows.push([source === 'merchant' ? 'Buy rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
+    if (runWinDelta != null) rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
+    rows.push([sampleLabel, fmtCount(sample)])
+
+    const badge: Sts2ChoiceBadgeStats = {
+      score: Number.isFinite(m.score) ? m.score : null,
+      tier: m.tier ?? null,
+      pickRate: pickRate ?? null,
+      // Spire Codex does not publish an act-win-rate delta. Keep this empty
+      // rather than relabeling per-act pick rate or all-run lift as Act WR.
+      actWinDelta: null,
+      runWinDelta: runWinDelta ?? null,
+      winRate: winRate ?? null,
+      sample: sample ?? null,
+      pickLabel,
+      sampleLabel
+    }
 
     return {
       rows,
+      badge,
       tier: m.tier,
       score: m.score,
       confidence: confidenceFor(m.picks),
