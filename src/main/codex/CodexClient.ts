@@ -426,9 +426,7 @@ export class CodexClient {
         .map((item: any) => ({
           id: item.id,
           name: typeof item.name === 'string' ? item.name : prettify(item.id),
-          score: typeof item.share === 'number' ? Math.round(item.share * 100) :
-            typeof item.support === 'number' ? Math.round(item.support * 100) :
-            typeof item.frequency === 'number' ? Math.round(item.frequency * 100) : 0,
+          score: typeof item.support === 'number' ? Math.round(item.support) : 0,
           reason: 'Appears in nearby winning decks that share your current build.'
         }))
         .slice(0, limit)
