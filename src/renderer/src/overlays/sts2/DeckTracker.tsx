@@ -34,15 +34,16 @@ export function DeckTracker({
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const collapsedRef = useRef<HTMLButtonElement>(null)
   const nav = useDraggableNav('sts2.deckTracker.topPct', 15)
 
   useLayoutEffect(() => {
     if (!onBoundsChange) return
-    const element = containerRef.current
-    // A hidden tracker occupies no screen area. Clear the saved obstruction so
-    // Run Intelligence returns to its normal anchor instead of staying below
-    // the monitor's old, now-invisible bottom edge.
-    if (hidden || !element) {
+    // When collapsed, the small reopen tab is the only remaining obstruction.
+    // Report its real bottom edge so Run Intelligence sits just below that tab,
+    // rather than keeping the old full-panel offset or overlapping the handle.
+    const element = hidden ? collapsedRef.current : containerRef.current
+    if (!element) {
       onBoundsChange(null)
       return
     }
@@ -72,6 +73,7 @@ export function DeckTracker({
   if (hidden) {
     return (
       <CollapsedHandle
+        ref={collapsedRef}
         className="interactive"
         style={{ top: `${nav.topPct}%` }}
         onMouseEnter={() => {
