@@ -168,7 +168,7 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
     : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
   const title = stats.smithing
     ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
-    : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
+    : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act WR unavailable (Codex does not publish per-act card win impact) · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
 
   const emblem = (
     <BadgeEmblem>
@@ -203,7 +203,7 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
             <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
           </MetricCell>
           <MetricCell>
-            <MetricLabel>Act</MetricLabel>
+            <MetricLabel>Act WR</MetricLabel>
             <MetricValue $tone="muted">—</MetricValue>
           </MetricCell>
           <MetricCell>
