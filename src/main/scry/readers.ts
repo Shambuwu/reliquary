@@ -453,7 +453,7 @@ export interface RawVisibleItems {
    *                (NOT additive — must not get "add to your deck" advice)
    * merchant     — shop stock · ancient — ancient event choices
    */
-  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event'
+  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire'
   items: RawItem[]
 }
 
