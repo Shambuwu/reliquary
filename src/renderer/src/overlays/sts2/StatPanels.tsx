@@ -44,10 +44,11 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!stats) return null
   const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
+  const left = Math.max(0, (panel.x - panel.w / 2) * 100)
   const top = Math.min(99, (panel.y + panel.h / 2) * 100)
   return (
     <BadgeAnchor
-      style={{ left: `${panel.x * 100}%`, top: `${top}%` }}
+      style={{ left: `${left}%`, top: `${top}%` }}
       aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
       title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
@@ -386,7 +387,7 @@ const BadgeAnchor = styled.div`
   display: flex;
   align-items: center;
   gap: 5px;
-  transform: translate(-50%, 0);
+  transform: translate(-12px, -50%);
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 55%));
