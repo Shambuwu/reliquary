@@ -146,7 +146,6 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const hasData = stats.smithing || stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
 
-  const cardLeft = (panel.x - panel.w / 2) * 100
   const cardBottom = (panel.y + panel.h / 2) * 100
   // The shield is pinned to the card's upper-right area. Its size follows the
   // live hitbox so large reward cards and compact grid cards get proportional
@@ -154,7 +153,8 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const shieldLeft = (panel.x - panel.w / 2 + panel.w * 0.88) * 100
   const shieldTop = (panel.y - panel.h / 2 + panel.h * 0.045) * 100
   const shieldScale = Math.max(0.68, Math.min(1.08, panel.w / 0.13))
-  const left = Math.max(0.5, Math.min(98, cardLeft))
+  // Centre the compact metric strip on the live card hitbox, not its left edge.
+  const metricsCenter = panel.x * 100
   const top = `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
   const heat = heatFor(stats.score)
   const label = stats.smithing
@@ -223,7 +223,7 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
         >
           {emblem}
         </CardShieldAnchor>
-        <CardMetricsAnchor style={{ left: `${left}%`, top }}>
+        <CardMetricsAnchor style={{ left: `${metricsCenter}%`, top }}>
           {metrics}
         </CardMetricsAnchor>
       </>
@@ -922,6 +922,7 @@ const CardMetricsAnchor = styled.div`
   z-index: 20;
   display: flex;
   align-items: center;
+  transform: translateX(-50%);
   transition: left 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
     top 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
   pointer-events: none;
