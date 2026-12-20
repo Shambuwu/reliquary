@@ -192,6 +192,8 @@ export interface Sts2StatPanel {
   isHovered: boolean
   header: string
   rows: Array<[string, string]>
+  /** Gold remaining after purchasing the hovered shop item, when known. */
+  remainingGold?: number | null
   /** Always-visible compact score / pick / act / run badge for this option. */
   badge?: Sts2ChoiceBadgeStats | null
   // ── Spire Codex enrichment (all optional; absent on stub/no-data paths) ──
