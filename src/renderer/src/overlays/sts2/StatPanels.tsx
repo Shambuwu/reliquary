@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import styled, { keyframes } from 'styled-components'
-import type { Sts2LayoutState, Sts2Rect, Sts2StatPanel } from '@shared/types'
+import type { Sts2LayoutState, Sts2Rect, Sts2SkipRecommendation, Sts2StatPanel } from '@shared/types'
 // The A–F palette is shared with the Codex tab, which grades the same cards —
 // two copies would eventually disagree about what a "B" looks like.
 import { TIER_COLORS } from '../../codex/tiers'
@@ -10,30 +10,469 @@ import { TIER_COLORS } from '../../codex/tiers'
  *
  * These "hover tips" are anchored to the card/relic/potion/choice slots the scry
  * provider locates in live game memory: each panel's x/y is a fractional screen
- * position computed from the item's on-screen control (layoutState). Only the
- * stat rows themselves are placeholder analytics. Uses the original HoverTip
- * styling (border-image webp frame, Kreon, gold headers).
+ * position computed from the item's on-screen control (layoutState). Community
+ * metrics and deck-conditioned advice are rendered from the Codex snapshot.
+ * Uses the original HoverTip styling (border-image webp frame, Kreon, gold headers).
  */
 
 export function StatPanels({
   panels,
-  gameTips
+  gameTips,
+  shopGold,
+  skipRecommendation,
+  skipRecommendationPending = false,
+  showHoverPanels = true
 }: {
   panels: Sts2StatPanel[]
   gameTips?: Sts2LayoutState['gameTips']
+  shopGold?: number | null
+  skipRecommendation?: Sts2SkipRecommendation | null
+  skipRecommendationPending?: boolean
+  showHoverPanels?: boolean
 }): JSX.Element {
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
   // one panel is on screen at a time instead of every item's tip overlapping.
-  const visible = panels.filter((p) => p.isHovered)
+  const visible = showHoverPanels ? panels.filter((p) => p.isHovered) : []
   const obstacles = gameTips ? [...gameTips.text, ...gameTips.card] : []
+  const skipPanel = panels.find((panel) => panel.id?.toUpperCase() === 'SKIP') ?? null
   return (
     <>
+      {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
+      {skipPanel ? (
+        <SkipRecommendationBadge
+          panel={skipPanel}
+          recommendation={skipRecommendation ?? null}
+          pending={skipRecommendationPending}
+        />
+      ) : null}
+      {panels.map((panel, i) => (
+        panel.id?.toUpperCase() !== 'SKIP' && (panel.badge || panel.score != null) ? (
+          <ChoiceBadge
+            key={`badge-${panel.id ?? panel.header}-${i}`}
+            panel={panel}
+          />
+        ) : null
+      ))}
       {visible.map((panel, i) => (
         <Panel key={`${panel.header}-${i}`} panel={panel} obstacles={obstacles} />
       ))}
     </>
   )
+}
+
+function GoldIndicator({ gold }: { gold: number }): JSX.Element {
+  return (
+    <GoldAnchor aria-label={`Remaining gold: ${gold}`}>
+      <GoldCoin>G</GoldCoin>
+      <GoldLabel>Gold</GoldLabel>
+      <GoldValue>{gold.toLocaleString()}</GoldValue>
+    </GoldAnchor>
+  )
+}
+
+function SkipRecommendationBadge({
+  panel,
+  recommendation,
+  pending
+}: {
+  panel: Sts2StatPanel
+  recommendation: Sts2SkipRecommendation | null
+  pending: boolean
+}): JSX.Element {
+  const left = Math.max(12, Math.min(88, panel.x * 100))
+  const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
+  const skipFavoured = recommendation?.decision === 'SKIP'
+  const communitySkipRate = recommendation?.communitySkipRate ?? panel.badge?.pickRate ?? null
+  const title = recommendation
+    ? `Relative skip score ${recommendation.skipScore}/100. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} This is a relative comparison score, not a probability. Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
+    : pending
+      ? 'Comparing the offered cards against the current deck and relics.'
+      : 'No deck-specific Skip estimate is available for this reward. The community skip rate is shown as context only.'
+  return (
+    <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
+      <SkipDecisionButton
+        type="button"
+        disabled
+        $skip={skipFavoured}
+        title={title}
+        aria-label={title}
+      >
+        <SkipDecisionHeading>
+          {pending ? 'COMPARING OFFER' : recommendation ? (skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD') : 'DECK SIGNAL UNAVAILABLE'}
+        </SkipDecisionHeading>
+        <SkipDecisionMetrics>
+          <SkipDecisionMetric>
+            <SkipDecisionLabel>RELATIVE SCORE</SkipDecisionLabel>
+            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}/100` : pending ? '…' : '—'}</SkipDecisionValue>
+          </SkipDecisionMetric>
+          <SkipDecisionDivider />
+          <SkipDecisionMetric>
+            <SkipDecisionLabel>ARCHETYPE RUN WR</SkipDecisionLabel>
+            <SkipDecisionValue>{recommendation?.runWinRate == null ? '—' : `${recommendation.runWinRate.toFixed(1)}%`}</SkipDecisionValue>
+          </SkipDecisionMetric>
+        </SkipDecisionMetrics>
+        {recommendation ? (
+          <SkipDecisionBest>
+            Best offer: {recommendation.bestCardName} · {recommendation.bestCardScore}
+            {communitySkipRate == null ? '' : ` · Community skip ${communitySkipRate.toFixed(1)}%`}
+          </SkipDecisionBest>
+        ) : (
+          <SkipDecisionBest>
+            {communitySkipRate == null ? 'Deck-specific estimate unavailable' : `Community skip ${communitySkipRate.toFixed(1)}% · historical frequency, not advice`}
+          </SkipDecisionBest>
+        )}
+      </SkipDecisionButton>
+    </SkipDecisionAnchor>
+  )
+}
+function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
+  // Normally the provider supplies the full Codex badge payload. Keep a safe
+  // fallback so a known panel with a score cannot silently lose its shield if
+  // optional pick-rate metadata is absent on a newer catalog/game build.
+  const stats = panel.badge ?? (
+    panel.score == null
+      ? null
+      : {
+          score: panel.score,
+          tier: panel.tier ?? null,
+          pickRate: null,
+          actWinDelta: null,
+          runWinDelta: null,
+          winRate: null,
+          sample: null,
+          pickLabel: 'Pick' as const,
+          sampleLabel: 'Offers',
+          smithing: false,
+          smithElo: null,
+          smithPicks: null
+        }
+  )
+  if (!stats) return null
+  const hasData = stats.smithing || stats.score != null || stats.pickRate != null || stats.runWinDelta != null
+  if (!hasData) return null
+
+  const cardBottom = (panel.y + panel.h / 2) * 100
+  // The shield is pinned to the card's upper-right area. Its size follows the
+  // live hitbox so large reward cards and compact grid cards get proportional
+  // marks without making the shield unreadably small.
+  const shieldLeft = (panel.x - panel.w / 2 + panel.w * 0.88) * 100
+  const shieldTop = (panel.y - panel.h / 2 + panel.h * 0.045) * 100
+  const shieldScale = Math.max(0.68, Math.min(1.08, panel.w / 0.13))
+  // Centre the compact metric strip on the live card hitbox, not its left edge.
+  const metricsCenter = panel.x * 100
+  const top = `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
+  const heat = heatFor(stats.score)
+  const label = stats.smithing
+    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
+    : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
+  const title = stats.smithing
+    ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
+    : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act WR unavailable (Codex does not publish per-act card win impact) · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
+
+  const emblem = (
+    <BadgeEmblem>
+      <ShieldArtwork score={stats.score} />
+      {stats.score != null && Math.round(stats.score) > 0 ? (
+        <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
+      ) : null}
+      <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
+    </BadgeEmblem>
+  )
+  const metrics = (
+    <MetricStrip $heat={heat}>
+      {stats.smithing ? (
+        <>
+          <MetricCell>
+            <MetricLabel>Smith Elo</MetricLabel>
+            <MetricValue>{stats.smithElo == null ? '—' : Math.round(stats.smithElo).toString()}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Picks</MetricLabel>
+            <MetricValue>{stats.smithPicks == null ? '—' : stats.smithPicks.toLocaleString()}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Upgrade WR</MetricLabel>
+            <MetricValue $tone={toneFor(stats.winRate)}>{formatPercent(stats.winRate)}</MetricValue>
+          </MetricCell>
+        </>
+      ) : (
+        <>
+          <MetricCell>
+            <MetricLabel>{stats.pickLabel}</MetricLabel>
+            <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Act WR</MetricLabel>
+            <MetricValue $tone="muted">—</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Run</MetricLabel>
+            <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
+          </MetricCell>
+        </>
+      )}
+    </MetricStrip>
+  )
+
+  if (panel.isCard) {
+    return (
+      <>
+        <CardShieldAnchor
+          style={{
+            left: `${Math.max(0.5, Math.min(99, shieldLeft))}%`,
+            top: `${Math.max(1, Math.min(98, shieldTop))}%`,
+            transform: `translate(-50%, 0) scale(${shieldScale})`
+          }}
+          aria-label={label}
+          title={title}
+        >
+          {emblem}
+        </CardShieldAnchor>
+        <CardMetricsAnchor style={{ left: `${metricsCenter}%`, top }}>
+          {metrics}
+        </CardMetricsAnchor>
+      </>
+    )
+  }
+
+  return (
+    <BadgeAnchor
+      $card={false}
+      style={{ left: `${Math.max(8, Math.min(92, panel.x * 100))}%`, top: `${Math.max(4, Math.min(90, cardBottom))}%` }}
+      aria-label={label}
+      title={title}
+    >
+      {emblem}
+      {metrics}
+    </BadgeAnchor>
+  )
+}
+
+type BadgeHeat = 'muted' | 'dull' | 'warm' | 'hot' | 'fire'
+
+const BADGE_HEAT: Record<
+  BadgeHeat,
+  { strip: string; stripBorder: string }
+> = {
+  muted: {
+    strip: 'linear-gradient(180deg, #343b43 0%, #171d25 100%)',
+    stripBorder: 'rgba(177, 190, 201, 0.34)'
+  },
+  dull: {
+    strip: 'linear-gradient(180deg, #354755 0%, #17232d 100%)',
+    stripBorder: 'rgba(127, 174, 193, 0.4)'
+  },
+  warm: {
+    strip: 'linear-gradient(180deg, #264d53 0%, #14292f 100%)',
+    stripBorder: 'rgba(113, 207, 204, 0.42)'
+  },
+  hot: {
+    strip: 'linear-gradient(180deg, #5c522d 0%, #29251b 100%)',
+    stripBorder: 'rgba(235, 206, 116, 0.48)'
+  },
+  fire: {
+    strip: 'linear-gradient(180deg, #743821 0%, #351b19 100%)',
+    stripBorder: 'rgba(255, 150, 83, 0.58)'
+  }
+}
+
+interface ShieldStop {
+  score: number
+  rim: string
+  highlight: string
+  top: string
+  bottom: string
+  faceTop: string
+  faceBottom: string
+  glow: string
+}
+
+/** The reference badge evolves from cold steel through cyan, gold and flame. */
+const SHIELD_STOPS: ShieldStop[] = [
+  { score: 0, rim: '#60666c', highlight: '#b8bec2', top: '#515961', bottom: '#242b34', faceTop: '#35404a', faceBottom: '#111821', glow: '#9daab3' },
+  { score: 20, rim: '#617b91', highlight: '#c4d2dc', top: '#4d6174', bottom: '#1b2b3b', faceTop: '#263b4d', faceBottom: '#101b28', glow: '#8faec5' },
+  { score: 35, rim: '#4b98ad', highlight: '#c4e6e8', top: '#36778e', bottom: '#163747', faceTop: '#1d5368', faceBottom: '#102531', glow: '#66c4d4' },
+  { score: 55, rim: '#57b7b0', highlight: '#d0f0d7', top: '#398d89', bottom: '#17494b', faceTop: '#1e696b', faceBottom: '#102e35', glow: '#7bd9ce' },
+  { score: 60, rim: '#b4b96c', highlight: '#f0e8a7', top: '#85864d', bottom: '#414326', faceTop: '#505332', faceBottom: '#20251b', glow: '#d4d28a' },
+  { score: 70, rim: '#d3a34f', highlight: '#fff0bd', top: '#ae8135', bottom: '#674018', faceTop: '#765023', faceBottom: '#2c1e16', glow: '#f2c56a' },
+  { score: 80, rim: '#e68b38', highlight: '#fff0ad', top: '#c76b25', bottom: '#783016', faceTop: '#8f431f', faceBottom: '#351b17', glow: '#ff9a43' },
+  { score: 90, rim: '#ec632c', highlight: '#fff0bd', top: '#cf4d21', bottom: '#751b12', faceTop: '#9a321b', faceBottom: '#3a1412', glow: '#ff6a2b' },
+  { score: 100, rim: '#ff7b32', highlight: '#fff8d2', top: '#e45a20', bottom: '#8d150b', faceTop: '#ad3518', faceBottom: '#46100c', glow: '#ffad33' }
+]
+
+function mixHex(a: string, b: string, amount: number): string {
+  const x = Number.parseInt(a.slice(1), 16)
+  const y = Number.parseInt(b.slice(1), 16)
+  const channel = (shift: number): number =>
+    Math.round(((x >> shift) & 255) + (((y >> shift) & 255) - ((x >> shift) & 255)) * amount)
+  return `#${[channel(16), channel(8), channel(0)].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+
+function shieldPalette(score: number | null): Omit<ShieldStop, 'score'> {
+  const value = Math.max(0, Math.min(100, score ?? 0))
+  let lower = SHIELD_STOPS[0]
+  let upper = SHIELD_STOPS[SHIELD_STOPS.length - 1]
+  for (let i = 1; i < SHIELD_STOPS.length; i++) {
+    if (value <= SHIELD_STOPS[i].score) {
+      lower = SHIELD_STOPS[i - 1]
+      upper = SHIELD_STOPS[i]
+      break
+    }
+  }
+  const t = upper.score === lower.score ? 0 : (value - lower.score) / (upper.score - lower.score)
+  return {
+    rim: mixHex(lower.rim, upper.rim, t),
+    highlight: mixHex(lower.highlight, upper.highlight, t),
+    top: mixHex(lower.top, upper.top, t),
+    bottom: mixHex(lower.bottom, upper.bottom, t),
+    faceTop: mixHex(lower.faceTop, upper.faceTop, t),
+    faceBottom: mixHex(lower.faceBottom, upper.faceBottom, t),
+    glow: mixHex(lower.glow, upper.glow, t)
+  }
+}
+
+function ShieldArtwork({ score }: { score: number | null }): JSX.Element {
+  const id = `shield-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const palette = shieldPalette(score)
+  const value = score ?? 0
+  const flameLevel = value >= 80 ? Math.min(1, (value - 76) / 24) : 0
+  return (
+    <svg
+      viewBox="0 0 72 84"
+      width="46"
+      height="54"
+      aria-hidden="true"
+      focusable="false"
+      style={{ overflow: 'visible', position: 'absolute', top: 0, left: 1 }}
+    >
+      <defs>
+        <linearGradient id={`${id}-rim`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor={palette.highlight} />
+          <stop offset="0.34" stopColor={palette.rim} />
+          <stop offset="0.7" stopColor={palette.top} />
+          <stop offset="1" stopColor={palette.bottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-body`} x1="0" y1="0" x2="0.18" y2="1">
+          <stop offset="0" stopColor={palette.top} />
+          <stop offset="1" stopColor={palette.bottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-face`} x1="0" y1="0" x2="0.1" y2="1">
+          <stop offset="0" stopColor={palette.faceTop} />
+          <stop offset="1" stopColor={palette.faceBottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-flame`} x1="0" y1="0" x2="0.2" y2="1">
+          <stop offset="0" stopColor="#fff7b5" />
+          <stop offset="0.28" stopColor="#ffcf4c" />
+          <stop offset="0.62" stopColor="#ff741f" />
+          <stop offset="1" stopColor="#c71e0c" />
+        </linearGradient>
+        <filter id={`${id}-glow`} x="-45%" y="-35%" width="190%" height="190%">
+          <feGaussianBlur stdDeviation="2.4" />
+        </filter>
+        <filter id={`${id}-shadow`} x="-40%" y="-35%" width="180%" height="180%">
+          <feDropShadow dx="0" dy="0" stdDeviation="2.1" floodColor={palette.glow} floodOpacity="0.62" />
+          <feDropShadow dx="0" dy="2" stdDeviation="1.8" floodColor="#000000" floodOpacity="0.78" />
+        </filter>
+      </defs>
+      {flameLevel > 0 ? (
+        <g opacity={0.62 + flameLevel * 0.38}>
+          <path
+            d="M9 73 C2 67 2 59 7 52 C1 45 4 35 12 28 C9 39 15 44 19 47 C16 35 21 23 29 14 C27 28 33 34 36 40 C39 27 46 17 55 10 C51 25 56 32 62 36 C68 30 69 23 69 18 C76 32 71 44 65 52 C70 60 66 68 60 73 C48 79 22 79 9 73 Z"
+            fill={`url(#${id}-flame)`}
+            filter={`url(#${id}-glow)`}
+          />
+          <path
+            d="M10 70 C4 63 8 55 13 50 C12 59 18 63 23 65 M59 69 C66 62 63 54 59 49 C59 58 53 63 49 65"
+            fill="none"
+            stroke="#ffb747"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            opacity={0.65}
+          />
+        </g>
+      ) : null}
+      <path
+        d="M36 3 L60 14 L67 23 L62 55 L36 79 L10 55 L5 23 L12 14 Z"
+        fill={`url(#${id}-rim)`}
+        stroke={palette.bottom}
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+        filter={`url(#${id}-shadow)`}
+      />
+      <path
+        d="M36 9 L56 19 L61 25 L57 52 L36 72 L15 52 L11 25 L16 19 Z"
+        fill={`url(#${id}-body)`}
+        stroke={palette.highlight}
+        strokeOpacity="0.38"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M36 14 L53 22 L57 27 L53 49 L36 67 L19 49 L15 27 L19 22 Z"
+        fill={`url(#${id}-face)`}
+      />
+      <path
+        d="M12 20 L36 7 L60 20 M12 25 L16 51 L36 72"
+        fill="none"
+        stroke={palette.highlight}
+        strokeOpacity="0.72"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M60 25 L56 51 L36 72"
+        fill="none"
+        stroke={palette.bottom}
+        strokeOpacity="0.92"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M19 23 L36 15 L53 23"
+        fill="none"
+        stroke="#ffffff"
+        strokeOpacity="0.23"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      {value >= 90 ? (
+        <path
+          d="M10 63 C15 68 21 69 26 69 M62 63 C57 68 51 69 46 69"
+          fill="none"
+          stroke="#ffe8a0"
+          strokeOpacity="0.72"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      ) : null}
+    </svg>
+  )
+}
+
+function heatFor(score: number | null): BadgeHeat {
+  if (score == null || score < 20) return 'muted'
+  if (score < 30) return 'dull'
+  if (score < 60) return 'warm'
+  if (score < 85) return 'hot'
+  return 'fire'
+}
+
+function formatPercent(value: number | null): string {
+  return value == null ? '—' : `${Math.round(value)}%`
+}
+
+function formatDelta(value: number | null): string {
+  if (value == null) return '—'
+  const rounded = Math.round(value)
+  return `${rounded > 0 ? '+' : ''}${rounded}%`
+}
+
+function toneFor(value: number | null): 'good' | 'bad' | 'muted' {
+  if (value == null || value === 0) return 'muted'
+  return value > 0 ? 'good' : 'bad'
 }
 
 function Panel({
@@ -143,6 +582,13 @@ function Panel({
         <HoverTipBackground />
         <Content>
           <strong>{panel.header}</strong>
+          {panel.remainingGold != null ? (
+            <GoldAfter $affordable={panel.remainingGold >= 0}>
+              {panel.remainingGold >= 0
+                ? `Gold after purchase: ${panel.remainingGold.toLocaleString()}`
+                : `Not enough gold · short ${Math.abs(panel.remainingGold).toLocaleString()}`}
+            </GoldAfter>
+          ) : null}
           {panel.known === false ? (
             <NoData>No Codex data for this item</NoData>
           ) : (
@@ -329,6 +775,251 @@ function placePanel(
   return { left: best.left, top: best.top }
 }
 
+const SkipDecisionAnchor = styled.div`
+  position: absolute;
+  z-index: 24;
+  transform: translateX(-50%);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 3px 4px rgba(0,0,0,0.82));
+`
+const SkipDecisionButton = styled.button<{ $skip: boolean }>`
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 154px;
+  max-width: 194px;
+  padding: 5px 8px 4px;
+  color: #fff2d6;
+  background: ${(p) => p.$skip
+    ? 'linear-gradient(180deg, rgba(89, 39, 28, 0.97), rgba(38, 21, 21, 0.98))'
+    : 'linear-gradient(180deg, rgba(33, 72, 53, 0.97), rgba(16, 34, 30, 0.98))'};
+  border: 1px solid ${(p) => p.$skip ? 'rgba(255, 131, 79, 0.76)' : 'rgba(120, 214, 153, 0.72)'};
+  border-radius: 7px;
+  box-shadow: inset 0 1px rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.6);
+  opacity: 1;
+  &:disabled { opacity: 1; cursor: default; }
+`
+const SkipDecisionHeading = styled.span`
+  margin-bottom: 4px;
+  color: #f5d69c;
+  text-align: center;
+  font: 800 8px/1 'Montserrat', sans-serif;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px #000;
+`
+const SkipDecisionMetrics = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+`
+const SkipDecisionMetric = styled.span`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+`
+const SkipDecisionLabel = styled.span`
+  color: #c6c1b5;
+  font: 700 7px/1 'Montserrat', sans-serif;
+  letter-spacing: 0.05em;
+`
+const SkipDecisionValue = styled.strong`
+  color: #fff1d2;
+  font: 800 13px/1 'Cascadia Code', monospace;
+  text-shadow: 0 1px 3px #000;
+`
+const SkipDecisionDivider = styled.span`
+  width: 1px;
+  align-self: stretch;
+  background: rgba(255,255,255,0.22);
+`
+const SkipDecisionBest = styled.span`
+  margin-top: 4px;
+  color: rgba(255, 239, 211, 0.78);
+  text-align: center;
+  white-space: nowrap;
+  font: 7px/1.2 'Montserrat', sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+`
+
+const GoldAnchor = styled.div`
+  position: absolute;
+  top: 12%;
+  right: 18px;
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
+  color: #fff1c8;
+  background: linear-gradient(180deg, #38434a 0%, #202930 100%);
+  border: 1px solid oklch(0.82 0.06 80 / 42%);
+  border-radius: 7px;
+  box-shadow: 0 2px 5px oklch(0 0 0 / 45%), inset 0 1px oklch(1 0 0 / 12%);
+  font-family: 'Kreon', Georgia, serif;
+  pointer-events: none;
+  text-shadow: 1px 1px 1px #000;
+`
+const GoldCoin = styled.span`
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: #5a3b0a;
+  background: radial-gradient(circle at 35% 30%, #fff0a8, #e1a82f 58%, #885413);
+  border: 1px solid #f7d778;
+  font: 800 10px 'Kreon', Georgia, serif;
+`
+const GoldLabel = styled.span`
+  color: #d7d0bc;
+  font-size: 11px;
+`
+const GoldValue = styled.span`
+  color: #ffdc72;
+  font: 700 13px 'Cascadia Code', monospace;
+`
+
+const badgeEnter = keyframes`
+  from { opacity: 0; filter: brightness(0.88); }
+  to { opacity: 1; filter: brightness(1); }
+`
+
+const BadgeAnchor = styled.div<{ $card: boolean }>`
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transform: ${(p) => p.$card ? 'translateY(0)' : 'translate(-50%, -50%)'};
+  animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+`
+
+// Two independently positioned layers let the shield sit on the card face while
+// the detailed metric strip stays below the frame. Both ease between live memory
+// samples instead of visibly snapping at the reader's 250 ms cadence.
+const CardShieldAnchor = styled.div`
+  position: absolute;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: top center;
+  transition: left 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+`
+
+const CardMetricsAnchor = styled.div`
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  transform: translateX(-50%);
+  transition: left 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+`
+
+const BadgeEmblem = styled.span`
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 62px;
+  display: block;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.95));
+`
+
+const ScoreNumber = styled.span`
+  position: absolute;
+  z-index: 2;
+  top: 25px;
+  left: 2px;
+  right: 2px;
+  transform: translateY(-50%);
+  color: #f7f1df;
+  text-align: center;
+  font: 800 14px/1 'Kreon', Georgia, serif;
+  letter-spacing: -0.5px;
+  text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 238, 193, 0.26);
+  pointer-events: none;
+`
+
+const ScoreCaption = styled.span`
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  color: #90949a;
+  text-align: center;
+  font: 600 9px/1 'Kreon', Georgia, serif;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+`
+
+const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 27px;
+  overflow: hidden;
+  border: 1px solid ${(p) => BADGE_HEAT[p.$heat].stripBorder};
+  border-radius: 6px;
+  background: ${(p) => BADGE_HEAT[p.$heat].strip};
+  box-shadow: inset 0 1px oklch(1 0 0 / 16%), 0 2px 4px rgba(0,0,0,0.65), ${(p) => p.$heat === 'fire' ? '0 0 8px rgba(255, 74, 20, 0.38)' : 'none'};
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: rgba(255, 245, 205, 0.3);
+  }
+`
+
+const MetricCell = styled.div`
+  display: flex;
+  min-width: 37px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px 3px;
+  & + & { border-left: 1px solid oklch(1 0 0 / 15%); }
+`
+
+const MetricLabel = styled.span`
+  color: #c1c9ca;
+  font: 700 8px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 1px 1px #000;
+`
+
+const MetricValue = styled.span<{ $tone?: 'good' | 'bad' | 'muted' }>`
+  margin-top: 2px;
+  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ff9b72' : '#f0d47a'};
+  font: 700 11px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 1px 1px #000;
+`
+
 const Anchor = styled.div`
   position: absolute;
 `
@@ -397,6 +1088,18 @@ const Content = styled.div`
     display: block;
     margin-bottom: 4px;
   }
+`
+
+const GoldAfter = styled.div<{ $affordable: boolean }>`
+  display: inline-block;
+  margin: 3px 0 7px;
+  padding: 3px 7px;
+  color: ${(p) => p.$affordable ? '#ffdf83' : '#ff987d'};
+  background: oklch(0 0 0 / 24%);
+  border: 1px solid oklch(0.82 0.06 80 / 26%);
+  border-radius: 4px;
+  font-size: 12px;
+  letter-spacing: 0.2px;
 `
 
 const NoData = styled.div`

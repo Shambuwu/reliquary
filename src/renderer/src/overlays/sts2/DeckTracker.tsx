@@ -1,9 +1,10 @@
-﻿import { Fragment, useMemo, useState } from 'react'
+﻿import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2Card, Sts2CardData, Sts2PileState } from '@shared/types'
 import { CardTile } from './CardTile'
 import { useDraggableNav } from '../../hooks/useDraggableNav'
 import { BG, resolveCost } from './theme'
+import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /**
  * Draw-pile odds tracker, grouped by card type (Attack/Skill/Power/Other) with
@@ -22,15 +23,36 @@ interface TypeGroup {
 export function DeckTracker({
   pileState,
   cardData,
-  isPeekButtonVisible
+  isPeekButtonVisible,
+  onBoundsChange
 }: {
   pileState: Sts2PileState
   cardData: Sts2CardData | null
   isPeekButtonVisible: boolean
+  onBoundsChange?: (bottom: number | null) => void
 }): JSX.Element {
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const collapsedRef = useRef<HTMLButtonElement>(null)
   const nav = useDraggableNav('sts2.deckTracker.topPct', 15)
+
+  useLayoutEffect(() => {
+    if (!onBoundsChange) return
+    // When collapsed, the small reopen tab is the only remaining obstruction.
+    // Report its real bottom edge so Run Intelligence sits just below that tab,
+    // rather than keeping the old full-panel offset or overlapping the handle.
+    const element = hidden ? collapsedRef.current : containerRef.current
+    if (!element) {
+      onBoundsChange(null)
+      return
+    }
+    const report = (): void => onBoundsChange(element.getBoundingClientRect().bottom)
+    report()
+    const observer = new ResizeObserver(report)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [hidden, nav.topPct, onBoundsChange])
 
   const cardsNotInDraw = useMemo(
     () => [
@@ -45,18 +67,47 @@ export function DeckTracker({
     [pileState.draw, cardsNotInDraw, cardData]
   )
 
+  // Do not leave an absolutely positioned overflow button hanging off a
+  // zero-sized parent. That parent loses pointer tracking when the panel slides
+  // away, which can turn the visible reopen arrow into an unclickable dead zone.
+  if (hidden) {
+    return (
+      <CollapsedHandle
+        ref={collapsedRef}
+        className="interactive"
+        style={{ top: `${nav.topPct}%` }}
+        onMouseEnter={() => {
+          activateOverlayInput()
+          nav.onEnter()
+        }}
+        onMouseLeave={() => {
+          nav.onLeave()
+          releaseOverlayInput()
+        }}
+        onClick={() => setHidden(false)}
+        title="Show draw-pile monitor"
+        aria-label="Show draw-pile monitor"
+      >
+        ›
+      </CollapsedHandle>
+    )
+  }
+
   return (
     <Container
+      ref={containerRef}
       className="interactive"
       $hidden={hidden}
       style={{ top: `${nav.topPct}%` }}
       onMouseEnter={() => {
+        activateOverlayInput()
         setHovered(true)
         nav.onEnter()
       }}
       onMouseLeave={() => {
         setHovered(false)
         nav.onLeave()
+        releaseOverlayInput()
       }}
     >
       <Panel $peek={!!isPeekButtonVisible} $hidden={hidden}>
@@ -200,6 +251,27 @@ const PANEL_WIDTH = 180
 const PANEL_LEFT_OFFSET = 7
 const BUTTON_SIZE = 40
 const BUTTON_GAP = 10
+
+const CollapsedHandle = styled.button`
+  position: absolute;
+  left: 0;
+  z-index: 24;
+  width: 38px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #fff0cf;
+  font: 700 22px/1 'Kreon', Georgia, serif;
+  background: linear-gradient(155deg, rgba(55, 45, 54, 0.96), rgba(27, 24, 29, 0.97));
+  border: 1px solid rgba(220, 187, 124, 0.42);
+  border-left: none;
+  border-radius: 0 9px 9px 0;
+  box-shadow: 5px 5px 0 rgba(0,0,0,0.32), inset 0 1px rgba(255,255,255,0.1);
+  cursor: pointer;
+  &:hover { color: #fff; background: linear-gradient(155deg, #665044, #30242d); border-color: rgba(235, 198, 129, 0.8); }
+  &:focus-visible { outline: 1px solid #e8c27d; outline-offset: 2px; }
+`
 
 const Container = styled.div<{ $hidden: boolean }>`
   position: absolute;

@@ -37,6 +37,8 @@ import type {
   Sts2NGameState,
   Sts2PileState,
   Sts2StatPanel,
+  Sts2SkipRecommendation,
+  Sts2WatchlistItem,
   WindowBounds
 } from '@shared/types'
 
@@ -186,6 +188,11 @@ export class Sts2ScryProvider {
   // recent non-empty pile read. Used to deck-condition draft-advice without a
   // full-deck memory reader (piles are the only owned-card surface we read).
   private deckSnapshot: string[] = []
+  private deckSnapshotComplete = false
+  /** Complete owned-deck snapshot of cards that have not been upgraded yet. */
+  private upgradeableDeckSnapshot: string[] = []
+  private relicSnapshot: string[] = []
+  private relicHash = ''
   /** Last reported reason advice was skipped, so it reports on change only. */
   private lastAdviceSkip = ''
   /**
@@ -198,7 +205,22 @@ export class Sts2ScryProvider {
   /** Last reported deck/pile sizes, so deck reads report on change only. */
   private lastDeckShape = ''
   private deckHash = ''
+  private watchlistCache: Sts2WatchlistItem[] = []
+  /** Deck/relic snapshot the displayed recommendations were calculated from. */
+  private watchlistCacheHash = ''
+  private watchlistInFlight = false
+  private watchlistRequestedHash = ''
   private character = ''
+  private smithingReadyFor = ''
+  private smithingRequestedFor = ''
+  private smithingPending = false
+  private smithingRetryAt = 0
+  private skipRecommendationCache: Sts2SkipRecommendation | null = null
+  private skipRecommendationRequestedFor = ''
+  private skipRecommendationResultFor = ''
+  private skipRecommendationInFlight = ''
+  private skipRecommendationPairAdviceFor = ''
+  private skipRecommendationRetryAt = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
   private adviceInFlight = new Set<string>()
@@ -352,7 +374,8 @@ export class Sts2ScryProvider {
                   nGame: msg.nGame,
                   pile: msg.pile,
                   enemies: msg.enemies,
-                  items: msg.items
+                  items: msg.items,
+                  readFailures: msg.readFailures
                 },
                 ctx
               ),
@@ -376,12 +399,14 @@ export class Sts2ScryProvider {
           errorStreak: msg.errorStreak,
           transient: msg.transient
         })
+        console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
         telemetry.issue(
           msg.transient ? 'poll_read_transient' : 'poll_read_failed',
           msg.transient ? 'warn' : 'error',
           {
             error_streak: msg.errorStreak,
             transient_total: msg.transientTotal,
+            failed_fields: msg.fields,
             error_message: msg.message,
             error_stack: msg.stack
           }
@@ -449,6 +474,7 @@ export class Sts2ScryProvider {
       const key = `${kind}:${cls}`
       if (this.reportedScreens.has(key)) return
       this.reportedScreens.add(key)
+      console.warn(`[reader] screen not recognized: ${kind} ${short(cls)} (${cls})`)
       this.dbg(`screen not recognized: ${kind} ${cls}`)
       telemetry.issue('screen_unrecognized', 'info', {
         kind,
@@ -574,7 +600,14 @@ export class Sts2ScryProvider {
   private pollItems(raw: RawVisibleItems | null, tips: RawHoverTips | null): void {
     const value: Sts2LayoutState = raw
       ? this.toLayoutState(raw)
-      : { source: 'none', panels: [] }
+      : {
+          source: 'none',
+          panels: [],
+          watchlist: {
+            items: this.watchlistCache,
+            pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
+          }
+        }
     // Carried through untouched, and only when a panel could actually be shown:
     // it is the renderer that decides where a panel goes, and this is the only
     // thing it was missing to keep out from under the game's own tooltip.
@@ -652,6 +685,25 @@ export class Sts2ScryProvider {
       .map((i) => i.id as string)
     const offerKey = this.ensureAdvise(raw.source, offerIds)
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
+
+    // Evaluate Skip on a stable, genuine card reward as soon as the complete
+    // owned-deck snapshot exists. The archetype coach can score independently;
+    // pairwise draft advice upgrades the result when it arrives, but must not
+    // block the entire Skip recommendation when that separate request is slow
+    // or unavailable.
+    const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
+    const skipKey =
+      skipOfferIds.length >= 2 &&
+      this.deckSnapshotComplete &&
+      !!offerKey &&
+      this.offerKeyStreak >= OFFER_STABLE_POLLS
+        ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
+        : ''
+    if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
+    const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
+      ? this.skipRecommendationCache
+      : null
+    const skipRecommendationPending = !!skipKey && this.skipRecommendationInFlight === skipKey
     // Deck advice is expected (additive offer, key assigned) but hasn't arrived and
     // isn't known-empty → the renderer shows an animated placeholder meanwhile.
     const advicePending = !!offerKey && !advice && !this.adviceNoData.has(offerKey)
@@ -681,11 +733,20 @@ export class Sts2ScryProvider {
       )
     }
 
+    const isSmithingSurface = raw.source === 'grid' && this.lastRoomType === 'restSite'
+    if (isSmithingSurface) this.requestSmithingMetrics(this.character)
+
     const panels: Sts2StatPanel[] = []
+    const currentWatchlistKey = this.watchlistKey(this.watchlistCandidateIds())
+    const watchlistIsCurrent = this.watchlistCacheHash === currentWatchlistKey
     for (const item of raw.items) {
       if (!item.id) continue
-      const ctx = this.codex.contextStats(item)
-      const header = this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
+      const remainingGold =
+        raw.source === 'merchant' && raw.gold != null && item.cost != null
+          ? raw.gold - item.cost
+          : null
+      const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '', this.character)
+      const header = this.codex.displayChoiceName(raw.source, item.id, item.contextId) ?? this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
       if (item.kind !== 'card') {
         const dedupe = `${item.kind}|${item.id}`
@@ -700,9 +761,15 @@ export class Sts2ScryProvider {
         }
       }
 
+      const recommendation = item.kind === 'card' && watchlistIsCurrent
+        ? this.watchlistCache.find((candidate) => candidate.id === item.id)
+        : undefined
+
       if (!ctx || !ctx.known) {
-        // Unresolved id: honest "no data" rather than a made-up stat line.
-        panels.push({
+        // Unresolved metric id: keep the no-data detail rows, but use the live
+        // run recommendation when available so the choice still gets its score.
+        const panel: Sts2StatPanel = {
+          id: item.id,
           x: item.cx,
           y: item.cy,
           w: item.w,
@@ -710,13 +777,20 @@ export class Sts2ScryProvider {
           isHovered: item.isHovered,
           header,
           rows: ctx?.rows ?? [],
+          isCard: item.kind === 'card',
+          badge: ctx?.badge ?? null,
+          remainingGold,
+          score: ctx?.score ?? null,
           known: false
-        })
+        }
+        if (recommendation) applyRecommendationScore(panel, recommendation.score)
+        panels.push(panel)
         continue
       }
 
       const deckAdvice = advice?.[item.id]
       const panel: Sts2StatPanel = {
+        id: item.id,
         x: item.cx,
         y: item.cy,
         w: item.w,
@@ -724,6 +798,9 @@ export class Sts2ScryProvider {
         isHovered: item.isHovered,
         header,
         rows: ctx.rows,
+        isCard: item.kind === 'card',
+        badge: ctx.badge,
+        remainingGold,
         tier: ctx.tier,
         score: ctx.score,
         confidence: ctx.confidence,
@@ -733,9 +810,123 @@ export class Sts2ScryProvider {
         deckAdvicePending: advicePending && item.kind === 'card'
       }
       if (deckAdvice) applyDeckAdvice(panel, deckAdvice)
+      // The Run Intelligence score is the final card score everywhere it is
+      // available. This ensures a watchlist score (synergy ratio or support
+      // percentage) is exactly the same number shown on the in-game badge.
+      if (recommendation) applyRecommendationScore(panel, recommendation.score)
       panels.push(panel)
     }
-    return { source: raw.source, panels }
+    return {
+      source: raw.source,
+      panels,
+      shopGold: raw.source === 'merchant' ? raw.gold ?? null : null,
+      watchlist: {
+        items: this.watchlistCache,
+        pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
+      },
+      ...(raw.source === 'cardReward' ? {
+        skipRecommendation,
+        skipRecommendationPending
+      } : {}),
+      ...(isSmithingSurface ? {
+        smithing: {
+          items: this.codex.smithingRecommendations(this.character, this.upgradeableDeckSnapshot, 8),
+          pending: this.smithingPending || this.smithingRequestedFor === this.character,
+          characterSpecific: this.codex.hasCharacterSmithingMetrics(this.character)
+        }
+      } : {})
+    }
+  }
+
+  private requestSkipRecommendation(
+    key: string,
+    offered: string[],
+    pairAdvice: Record<string, DeckAdvice> | null
+  ): void {
+    if (!this.deckSnapshotComplete || !this.character || this.skipRecommendationInFlight === key) return
+
+    const hasPairAdvice = pairAdvice !== null
+    const hasResult = this.skipRecommendationResultFor === key && this.skipRecommendationCache !== null
+    const resultAlreadyUsesPairAdvice = this.skipRecommendationPairAdviceFor === key
+    // A coach-only result is useful immediately. Re-run it once when pairwise
+    // advice arrives so the final score uses both independent deck signals.
+    if (hasResult && (!hasPairAdvice || resultAlreadyUsesPairAdvice)) return
+    if (
+      this.skipRecommendationRequestedFor === key &&
+      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
+    ) return
+    // Retry unavailable results after a short cooldown. Newly arrived pairwise
+    // evidence may bypass a coach-only failure, but the same failed evidence set
+    // must not be retried on every 150 ms reader poll.
+    if (
+      Date.now() < this.skipRecommendationRetryAt &&
+      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
+    ) return
+
+    this.skipRecommendationRequestedFor = key
+    this.skipRecommendationInFlight = key
+    const character = this.character
+    const deck = [...this.deckSnapshot]
+    const relics = [...this.relicSnapshot]
+    void this.codex.skipRecommendation(character, deck, relics, offered, pairAdvice).then((result) => {
+      if (this.skipRecommendationInFlight !== key) return
+      this.skipRecommendationInFlight = ''
+      this.skipRecommendationResultFor = key
+      this.skipRecommendationCache = result
+      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = result ? key : ''
+      this.skipRecommendationRetryAt = result ? 0 : Date.now() + 15_000
+      this.lastLayout = ''
+      if (result) {
+        this.dbg(
+          `skip advice: ${result.decision} (${result.skipScore}% relative skip score), ` +
+          `best offer=${result.bestCardName} ${result.bestCardScore}, ` +
+          `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`} ` +
+          `(pairwise=${hasPairAdvice ? 'yes' : 'pending'})`
+        )
+      } else {
+        this.dbg(
+          `skip advice unavailable for the current card reward ` +
+          `(deck=${deck.length}, relics=${relics.length}, pairwise=${hasPairAdvice ? 'ready' : 'pending'})`
+        )
+      }
+    }).catch((err) => {
+      if (this.skipRecommendationInFlight !== key) return
+      this.skipRecommendationInFlight = ''
+      this.skipRecommendationResultFor = key
+      this.skipRecommendationCache = null
+      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = ''
+      this.skipRecommendationRetryAt = Date.now() + 15_000
+      this.lastLayout = ''
+      console.warn('[codex-provider] skip recommendation failed', err)
+      telemetry.issue('skip_recommendation_failed', 'warn', { character }, err)
+    })
+  }
+  private requestSmithingMetrics(character: string): void {
+    const key = character.trim().toUpperCase()
+    if (!key || this.smithingReadyFor === key || this.smithingRequestedFor === key || Date.now() < this.smithingRetryAt) return
+    this.smithingRequestedFor = key
+    this.smithingPending = true
+    void this.codex.loadSmithingMetrics(key).then((loaded) => {
+      if (this.smithingRequestedFor !== key) return
+      this.smithingRequestedFor = ''
+      this.smithingPending = false
+      if (loaded) {
+        this.smithingReadyFor = key
+        this.smithingRetryAt = 0
+      } else {
+        this.smithingRetryAt = Date.now() + 60_000
+      }
+      this.lastLayout = ''
+    }).catch((err) => {
+      if (this.smithingRequestedFor !== key) return
+      this.smithingRequestedFor = ''
+      this.smithingPending = false
+      this.smithingRetryAt = Date.now() + 60_000
+      telemetry.issue('smithing_metrics_load_failed', 'warn', { character: key }, err)
+      this.lastLayout = ''
+    })
   }
 
   /**
@@ -761,7 +952,7 @@ export class Sts2ScryProvider {
         ? `offers:${offerIds.length}`
         : !this.codex.isReady()
           ? `advisor:${this.codex.status().state}`
-          : this.deckSnapshot.length === 0
+          : this.deckSnapshot.length === 0 && this.relicSnapshot.length === 0
             ? 'deck:empty'
             : null
     if (skip && skip !== this.lastAdviceSkip) {
@@ -778,7 +969,7 @@ export class Sts2ScryProvider {
     // Key includes the API snapshot version so advice computed under an old
     // aggregate is invalidated when the API rebuilds.
     const apiVersion = this.codex.status().apiVersion ?? 0
-    const key = `${apiVersion}|${this.character}|${this.deckHash}|${[...offerIds].sort().join(',')}`
+    const key = `${apiVersion}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
 
     // Debounce: require the same offer set on OFFER_STABLE_POLLS consecutive reads
     // before spending an API call (memory can flicker mid-transition).
@@ -796,10 +987,13 @@ export class Sts2ScryProvider {
     if (backoffUntil && Date.now() < backoffUntil) return key
 
     this.adviceInFlight.add(key)
-    const deck = this.deckSnapshot
+    const deck = [
+      ...this.deckSnapshot.map((id) => `cards:${id}`),
+      ...this.relicSnapshot.map((id) => `relics:${id}`)
+    ]
     this.dbg(
-      `firing draft-advice: char=${this.character || '?'} deck=${deck.length} cards, ` +
-        `offer=[${offerIds.join(', ')}]`
+      `firing draft-advice: char=${this.character || '?'} deck=${this.deckSnapshot.length} cards, ` +
+        `relics=${this.relicSnapshot.length}, offer=[${offerIds.join(', ')}]`
     )
     void this.codex
       .advise(deck, offerIds)
@@ -872,7 +1066,7 @@ export class Sts2ScryProvider {
     // (Shivs, statuses) out of the PILES. Everything in the owned deck is owned
     // by definition, and its cards carry no _deckVersion — so applying the
     // filter there discarded every card and left advice with an empty deck.
-    const fromOwned = raw.deck.length > 0
+    const fromOwned = raw.deckSize !== null && !raw.deckPartial
     const source = fromOwned ? raw.deck : [...raw.draw, ...raw.hand, ...raw.discard, ...raw.exhaust]
     // Report over telemetry rather than the console: stdout from the reader is
     // block-buffered through the host, so a console line can sit unwritten for
@@ -886,17 +1080,92 @@ export class Sts2ScryProvider {
         using: raw.deck.length ? 'owned' : 'piles'
       })
     }
+    // Smith suggestions need the actual unupgraded cards, not inferred IDs from
+    // combat piles. Only replace this snapshot when the owned deck read is complete.
+    if (raw.deckSize !== null && !raw.deckPartial) {
+      this.upgradeableDeckSnapshot = [...new Set(
+        raw.deck.filter((card) => card.id && card.upgradeLevel === 0).map((card) => card.id.toUpperCase())
+      )]
+    }
+
     const ids: string[] = []
     for (const c of source) {
       if (c.id && (fromOwned || c.isPermanent)) ids.push(c.id)
     }
-    if (!ids.length) return
-    this.deckSnapshot = ids
-    this.deckHash = [...ids].sort().join(',')
+    if (fromOwned) {
+      // A successful empty deck is still authoritative and clears a previous run snapshot.
+      this.deckSnapshot = ids
+      this.deckHash = [...ids].sort().join(',')
+      this.deckSnapshotComplete = true
+    } else if (!this.deckSnapshotComplete && ids.length) {
+      // Combat piles are a useful warm-up fallback, but can omit cards in play.
+      // Never let them replace a complete owned-deck snapshot.
+      this.deckSnapshot = ids
+      this.deckHash = [...ids].sort().join(',')
+    }
+    if (raw.relics !== null) {
+      this.relicSnapshot = [...new Set(raw.relics)]
+      this.relicHash = [...this.relicSnapshot].sort().join(',')
+    }
+    if (!this.deckSnapshot.length && !this.relicSnapshot.length) return
+    const candidateIds = this.watchlistCandidateIds()
+    const watchlistKey = this.watchlistKey(candidateIds)
+    if (this.deckSnapshotComplete && watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight && this.codex.isReady()) {
+      this.watchlistRequestedHash = watchlistKey
+      this.watchlistInFlight = true
+      this.watchlistCache = []
+      this.watchlistCacheHash = ''
+      const requestedHash = watchlistKey
+      const character = this.character
+      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 20, candidateIds).then((items) => {
+        if (requestedHash !== this.watchlistRequestedHash) return
+        this.watchlistInFlight = false
+        if (requestedHash !== this.watchlistKey(this.watchlistCandidateIds())) {
+          this.lastLayout = ''
+          return
+        }
+        this.watchlistCache = items ?? []
+        this.watchlistCacheHash = requestedHash
+        this.lastLayout = ''
+        this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} draftable cards`)
+      }).catch((err) => {
+        if (requestedHash !== this.watchlistRequestedHash) return
+        this.watchlistInFlight = false
+        this.watchlistCache = []
+        this.watchlistCacheHash = requestedHash
+        console.warn('[codex-provider] watchlist failed', err)
+        this.lastLayout = ''
+      })
+    }
     if (this.deckHash !== this.lastLoggedDeckHash) {
       this.lastLoggedDeckHash = this.deckHash
       this.dbg(`deck snapshot: ${ids.length} cards (draw+hand+discard+exhaust, owned only)`)
     }
+  }
+
+  /** All currently draftable cards for this character. Colorless cards are intentionally excluded. */
+  private watchlistCandidateIds(): string[] {
+    if (!this.cardDataBase || !this.character) return []
+    const color = this.character.toLowerCase().replace(/^the_/, '')
+    const excludedRarities = new Set(['basic', 'event', 'status', 'quest', 'curse', 'ancient', 'token'])
+    const excludedTypes = new Set(['status', 'quest', 'curse'])
+    return Object.entries(this.cardDataBase)
+      .filter(([, info]) => {
+        const cardColor = info.color?.toLowerCase()
+        const rarity = info.rarity?.toLowerCase()
+        const type = info.type?.toLowerCase()
+        return (
+          cardColor === color &&
+          !excludedRarities.has(rarity) &&
+          !excludedTypes.has(type)
+        )
+      })
+      .map(([id]) => id.toUpperCase())
+      .sort()
+  }
+
+  private watchlistKey(candidateIds = this.watchlistCandidateIds()): string {
+    return `${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
   }
 
   /**
@@ -905,8 +1174,26 @@ export class Sts2ScryProvider {
    */
   private resetRunState(): void {
     this.deckSnapshot = []
+    this.deckSnapshotComplete = false
+    this.upgradeableDeckSnapshot = []
+    this.relicSnapshot = []
+    this.relicHash = ''
     this.deckHash = ''
     this.lastLoggedDeckHash = ''
+    this.watchlistCache = []
+    this.watchlistCacheHash = ''
+    this.watchlistRequestedHash = ''
+    this.watchlistInFlight = false
+    this.smithingReadyFor = ''
+    this.smithingRequestedFor = ''
+    this.smithingPending = false
+    this.smithingRetryAt = 0
+    this.skipRecommendationCache = null
+    this.skipRecommendationRequestedFor = ''
+    this.skipRecommendationResultFor = ''
+    this.skipRecommendationInFlight = ''
+    this.skipRecommendationPairAdviceFor = ''
+    this.skipRecommendationRetryAt = 0
     this.adviceCache.clear()
     this.adviceInFlight.clear()
     this.adviceBackoff.clear()
@@ -1143,35 +1430,71 @@ function prettifyId(id: string): string {
 }
 
 /**
- * Merge deck-conditioned draft-advice into a panel: prepend a "For your deck"
- * value row and attach the synergy reasons.
+ * Merge deck-conditioned draft-advice into a panel.
  *
- * draft-advice `score` is the deck-conditioned pick value (0..1); `base` is the
- * same value ignoring your deck. They're equal unless the card has a recorded
- * pairwise synergy with a card you already own — so `score - base` is ~always 0
- * and is the WRONG thing to surface. We show `score` itself (×100), which ranks
- * the offer (strong picks ~40+, filler ~15, basics 0) and is the number the
- * renderer colours by strength. `base < score` still shows up via the reasons.
+ * Spire Codex's `score/base` ratio is a multiplicative combination of
+ * offer-conditioned pairwise lifts. It is not a standalone 0–100 card rating:
+ * 1.0× is neutral. Compose that signal with the Bayesian Codex Score so the
+ * global card baseline remains visible and the pair data moves it up or down.
  */
 function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
   panel.deckScored = true
   panel.reasons = a.reasons
-  // Drop the global 0..100 "Score" row so we don't show two different "scores"
-  // on different scales in the same panel.
-  const rows = panel.rows.filter(([label]) => label !== 'Score')
-  panel.rows = [['For your deck', deckScoreGrade(a.score * 100)], ...rows]
+  // When the global Codex Score exists, adjust that same baseline with the
+  // offer-conditioned pairwise multiplier used by the Run Intelligence list.
+  // Never turn a neutral 1× multiplier into a score of 50.
+  if (panel.score != null) {
+    applyRecommendationScore(panel, composeDeckScore(panel.score, a))
+  }
+}
+
+function composeDeckScore(baseScore: number, a: DeckAdvice): number {
+  const lift = a.base > 0 ? a.score / a.base : 1
+  const boundedLift = Math.max(0.25, Math.min(4, lift))
+  const adjustment = 12 * Math.log2(boundedLift)
+  return Math.max(0, Math.min(100, Math.round(baseScore + adjustment)))
+}
+
+function applyRecommendationScore(panel: Sts2StatPanel, score: number): void {
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)))
+  const previous = panel.badge
+  // Some card surfaces can have a deck recommendation before the metric badge
+  // is resolved. Still create the visible shield and fill unavailable fields
+  // honestly rather than silently dropping the badge.
+  panel.badge = {
+    score: finalScore,
+    tier: previous?.tier ?? panel.tier ?? null,
+    pickRate: previous?.pickRate ?? null,
+    actWinDelta: previous?.actWinDelta ?? null,
+    runWinDelta: previous?.runWinDelta ?? null,
+    winRate: previous?.winRate ?? null,
+    sample: previous?.sample ?? null,
+    pickLabel: previous?.pickLabel ?? 'Pick',
+    sampleLabel: previous?.sampleLabel ?? 'Offers'
+  }
+
+  // Keep every visible deck-score representation in agreement with the badge.
+  const rows = panel.rows.filter(
+    ([label]) => label !== 'For your deck' && label !== 'Deck score' && label !== 'Final deck score'
+  )
+  panel.rows = [
+    ['For your deck', deckScoreGrade(finalScore)],
+    ['Base score', String(panel.score ?? '—')],
+    ['Final deck score', String(finalScore)],
+    ...rows
+  ]
 }
 
 /**
- * Deck-conditioned pick value (draft-advice score ×100) → letter grade. Strong
- * picks land ~40+, filler ~15, basic cards ~0. Aligned with the renderer's tier
- * colours so "For your deck" grades the same way the global Tier does.
+ * Final combined 0–100 card score → the same letter bands used by Spire Codex.
+ * The deck adjustment changes the score, not the meaning of the grade.
  */
 function deckScoreGrade(n: number): string {
-  if (n >= 40) return 'A'
-  if (n >= 25) return 'B'
-  if (n >= 15) return 'C'
-  if (n >= 5) return 'D'
+  if (n >= 90) return 'S'
+  if (n >= 78) return 'A'
+  if (n >= 65) return 'B'
+  if (n >= 50) return 'C'
+  if (n >= 35) return 'D'
   return 'F'
 }
 

@@ -95,6 +95,11 @@ export function codexCardToInfo(row: any): Sts2CardInfo | null {
   }
   if (row.is_x_star_cost) info.starCost = 'X'
   else if (typeof row.star_cost === 'number' && row.star_cost > 0) info.starCost = String(row.star_cost)
+  if (typeof row.description === 'string') info.description = row.description
+  else if (typeof row.description_raw === 'string') info.description = row.description_raw
+  if (typeof row.upgrade_description === 'string') info.upgradeDescription = row.upgrade_description
+  if (typeof row.target === 'string') info.target = row.target
+  if (Array.isArray(row.keywords)) info.keywords = row.keywords.filter((value: unknown) => typeof value === 'string')
   return info
 }
 

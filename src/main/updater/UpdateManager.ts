@@ -28,7 +28,7 @@ import type { ReleaseInfo, UpdateState } from '@shared/types'
  * or elevation.
  */
 
-const REPO = 'ProjectBarks/reliquary'
+const REPO = 'Shambuwu/reliquary'
 /** Wait this long after launch before the first check, so startup stays clear. */
 const FIRST_CHECK_DELAY_MS = 20_000
 /** Then re-check on this cadence for long-running sessions. */

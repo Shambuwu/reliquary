@@ -37,7 +37,7 @@ export class DashboardWindow {
       hasShadow: true,
       roundedCorners: true,
       icon: iconPath(),
-      title: 'Reliquary',
+      title: 'Reliquary | KZS Edition',
       webPreferences: {
         preload: join(__dirname, '../preload/index.mjs'),
         sandbox: false,

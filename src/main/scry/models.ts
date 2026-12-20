@@ -138,6 +138,9 @@ export class Player extends ScryObject {
     if (this._netId === null) this._netId = this.number('NetId') as number
     return this._netId
   }
+  get Gold(): number {
+    return this.number('Gold') as number
+  }
   get Character(): AbstractModel {
     return new AbstractModel(this.object('Character'))
   }
@@ -161,6 +164,10 @@ export class Player extends ScryObject {
   get Deck(): CardPile | null {
     const value = this.object('Deck', true)
     return value ? new CardPile(value) : null
+  }
+  /** Owned relics for the live run, used as context for synergy recommendations. */
+  get Relics(): List<AbstractModel> {
+    return new List(this.object('Relics'), AbstractModel)
   }
 }
 
@@ -458,11 +465,64 @@ export class NCardGrid extends ScryGodotObject {
   }
 }
 
+export class NCardRewardAlternativeButton extends ScryGodotObject {
+  get _isHovered(): boolean {
+    return this.boolean('_isHovered', true) ?? false
+  }
+}
+
 export class NCardRewardSelectionScreen extends IOverlayScreen {
   static ClassName =
     'MegaCrit.Sts2.Core.Nodes.Screens.CardSelection.NCardRewardSelectionScreen'
   get _cardRow(): CardRowControl {
     return new CardRowControl(this.object('_cardRow'))
+  }
+  /** The first visible reward alternative is the Skip control. */
+  getSkipButton(): NCardRewardAlternativeButton | null {
+    try {
+      const screen = this.getNode()
+      const visit = (root: any, maxDepth: number): NCardRewardAlternativeButton | null => {
+        const walk = (node: any, depth: number): NCardRewardAlternativeButton | null => {
+          if (!node || depth > maxDepth) return null
+          let children: any[]
+          try {
+            children = node.getChildren()
+          } catch {
+            // A freed or mid-transition subtree should not abort its siblings.
+            return null
+          }
+          for (const child of children) {
+            try {
+              const obj = child.getDotNetCoreObject()
+              const className = String(obj?.getClassName?.() ?? '')
+              if (className.endsWith('NCardRewardAlternativeButton')) {
+                const button = new NCardRewardAlternativeButton(obj)
+                if (button.getControl().isVisible()) return button
+              }
+            } catch {
+              // A child can be freed between enumeration and class inspection.
+            }
+            const nested = walk(child, depth + 1)
+            if (nested) return nested
+          }
+          return null
+        }
+        return walk(root, 0)
+      }
+
+      // Prefer the known subtree for speed. Game updates have moved this node in
+      // the past, so fall back to the full reward overlay rather than silently
+      // omitting the Skip badge when the path changes.
+      let row: any = null
+      try {
+        row = screen.getNodeOrNull('UI/RewardAlternatives')
+      } catch {
+        // The full-screen tree scan below is the compatibility fallback.
+      }
+      return (row ? visit(row, 16) : null) ?? visit(screen, 24)
+    } catch {
+      return null
+    }
   }
 }
 
@@ -609,6 +669,58 @@ export class NMerchantInventory extends ScryGodotObject {
   }
 }
 
+export class RestSiteOption extends ScryObject {
+  get OptionId(): string {
+    return this.string('OptionId') as string
+  }
+  get IsEnabled(): boolean {
+    return this.boolean('IsEnabled') as boolean
+  }
+}
+
+export class NRestSiteButton extends ScryGodotObject {
+  static ClassName = 'MegaCrit.Sts2.Core.Nodes.RestSite.NRestSiteButton'
+  get Option(): RestSiteOption {
+    return new RestSiteOption(this.object('Option'))
+  }
+  get _isHovered(): boolean {
+    return this.boolean('_isHovered', true) ?? false
+  }
+}
+
+export class NRestSiteRoom extends ScryObject {
+  static ClassName = NRestSiteRoomClassName
+  get Options(): List<RestSiteOption> {
+    return new List(this.object('Options'), RestSiteOption)
+  }
+  getOptionButtons(): NRestSiteButton[] {
+    const buttons: NRestSiteButton[] = []
+    const root = new ScryGodotObject(this.obj).getNode()
+    const liveOptions = new Set<string>()
+    for (const option of this.Options) {
+      if (option) liveOptions.add(option.OptionId)
+    }
+    const visit = (node: any, depth: number): void => {
+      if (!node || depth > 24) return
+      for (const child of node.getChildren()) {
+        const obj = child.getDotNetCoreObject()
+        if (obj?.getClassName?.() === NRestSiteButton.ClassName) {
+          const button = new NRestSiteButton(obj)
+          try {
+            const id = button.Option.OptionId
+            if (button.Option.IsEnabled && id !== 'MEND' && liveOptions.has(id)) buttons.push(button)
+          } catch {
+            // A button can be freed between the child walk and the option read.
+          }
+        }
+        visit(child, depth + 1)
+      }
+    }
+    visit(root, 0)
+    return buttons
+  }
+}
+
 export class NMerchantRoom extends ScryObject {
   static ClassName = NMerchantRoomClassName
   get Inventory(): NMerchantInventory {
@@ -625,11 +737,15 @@ export class EventOption extends ScryObject {
   get IsProceed(): boolean {
     return this.boolean('IsProceed') as boolean
   }
-  /** Full TextKey is e.g. NEOW.pages.INITIAL.options.PRECISE_SCISSORS -> PRECISE_SCISSORS. */
+  /** Full TextKey is e.g. NEOW.pages.INITIAL.options.PRECISE_SCISSORS. */
   getChoiceId(): string {
     const key = this.TextKey
     const idx = key.lastIndexOf('.')
     return idx === -1 ? key : key.slice(idx + 1)
+  }
+  /** Event identifier from the first TextKey segment (e.g. NEOW). */
+  getEventId(): string {
+    return this.TextKey.split('.')[0] ?? ''
   }
 }
 
@@ -677,6 +793,18 @@ export class NEventRoom extends ScryObject {
       return sceneObj.cast(NAncientEventLayout)
     }
     return null
+  }
+  /** A regular or Ancient event-choice layout, identified by its options container. */
+  getEventLayout(): NEventLayout | null {
+    try {
+      const scene = this._eventContainer._currentScene
+      if (!scene) return null
+      const sceneObj = new ScryObject(scene)
+      const options = sceneObj.object('_optionsContainer', true)
+      return options ? sceneObj.cast(NEventLayout) : null
+    } catch {
+      return null
+    }
   }
 }
 

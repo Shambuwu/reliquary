@@ -94,6 +94,11 @@ export interface Sts2CardInfo {
    * newer than it); everything else uses the CDN icon for `color`.
    */
   energyIcon?: string
+  /** Card rules text from the current Codex catalog, when available. */
+  description?: string
+  upgradeDescription?: string
+  target?: string
+  keywords?: string[]
 }
 
 export type Sts2CardData = Record<string, Sts2CardInfo>
@@ -159,8 +164,43 @@ export interface Sts2NGameState {
   localPlayer: { characterId: string } | null
 }
 
+/** Compact Untapped-style in-game choice metrics. Missing values stay null. */
+export interface Sts2ChoiceBadgeStats {
+  score: number | null
+  tier: string | null
+  pickRate: number | null
+  actWinDelta: number | null
+  runWinDelta: number | null
+  winRate: number | null
+  sample: number | null
+  pickLabel: 'Pick' | 'Buy' | 'Choose' | 'Use' | 'Upgrade'
+  sampleLabel: string
+  /** Smith-specific community preference stats, separate from ordinary pick metrics. */
+  smithing?: boolean
+  smithElo?: number | null
+  smithPicks?: number | null
+}
+
+/** Relative Skip-vs-take comparison for the current card reward. */
+export interface Sts2SkipRecommendation {
+  /** 100 minus the strongest offered card's deck-adjusted score. Not a probability. */
+  skipScore: number
+  /** Historical win rate of the nearest winning archetype for the current deck. */
+  runWinRate: number | null
+  /** Current deck similarity to its nearest winning archetype, in percent. */
+  archetypeSimilarity: number | null
+  bestCardId: string
+  bestCardName: string
+  bestCardScore: number
+  /** Aggregate community skip frequency, independent of the current deck. */
+  communitySkipRate: number | null
+  decision: 'SKIP' | 'TAKE'
+}
+
 /** A single "hover tip" style stat panel positioned at a screen fraction. */
 export interface Sts2StatPanel {
+  /** Stable live entity id, e.g. SKIP for the card reward skip control. */
+  id?: string | null
   /**
    * Anchor as a fraction of the overlay [0..1] — the CENTRE of the game item the
    * panel belongs to. The renderer offsets by w/h to sit the tip beside the item
@@ -179,6 +219,12 @@ export interface Sts2StatPanel {
   isHovered: boolean
   header: string
   rows: Array<[string, string]>
+  /** True when this panel belongs to an actual card, not a choice button. */
+  isCard?: boolean
+  /** Gold remaining after purchasing the hovered shop item, when known. */
+  remainingGold?: number | null
+  /** Always-visible compact score / pick / act / run badge for this option. */
+  badge?: Sts2ChoiceBadgeStats | null
   // ── Spire Codex enrichment (all optional; absent on stub/no-data paths) ──
   /** metrics tier (A/B/C/…) for the item, from the primed snapshot. */
   tier?: string | null
@@ -215,10 +261,67 @@ export interface Sts2Rect {
   h: number
 }
 
+/** A deck-advisor suggestion backed by nearby winning runs. */
+export interface Sts2WatchlistItem {
+  id: string
+  name: string
+  /** Final 0–100 score: pairwise-adjusted card quality blended with archetype coach fit when available. */
+  score: number
+  /** Unadjusted Bayesian Codex Score, falling back to nearby winning-deck support when unavailable. */
+  baseScore: number
+  /** Product of the offer-conditioned pairwise lifts; 1.0 is neutral. */
+  synergyLift: number
+  /** Share of nearby winning decks carrying this card, when available. */
+  winnerSupport: number | null
+  /** Pick-coach score for movement toward the nearest winning archetype, when available. */
+  coachScore: number | null
+  /** Change in similarity to the nearest winning archetype after adding this card. */
+  commitmentDelta: number | null
+  /** Number of copies already in the owned deck. Non-zero cards are shown only as positive synergies. */
+  ownedCopies: number
+  scoreType: 'synergy' | 'support'
+  /** Individual card/relic contributions returned by deck-conditioned draft advice. */
+  contributions?: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
+  /** Human-readable explanation of the baseline and deck adjustment. */
+  reason: string
+}
+
+/** A real-card Smith recommendation, ranked from observed community Smith choices. */
+export interface Sts2SmithingRecommendation {
+  id: string
+  name: string
+  /** Upgrade Elo, a revealed-preference ranking from real Smith selections. */
+  elo: number | null
+  picks: number
+  wins: number | null
+  /** Percentage units, matching the rest of the Codex metrics UI. */
+  winRate: number | null
+}
+
 /** Reward/merchant/event/ancient overlays render from these panels. */
 export interface Sts2LayoutState {
-  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'none'
+  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire' | 'none'
   panels: Sts2StatPanel[]
+  /** Live player gold when the current decision surface is the merchant. */
+  shopGold?: number | null
+  /** Optional deck-aware cards to watch for during the current run. */
+  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  /** Skip-vs-take evaluation for the current card reward. */
+  skipRecommendation?: Sts2SkipRecommendation | null
+  /** True while Skip-vs-take scoring is being computed for this reward. */
+  skipRecommendationPending?: boolean
+  /** Unupgraded cards ranked by historical Smith-choice data while at a Rest Site. */
+  smithing?: {
+    items: Sts2SmithingRecommendation[]
+    pending: boolean
+    characterSpecific: boolean
+  }
   /**
    * Where the GAME is drawing its own hover popups right now, read from the
    * live scene tree. Our stat panel steps around these instead of landing on

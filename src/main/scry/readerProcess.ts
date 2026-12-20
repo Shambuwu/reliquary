@@ -26,7 +26,7 @@ import {
   readPileState,
   readVisibleItems
 } from './readers'
-import type { ReaderToHost, HostToReader } from './readerProtocol'
+import type { ReaderToHost, HostToReader, RawReadField } from './readerProtocol'
 
 const DETECT_MS = 2000
 const POLL_MS = 250
@@ -145,21 +145,23 @@ function poll(): void {
   // that fails now costs only its own field.
   let failures = 0
   let firstError: unknown = null
-  const read = <T>(fn: () => T): T | null => {
+  const readFailures: Partial<Record<RawReadField, true>> = {}
+  const read = <T>(field: RawReadField, fn: () => T): T | null => {
     try {
       return fn()
     } catch (err) {
       failures++
+      readFailures[field] = true
       if (!firstError) firstError = err
       return null
     }
   }
 
   const snapshot = {
-    nGame: read(() => readNGameState(context)),
-    pile: read(() => readPileState(context)),
-    enemies: read(() => readEnemiesState(context)),
-    items: read(() => readVisibleItems(context)),
+    nGame: read('nGame', () => readNGameState(context)),
+    pile: read('pile', () => readPileState(context)),
+    enemies: read('enemies', () => readEnemiesState(context)),
+    items: read('items', () => readVisibleItems(context)),
     // Deliberately NOT counted as a failure when it throws: this read exists
     // only to nudge a panel sideways, and letting it raise the error streak
     // would let a cosmetic nicety restart the connection that the deck tracker
@@ -174,7 +176,7 @@ function poll(): void {
       diag: 'readHoverTips threw'
     })
   }
-  send({ type: 'snapshot', ...snapshot })
+  send({ type: 'snapshot', ...snapshot, readFailures })
 
   if (failures === 0) {
     errorStreak = 0
@@ -187,7 +189,8 @@ function poll(): void {
     type: 'readFailed',
     ...d,
     errorStreak,
-    transientTotal: transientReads
+    transientTotal: transientReads,
+    fields: Object.keys(readFailures) as RawReadField[]
   })
   if (errorStreak === RESTART_AFTER_ERRORS) {
     log('warn', `restarting scry connection after ${errorStreak} failures`)

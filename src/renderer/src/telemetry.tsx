@@ -96,6 +96,8 @@ interface BoundaryProps {
   children: React.ReactNode
   /** Rendered instead of the children after a crash. Defaults to nothing. */
   fallback?: React.ReactNode
+  /** Stable data identity which allows a failed subtree to retry. */
+  resetKey?: string | number | null
 }
 
 interface BoundaryState {
@@ -117,15 +119,16 @@ export class ErrorBoundary extends React.Component<BoundaryProps, BoundaryState>
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error(`[renderer] ${this.props.name} failed: ${error.message}`, info.componentStack ?? '')
     reportError('render_failed', error, { boundary: this.props.name }, info.componentStack ?? undefined)
   }
 
   componentDidUpdate(prev: BoundaryProps): void {
-    // New children after a failure: give the subtree another chance rather than
-    // leaving it dead until the app restarts. The next snapshot is usually fine.
-    if (this.state.failed && prev.children !== this.props.children) {
-      this.setState({ failed: false })
-    }
+    const hasExplicitKey = this.props.resetKey !== undefined || prev.resetKey !== undefined
+    const shouldRetry = hasExplicitKey
+      ? prev.resetKey !== this.props.resetKey
+      : prev.children !== this.props.children
+    if (this.state.failed && shouldRetry) this.setState({ failed: false })
   }
 
   render(): React.ReactNode {

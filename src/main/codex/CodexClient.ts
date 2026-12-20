@@ -5,7 +5,7 @@ import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
-import type { CodexStatus } from '@shared/types'
+import type { CodexStatus, Sts2ChoiceBadgeStats, Sts2SkipRecommendation } from '@shared/types'
 import type { RawItem } from '../scry/readers'
 
 /**
@@ -36,12 +36,13 @@ import type { RawItem } from '../scry/readers'
  * relic/potion tables would never be fetched. Bump this whenever `Snapshot`
  * changes so old caches are discarded rather than trusted.
  */
-const SNAPSHOT_SCHEMA = 2
+const SNAPSHOT_SCHEMA = 4
 
 /**
  * How long an unversioned snapshot stands before the next prime re-fetches it.
- * Prime runs at launch and on each game connect, so this bounds the cost at
- * six requests per half day while still picking up new cards the same day.
+ * Prime runs at launch and on each game connect. The expanded card, shop,
+ * event, campfire, upgrade and Skip tables are refreshed at most twice a day
+ * when the API does not publish a version.
  */
 const UNVERSIONED_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
@@ -64,7 +65,47 @@ interface MetricRow {
   elo: number | null
   win_rate: number
   pick_rate: number | null
+  pick_rate_by_act: Array<number | null>
+  lift: number | null
+  lift_n: number
+  offered: number
+  picked: number
+  used: number | null
+  use_rate: number | null
   picks: number
+}
+
+interface ChoiceMetricRow {
+  entity_type?: string
+  id?: string
+  event?: string
+  option?: string
+  choice?: string
+  name?: string
+  seen?: number
+  bought?: number
+  buy_rate?: number | null
+  chosen?: number
+  share?: number | null
+  win_rate?: number | null
+  lift?: number | null
+  lift_n?: number
+  elo?: number | null
+  picks?: number
+  wins?: number
+  offered?: number
+  picked?: number
+  pick_rate?: number | null
+  pick_act?: Array<number | null> | null
+  off_act?: Array<number | null> | null
+  score?: number | null
+}
+
+interface SectionMetrics {
+  shops: Record<string, ChoiceMetricRow>
+  events: Record<string, ChoiceMetricRow>
+  campfires: Record<string, ChoiceMetricRow>
+  upgrades: Record<string, ChoiceMetricRow>
 }
 
 interface Snapshot {
@@ -79,6 +120,8 @@ interface Snapshot {
   names: Record<string, string>
   /** Non-upgraded metric rows, keyed by kind then id. */
   metrics: Record<MetricKind, Record<string, MetricRow>>
+  sections: SectionMetrics
+  skip: ChoiceMetricRow | null
   /** population mean/std of card elo & score, for the TRAP z-scores (phase 3). */
   eloMean: number
   eloStd: number
@@ -91,6 +134,57 @@ export interface DeckAdvice {
   score: number
   base: number
   reasons: string[]
+  contributions: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
+}
+
+type PickCoachSignal = {
+  score: number
+  commitmentDelta: number | null
+  winnerSupport: number | null
+}
+
+type PickCoachTarget = {
+  winRate: number | null
+  similarity: number | null
+  share: number | null
+}
+
+type PickCoachResult = {
+  offers: Record<string, PickCoachSignal>
+  target: PickCoachTarget | null
+}
+
+type WatchlistRecommendation = {
+  id: string
+  name: string
+  score: number
+  baseScore: number
+  synergyLift: number
+  winnerSupport: number | null
+  coachScore: number | null
+  commitmentDelta: number | null
+  ownedCopies: number
+  scoreType: 'synergy' | 'support'
+  contributions: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
+  reason: string
+}
+
+type WatchlistCandidate = {
+  id: string
+  name: string
+  support: number | null
 }
 
 export class CodexClient {
@@ -100,6 +194,10 @@ export class CodexClient {
   private priming = false
   private idsSeen = new Set<string>()
   private idsResolved = new Set<string>()
+  /** Character-specific Smith Elo tables, fetched only when a Smith screen is opened. */
+  private smithingByCharacter = new Map<string, Record<string, ChoiceMetricRow>>()
+  private smithingInFlight = new Map<string, Promise<boolean>>()
+  private smithingRetryAt = new Map<string, number>()
 
   private get file(): string {
     const dir = join(app.getPath('userData'), 'codex')
@@ -160,9 +258,16 @@ export class CodexClient {
       // metrics additionally carries `tier`), so the scores endpoints are not
       // fetched at all — they were costing a request per prime and being written
       // to the cache without ever being read back.
-      const [catalogs, tables] = await Promise.all([
+      const [catalogs, tables, sectionTables, cardScores] = await Promise.all([
         Promise.all(METRIC_KINDS.map((k) => this.get(`/api/${k}`))),
-        Promise.all(METRIC_KINDS.map((k) => this.get(`/api/runs/metrics/${k}?bracket=all`)))
+        Promise.all(METRIC_KINDS.map((k) => this.get(`/api/runs/metrics/${k}?bracket=all`))),
+        Promise.all([
+          this.get('/api/runs/metrics/shops?bracket=all').catch(() => null),
+          this.get('/api/runs/metrics/events?bracket=all').catch(() => null),
+          this.get('/api/runs/metrics/campfires?bracket=all&lang=eng').catch(() => null),
+          this.get('/api/runs/metrics/upgrades?bracket=all').catch(() => null)
+        ]),
+        this.get('/api/runs/scores/cards?include_skip=true').catch(() => null)
       ])
 
       const names: Record<string, string> = {}
@@ -190,6 +295,15 @@ export class CodexClient {
             elo: numOrNull(row.elo),
             win_rate: row.win_rate,
             pick_rate: numOrNull(row.pick_rate),
+            pick_rate_by_act: Array.isArray(row.pick_rate_by_act)
+              ? row.pick_rate_by_act.map((v: unknown) => numOrNull(v))
+              : [null, null, null],
+            lift: numOrNull(row.lift),
+            lift_n: Number.isFinite(row.lift_n) ? row.lift_n : 0,
+            offered: Number.isFinite(row.offered) ? row.offered : 0,
+            picked: Number.isFinite(row.picked) ? row.picked : 0,
+            used: numOrNull(row.used),
+            use_rate: numOrNull(row.use_rate),
             picks: row.picks
           }
           // The TRAP z-scores compare an item against the population it was
@@ -200,6 +314,21 @@ export class CodexClient {
         }
         metrics[kind] = table
       })
+
+      const indexRows = (value: any, keyOf: (row: any) => string): Record<string, ChoiceMetricRow> => {
+        const out: Record<string, ChoiceMetricRow> = {}
+        for (const row of value?.rows ?? []) {
+          const key = keyOf(row)
+          if (key) out[key] = row as ChoiceMetricRow
+        }
+        return out
+      }
+      const sections: SectionMetrics = {
+        shops: indexRows(sectionTables[0], (row) => `${row.entity_type}:${row.id}`),
+        events: indexRows(sectionTables[1], (row) => `${String(row.event ?? '').toUpperCase()}:${String(row.option ?? '').toUpperCase()}`),
+        campfires: indexRows(sectionTables[2], (row) => String(row.choice ?? '').toUpperCase()),
+        upgrades: indexRows(sectionTables[3], (row) => String(row.id ?? '').toUpperCase())
+      }
 
       const eloM = moments(elos)
       const scoreM = moments(scores)
@@ -212,6 +341,8 @@ export class CodexClient {
         ids,
         names,
         metrics,
+        sections,
+        skip: cardScores?.SKIP ?? null,
         eloMean: eloM.mean,
         eloStd: eloM.std,
         scoreMean: scoreM.mean,
@@ -249,6 +380,107 @@ export class CodexClient {
     return this.snap?.names[id] ?? null
   }
 
+  /** Load one character's real Smith-choice ranking, sharing the Codex HTTP rate limit. */
+  loadSmithingMetrics(character: string): Promise<boolean> {
+    const key = character.trim().toUpperCase().replace(/^THE_/, '')
+    if (!key) return Promise.resolve(false)
+    if (this.smithingByCharacter.has(key)) return Promise.resolve(true)
+    const active = this.smithingInFlight.get(key)
+    if (active) return active
+    const retryAt = this.smithingRetryAt.get(key) ?? 0
+    if (Date.now() < retryAt) return Promise.resolve(false)
+
+    const request = this.get(
+      `/api/runs/metrics/upgrades?bracket=all&character=${encodeURIComponent(key)}`
+    )
+      .then((res) => {
+        const rows: Record<string, ChoiceMetricRow> = {}
+        for (const raw of res?.rows ?? []) {
+          if (!raw?.id) continue
+          const id = String(raw.id).toUpperCase()
+          rows[id] = {
+            ...raw,
+            id,
+            elo: numOrNull(raw.elo),
+            picks: Number.isFinite(raw.picks) ? Number(raw.picks) : 0,
+            wins: Number.isFinite(raw.wins) ? Number(raw.wins) : null,
+            win_rate: numOrNull(raw.win_rate)
+          } as ChoiceMetricRow
+        }
+        // An empty but valid response is cached too. It means this character has
+        // no ranked Smith observations in the requested cohort, not a network error.
+        this.smithingByCharacter.set(key, rows)
+        this.smithingRetryAt.delete(key)
+        this.log(`Smith metrics loaded for ${key}: ${Object.keys(rows).length} cards`)
+        return true
+      })
+      .catch((err) => {
+        this.smithingRetryAt.set(key, Date.now() + 60_000)
+        telemetry.issue('codex_smithing_metrics_failed', 'warn', { character: key }, err)
+        this.log(`Smith metrics failed for ${key}: ${err instanceof Error ? err.message : String(err)}`)
+        return false
+      })
+      .finally(() => {
+        this.smithingInFlight.delete(key)
+      })
+    this.smithingInFlight.set(key, request)
+    return request
+  }
+
+  hasCharacterSmithingMetrics(character: string): boolean {
+    const rows = this.smithingByCharacter.get(character.trim().toUpperCase().replace(/^THE_/, ''))
+    return !!rows && Object.keys(rows).length > 0
+  }
+
+  private smithingMetric(character: string, id: string): ChoiceMetricRow | undefined {
+    const key = id.toUpperCase()
+    return this.smithingByCharacter.get(character.trim().toUpperCase().replace(/^THE_/, ''))?.[key] ??
+      this.snap?.sections.upgrades[key]
+  }
+
+  smithingRecommendations(character: string, deckIds: string[], limit = 8): import('@shared/types').Sts2SmithingRecommendation[] {
+    const key = character.trim().toUpperCase().replace(/^THE_/, '')
+    // Prefer character-specific Smith Elo, but fill cards with no character
+    // observations from the all-character table instead of dropping them.
+    const rows = {
+      ...(this.snap?.sections.upgrades ?? {}),
+      ...(this.smithingByCharacter.get(key) ?? {})
+    }
+    const uniqueIds = [...new Set(deckIds.map((id) => id.toUpperCase()))]
+    return uniqueIds
+      .map((id) => {
+        const row = rows[id]
+        if (!row) return null
+        return {
+          id,
+          name: this.displayName(id) ?? prettify(id),
+          elo: numOrNull(row.elo),
+          picks: Number.isFinite(row.picks) ? Number(row.picks) : 0,
+          wins: Number.isFinite(row.wins) ? Number(row.wins) : null,
+          winRate: numOrNull(row.win_rate)
+        }
+      })
+      .filter((row): row is import('@shared/types').Sts2SmithingRecommendation => row !== null)
+      .sort((a, b) => {
+        const eloA = a.elo ?? Number.NEGATIVE_INFINITY
+        const eloB = b.elo ?? Number.NEGATIVE_INFINITY
+        return eloB - eloA || b.picks - a.picks || a.name.localeCompare(b.name)
+      })
+      .slice(0, Math.max(1, Math.min(20, limit)))
+  }
+
+  /** Localized labels for event and Rest Site options from the section metrics. */
+  displayChoiceName(source: string, id: string, contextId?: string): string | null {
+    if (!this.snap) return null
+    if (source === 'event' && contextId) {
+      return this.snap.sections.events[`${contextId.toUpperCase()}:${id.toUpperCase()}`]?.name ?? null
+    }
+    if (source === 'campfire') {
+      return this.snap.sections.campfires[id.toUpperCase()]?.name ?? null
+    }
+    return null
+  }
+
   /**
    * Synchronous global context stats for one offered item (phase 1). Returns the
    * stat rows plus tier/score/confidence, or a known:false marker when the id is
@@ -258,8 +490,9 @@ export class CodexClient {
    * cards, relics and potions are all primed with metrics, and event/ancient
    * choices resolve through whichever table owns their id.
    */
-  contextStats(item: RawItem): {
+  contextStats(item: RawItem, source = '', roomType = '', character = ''): {
     rows: Array<[string, string]>
+    badge: Sts2ChoiceBadgeStats | null
     tier: string | null
     score: number | null
     confidence: 'high' | 'med' | 'low'
@@ -277,6 +510,7 @@ export class CodexClient {
     if (item.cost != null) rows.push(['Cost', `${item.cost}g`])
     const unknown = {
       rows,
+      badge: null,
       tier: null,
       score: null,
       confidence: 'low',
@@ -284,6 +518,55 @@ export class CodexClient {
       trap: null,
       matched: null
     } as const
+
+    // SKIP is a first-class card-reward option in Spire Codex's score
+    // table. It has a real skip frequency and denominator, but no score or
+    // win-rate outcome, so render only the measurements the API publishes.
+    if (source === 'cardReward' && id.toUpperCase() === 'SKIP' && snap.skip) {
+      const skip = snap.skip
+      const skipRate = skip.pick_rate ?? null
+      const skipped = skip.picked ?? skip.picks ?? null
+      const offered = skip.offered ?? null
+      const badge: Sts2ChoiceBadgeStats = {
+        score: null,
+        tier: null,
+        pickRate: skipRate,
+        actWinDelta: null,
+        runWinDelta: null,
+        winRate: null,
+        sample: offered,
+        pickLabel: 'Pick',
+        sampleLabel: 'Rewards offered'
+      }
+      const skipRows: Array<[string, string]> = [
+        ['Skip rate', skipRate == null ? '—' : `${skipRate.toFixed(1)}%`],
+        ['Rewards skipped', skipped == null ? '—' : fmtCount(skipped)],
+        ['Card reward offers', offered == null ? '—' : fmtCount(offered)],
+        ['Act win-rate impact', 'Not published by the Spire Codex API'],
+        ['Run win-rate impact', 'Not published by the Spire Codex API']
+      ]
+      if (Array.isArray(skip.pick_act)) {
+        const byAct = skip.pick_act
+          .map((value, index) => {
+            const total = skip.off_act?.[index]
+            return value == null || total == null || total === 0
+              ? null
+              : `Act ${index + 1} ${(Number(value) / Number(total) * 100).toFixed(1)}%`
+          })
+          .filter((value): value is string => value !== null)
+        if (byAct.length) skipRows.splice(1, 0, ['Skip rate by act', byAct.join(' · ')])
+      }
+      return {
+        rows: skipRows,
+        badge,
+        tier: null,
+        score: null,
+        confidence: confidenceFor(offered ?? 0),
+        known: true,
+        trap: null,
+        matched: null
+      }
+    }
 
     const firstSee = !this.idsSeen.has(id)
     this.idsSeen.add(id)
@@ -349,6 +632,53 @@ export class CodexClient {
       }
     }
 
+    const eventMetric = source === 'event' && item.contextId
+      ? snap.sections.events[`${item.contextId.toUpperCase()}:${id.toUpperCase()}`]
+      : undefined
+    const campfireMetric = source === 'campfire'
+      ? snap.sections.campfires[id.toUpperCase()]
+      : undefined
+    const roomChoiceMetric = eventMetric ?? campfireMetric
+
+    // Normal event and Rest Site options are not necessarily entity ids. Use
+    // the option-specific tables when the choice itself has no card/relic data.
+    if (roomChoiceMetric && (!m || !hitKind)) {
+      const chosen = roomChoiceMetric.chosen ?? null
+      const share = roomChoiceMetric.share ?? null
+      const winRate = roomChoiceMetric.win_rate ?? null
+      const lift = roomChoiceMetric.lift ?? null
+      const isCampfire = !!campfireMetric
+      const label = isCampfire ? 'Rest Site choices' : 'Event choices'
+      const choiceRows: Array<[string, string]> = [
+        ['Choice share', share == null ? '—' : `${share.toFixed(1)}%`],
+        ['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`],
+        ['Run win-rate lift', lift == null ? '—' : `${lift > 0 ? '+' : ''}${lift.toFixed(1)} pp`],
+        ['Act win-rate impact', 'Not available in the Spire Codex API'],
+        [label, chosen == null ? '—' : fmtCount(chosen)]
+      ]
+      const badge: Sts2ChoiceBadgeStats = {
+        score: null,
+        tier: null,
+        pickRate: share,
+        actWinDelta: null,
+        runWinDelta: lift,
+        winRate,
+        sample: chosen,
+        pickLabel: 'Choose',
+        sampleLabel: label
+      }
+      return {
+        rows: choiceRows,
+        badge,
+        tier: null,
+        score: null,
+        confidence: confidenceFor(chosen ?? 0),
+        known: true,
+        trap: null,
+        matched: null
+      }
+    }
+
     if (!m || !hitKind) {
       if (firstSee) {
         // Nearest-miss diagnostics: each of these is a different upstream bug,
@@ -387,23 +717,380 @@ export class CodexClient {
     }
     this.idsResolved.add(id)
 
-    // Every rated row carries tier/score/win-rate/picks. Elo and pick rate are
-    // card-only in the data, so they are conditional rather than assumed — a
-    // relic showing "Elo 0" would be a fabricated rating, not a missing one.
+    // Shop shelves have their own offered/bought denominator and buyer outcomes.
+    // Never substitute general relic/card pick rate for a shop buy rate.
+    const isShop = source === 'merchant'
+    const isSmith = source === 'grid' && roomType === 'restSite' && hitKind === 'cards'
+    const isEventChoice = !!roomChoiceMetric
+    const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
+    const smith = isSmith ? this.smithingMetric(character, hitId) : undefined
+    // Untapped's compact "Pick" field is the overall choice rate.
+    // Per-act pick splits are supplementary detail, not act win impact.
+    const pickRate = isEventChoice
+      ? roomChoiceMetric?.share ?? null
+      : isShop
+        ? shop?.buy_rate ?? null
+        : hitKind === 'potions'
+          ? m.use_rate
+          : isSmith
+            ? null
+            : m.pick_rate
+    const runWinDelta = isEventChoice
+      ? roomChoiceMetric?.lift ?? null
+      : isShop
+        ? shop?.lift ?? null
+        : isSmith
+          ? null
+          : m.lift
+    const winRate = isEventChoice
+      ? roomChoiceMetric?.win_rate ?? null
+      : isShop
+        ? shop?.win_rate ?? null
+        : isSmith
+          ? smith?.win_rate ?? null
+          : m.win_rate
+    const sample = isEventChoice
+      ? roomChoiceMetric?.chosen ?? null
+      : isShop
+        ? shop?.seen ?? null
+        : isSmith
+          ? smith?.picks ?? null
+          : hitKind === 'cards'
+            ? m.offered
+            : hitKind === 'potions'
+              ? m.used
+              : m.picks
+    const pickLabel = isEventChoice ? 'Choose' : isShop ? 'Buy' : isSmith ? 'Upgrade' : hitKind === 'potions' ? 'Use' : item.kind === 'choice' ? 'Choose' : 'Pick'
+    const sampleLabel = isEventChoice ? (campfireMetric ? 'Rest Site choices' : 'Event choices') : isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
+
+    // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
     if (m.elo != null) rows.push(['Elo', m.elo.toFixed(0)])
-    rows.push(['Win rate', `${m.win_rate.toFixed(0)}%`])
-    if (m.pick_rate != null) rows.push(['Pick rate', `${m.pick_rate.toFixed(0)}%`])
-    rows.push(['Sample', fmtCount(m.picks)])
+    rows.push(['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`])
+    if (pickRate != null) rows.push([isEventChoice ? 'Choice share' : isShop ? 'Buy rate' : hitKind === 'potions' ? 'Use rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
+    if (hitKind === 'cards') {
+      const byAct = m.pick_rate_by_act
+        .map((value, index) => value == null ? null : `Act ${index + 1} ${value.toFixed(1)}%`)
+        .filter((value): value is string => value !== null)
+      if (byAct.length) rows.push(['Pick rate by act', byAct.join(' · ')])
+    }
+    if (smith) {
+      rows.push(['Upgrade Elo', smith.elo == null ? '—' : smith.elo.toFixed(0)])
+      rows.push(['Smith win rate', smith.win_rate == null ? '—' : `${smith.win_rate.toFixed(1)}%`])
+    } else if (runWinDelta != null) {
+      rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
+    }
+    rows.push(['Act win-rate impact', 'Not available in the Spire Codex API'])
+    rows.push([sampleLabel, sample == null ? '—' : fmtCount(sample)])
+
+    const badge: Sts2ChoiceBadgeStats = {
+      score: Number.isFinite(m.score) ? m.score : null,
+      tier: m.tier ?? null,
+      pickRate: pickRate ?? null,
+      // Spire Codex does not publish an act-win-rate delta. Keep this empty
+      // rather than relabeling per-act pick rate or all-run lift as Act WR.
+      actWinDelta: null,
+      runWinDelta: runWinDelta ?? null,
+      winRate: winRate ?? null,
+      sample: sample ?? null,
+      pickLabel,
+      sampleLabel,
+      ...(isSmith ? {
+        smithing: true,
+        smithElo: numOrNull(smith?.elo),
+        smithPicks: Number.isFinite(smith?.picks) ? Number(smith?.picks) : null
+      } : {})
+    }
 
     return {
       rows,
+      badge,
       tier: m.tier,
       score: m.score,
-      confidence: confidenceFor(m.picks),
+      confidence: confidenceFor(sample ?? m.picks),
       known: true,
       trap: this.trapIndex(m),
       matched: hitKind
+    }
+  }
+
+  /**
+   * Cards carried by nearby winning decks that this run does not own yet.
+   * Uses the nightly run-vector index and is called only when the owned deck changes.
+   */
+  async watchlist(
+    character: string,
+    deck: string[],
+    relics: string[] = [],
+    limit = 20,
+    candidateIds: string[] = []
+  ): Promise<WatchlistRecommendation[] | null> {
+    if (!character || (!deck.length && !relics.length)) return []
+    const params = new URLSearchParams({
+      character: character.trim().toUpperCase().replace(/^THE_/, ''),
+      limit: String(Math.max(1, Math.min(20, limit)))
+    })
+    if (deck.length) params.set('cards', [...new Set(deck)].join(','))
+    if (relics.length) params.set('relics', [...new Set(relics)].join(','))
+    try {
+      // The nearby-winner endpoint supplies an empirical support signal, but
+      // caps the response at 20. Spiresmith presents a broader draft pool, so
+      // augment that shortlist with every draftable card of this character.
+      // candidateIds is the authoritative character-card whitelist: in
+      // particular, colorless cards from nearby winning decks must not leak
+      // into either the synergy list or the general card recommendations.
+      let nearbyItems: any[] = []
+      try {
+        const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
+        if (res?.available === true && Array.isArray(res.items)) {
+          nearbyItems = res.items
+        } else {
+          this.log('deck-advisor unavailable; using Codex card baselines without winner-support context')
+        }
+      } catch (e: any) {
+        this.log(`deck-advisor FAILED; using Codex card baselines: ${e?.message ?? e}`)
+      }
+
+      const ownedCounts = new Map<string, number>()
+      for (const rawId of deck) {
+        const id = rawId.toUpperCase()
+        ownedCounts.set(id, (ownedCounts.get(id) ?? 0) + 1)
+      }
+      const owned = new Set(ownedCounts.keys())
+      const allowedCandidates = new Set(candidateIds.map((id) => id.toUpperCase()))
+      const pool = new Map<string, WatchlistCandidate>()
+      for (const item of nearbyItems) {
+        if (item?.etype !== 'cards' || typeof item.id !== 'string') continue
+        const id = item.id.toUpperCase()
+        // The nearby-winner API can return colorless or otherwise out-of-pool
+        // cards. Owned cards are re-added below from the active character pool.
+        if (owned.has(id) || !allowedCandidates.has(id)) continue
+        pool.set(id, {
+          id,
+          name: typeof item.name === 'string' ? item.name : this.displayName(id) ?? prettify(id),
+          support: typeof item.support === 'number' ? item.support : null
+        })
+      }
+      for (const rawId of candidateIds) {
+        const id = rawId.toUpperCase()
+        if (!id || pool.has(id)) continue
+        // Include owned cards too. A duplicate survives only if live pairwise
+        // evidence says it has positive net synergy with the rest of the run.
+        if (typeof this.snap?.metrics?.cards?.[id]?.score !== 'number') continue
+        pool.set(id, {
+          id,
+          name: this.displayName(id) ?? prettify(id),
+          support: null
+        })
+      }
+      const candidates = [...pool.values()]
+      if (!candidates.length) return []
+
+      // One draft-advice request scores the whole character card pool. Its
+      // score/base ratio is the product of measured pairwise lifts from cards
+      // and relics already held; 1.0× is neutral.
+      const held = [
+        ...deck.map((id) => `cards:${id}`),
+        ...relics.map((id) => `relics:${id}`)
+      ]
+      const [advice, coach] = await Promise.all([
+        this.advise(held, candidates.map((item) => item.id)),
+        this.pickCoach(character, deck, relics, candidates.map((item) => item.id))
+      ])
+
+      const recommendations: Array<WatchlistRecommendation | null> = candidates.map((item) => {
+        const a = advice?.[item.id]
+        const build = coach?.offers[item.id]
+        const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
+        const baseScore = typeof codexBase === 'number' ? codexBase : item.support ?? 0
+        const ownedCopies = ownedCounts.get(item.id) ?? 0
+
+        const synergyLift = a && a.base > 0 ? a.score / a.base : 1
+        const boundedLift = Math.max(0.25, Math.min(4, synergyLift))
+        // Pairwise lifts are multiplicative, so the baseline is scaled by the
+        // measured net lift rather than adjusted by an arbitrary point bonus.
+        const pairwiseScore = Math.max(0, Math.min(100, baseScore * boundedLift))
+        const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
+        const commitmentDelta = build?.commitmentDelta ?? null
+        // Blend pairwise card quality with movement toward a nearby winning
+        // archetype. Pairwise-only scoring remains the fallback if vectors are down.
+        const score = Math.round(
+          coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
+        )
+
+        const hasPositivePair = (a?.contributions ?? []).some(
+          (entry) => entry.lift != null && entry.lift > 1
+        )
+        const isSynergy = hasPositivePair
+
+        // Already-owned cards are not general "look for" suggestions. Keep an
+        // owned card only when another copy has positive pair evidence AND the
+        // combined effect across the rest of the run remains net-positive.
+        if (ownedCopies > 0 && (!isSynergy || synergyLift <= 1)) return null
+
+        const winnerSupport = build?.winnerSupport ?? item.support
+        const adjustment = Math.round(pairwiseScore - baseScore)
+        const reason =
+          `Base ${codexBase == null ? 'winning-deck support' : 'Codex Score'} ${Math.round(baseScore)}; ` +
+          `pairwise lift ${synergyLift.toFixed(2)}× (${adjustment >= 0 ? '+' : ''}${adjustment} points).` +
+          (coachScore == null
+            ? ''
+            : ` Archetype coach ${Math.round(coachScore)}/100${commitmentDelta == null ? '' : ` (commitment ${commitmentDelta > 0 ? '+' : ''}${commitmentDelta.toFixed(2)}).`}`) +
+          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks.`) +
+          (ownedCopies > 0 ? ` Already own ${ownedCopies}; another copy has measured positive synergy.` : '')
+
+        return {
+          id: item.id,
+          name: item.name,
+          score,
+          baseScore: Math.round(baseScore),
+          synergyLift,
+          winnerSupport,
+          coachScore,
+          commitmentDelta,
+          ownedCopies,
+          scoreType: isSynergy ? 'synergy' as const : 'support' as const,
+          contributions: a?.contributions ?? [],
+          reason
+        }
+      })
+      return recommendations
+        .filter((item): item is WatchlistRecommendation => item !== null)
+        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    } catch (e: any) {
+      this.log(`watchlist FAILED: ${e?.message ?? e}`)
+      return null
+    }
+  }
+
+  /**
+   * Score cards against the nearest winning archetype for this character/build.
+   * /api/runs/pick-coach accepts at most five offered cards per request; process
+   * the full character pool in small waves to respect its 120/minute limit.
+   */
+  private async pickCoach(
+    character: string,
+    deck: string[],
+    relics: string[],
+    offered: string[]
+  ): Promise<PickCoachResult | null> {
+    const char = character.trim().toUpperCase().replace(/^THE_/, '')
+    if (!char || !offered.length || (!deck.length && !relics.length)) return null
+
+    // Preserve repeated cards: duplicate counts change the deck vector and its archetype fit.
+    const cards = deck.map((id) => id.toUpperCase())
+    const heldRelics = [...new Set(relics.map((id) => id.toUpperCase()))]
+    const chunks: string[][] = []
+    for (let i = 0; i < offered.length; i += 5) chunks.push(offered.slice(i, i + 5))
+
+    const result: Record<string, PickCoachSignal> = {}
+    let target: PickCoachTarget | null = null
+    let successfulBatches = 0
+    for (let i = 0; i < chunks.length; i += 4) {
+      const wave = chunks.slice(i, i + 4)
+      const rows = await Promise.all(wave.map(async (chunk) => {
+        const params = new URLSearchParams({
+          character: char,
+          offer: chunk.join(',')
+        })
+        if (cards.length) params.set('cards', cards.join(','))
+        if (heldRelics.length) params.set('relics', heldRelics.join(','))
+        try {
+          const response = await this.get(`/api/runs/pick-coach?${params.toString()}`)
+          if (response?.available !== true || !Array.isArray(response.offers)) return null
+          return { offers: response.offers, target: response.target ?? null }
+        } catch (err: any) {
+          this.log(`pick-coach failed for [${chunk.join(', ')}]: ${err?.message ?? err}`)
+          return null
+        }
+      }))
+      for (const batch of rows) {
+        if (!batch) continue
+        successfulBatches++
+        if (batch.target && typeof batch.target === 'object') {
+          target = {
+            winRate: numOrNull(batch.target.win_rate),
+            similarity: numOrNull(batch.target.similarity),
+            share: numOrNull(batch.target.share)
+          }
+        }
+        for (const row of batch.offers) {
+          if (typeof row?.id !== 'string') continue
+          result[row.id.toUpperCase()] = {
+            score: Number.isFinite(row.coach_score) ? Number(row.coach_score) : 0,
+            commitmentDelta: numOrNull(row.commitment_delta),
+            winnerSupport: numOrNull(row.winner_support)
+          }
+        }
+      }
+    }
+    if (!successfulBatches) {
+      this.log(`pick-coach unavailable for ${char}; keeping pairwise-only recommendations`)
+      return null
+    }
+    this.log(`pick-coach loaded ${Object.keys(result).length}/${offered.length} ${char} candidates`)
+    return { offers: result, target }
+  }
+
+  /**
+   * Compare skipping the current reward with taking its strongest offered card.
+   * The skip score is the inverse of the best deck-adjusted card score, not a
+   * calibrated probability. Run WR is the historical win rate of the nearest
+   * winning archetype for the player's current deck, not a forecast of this run.
+   */
+  async skipRecommendation(
+    character: string,
+    deck: string[],
+    relics: string[],
+    offered: string[],
+    pairAdvice: Record<string, DeckAdvice> | null
+  ): Promise<Sts2SkipRecommendation | null> {
+    const ids = [...new Set(offered.map((id) => id.trim().toUpperCase()).filter(Boolean))]
+    if (!ids.length || (!deck.length && !relics.length)) return null
+
+    const advice = pairAdvice
+    const coach = await this.pickCoach(character, deck, relics, ids)
+
+    const ranked = ids.map((id) => {
+      const pair = advice?.[id]
+      const build = coach?.offers[id]
+      const hasPairEvidence = !!pair && Number.isFinite(pair.base) && pair.base > 0
+      const hasCoachEvidence = !!build
+      if (!hasPairEvidence && !hasCoachEvidence) return null
+      const baseline = this.snap?.metrics?.cards?.[id]?.score
+      // Draft-advice base values are take-rate probabilities (0..1), whereas
+      // Codex scores and the watchlist score are percentages (0..100).
+      const baseScore = typeof baseline === 'number'
+        ? baseline
+        : pair && pair.base > 0
+          ? pair.base * 100
+          : 0
+      const lift = pair && pair.base > 0 ? pair.score / pair.base : 1
+      const pairwiseScore = Math.max(0, Math.min(100, baseScore * Math.max(0.25, Math.min(4, lift))))
+      const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
+      const score = Math.round(
+        coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
+      )
+      return {
+        id,
+        name: this.displayName(id) ?? prettify(id),
+        score
+      }
+    }).filter((item): item is { id: string; name: string; score: number } => item !== null)
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+
+    const best = ranked[0]
+    if (!best) return null
+    const skipScore = Math.max(0, Math.min(100, 100 - best.score))
+    return {
+      skipScore: Math.round(skipScore),
+      runWinRate: coach?.target?.winRate ?? null,
+      archetypeSimilarity: coach?.target?.similarity ?? null,
+      bestCardId: best.id,
+      bestCardName: best.name,
+      bestCardScore: best.score,
+      communitySkipRate: numOrNull(this.snap?.skip?.pick_rate),
+      decision: skipScore >= 50 ? 'SKIP' : 'TAKE'
     }
   }
 
@@ -419,7 +1106,7 @@ export class CodexClient {
    */
   async advise(deck: string[], offer: string[]): Promise<Record<string, DeckAdvice> | null> {
     if (!offer.length) return null
-    const body = { deck: deck.map((id) => `cards:${id}`), offered: offer }
+    const body = { deck: deck.map((id) => id.includes(':') ? id : `cards:${id}`), offered: offer }
     this.log(`advise → deck=${deck.length} offer=[${offer.join(', ')}]`)
     try {
       const res = await this.post('/api/draft-advice', body)
@@ -430,7 +1117,8 @@ export class CodexClient {
         out[r.id] = {
           score: typeof r.score === 'number' ? r.score : 0,
           base: typeof r.base === 'number' ? r.base : 0,
-          reasons: this.formatReasons(r.reasons)
+          reasons: this.formatReasons(r.reasons),
+          contributions: this.formatReasonDetails(r.reasons)
         }
       }
       this.log(
@@ -446,6 +1134,38 @@ export class CodexClient {
     }
   }
 
+  /** Keep structured source contributions for the in-game synergy hover panel. */
+  private formatReasonDetails(raw: any): Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }> {
+    if (!Array.isArray(raw)) return []
+    const out: Array<{
+      id: string
+      sourceType: 'card' | 'relic'
+      name: string
+      lift: number | null
+      winRate: number | null
+    }> = []
+    for (const r of raw) {
+      if (!r || typeof r !== 'object' || !r.from) continue
+      const from = String(r.from)
+      const sourceType = from.startsWith('relics:') ? 'relic' : 'card'
+      const id = from.replace(/^(cards|relics):/, '')
+      out.push({
+        id,
+        sourceType,
+        name: this.displayName(id) ?? prettify(id),
+        lift: numOrNull(r.lift),
+        winRate: numOrNull(r.winrate)
+      })
+    }
+    return out.sort((a, b) => (b.lift ?? 0) - (a.lift ?? 0)).slice(0, 5)
+  }
+
   /** Flatten draft-advice reason objects to readable "Name 80%" strings. */
   private formatReasons(raw: any): string[] {
     if (!Array.isArray(raw)) return []
@@ -456,10 +1176,11 @@ export class CodexClient {
         continue
       }
       if (r && typeof r === 'object' && r.from) {
-        const id = String(r.from).replace(/^cards:/, '')
+        const id = String(r.from).replace(/^(cards|relics):/, '')
         const name = this.displayName(id) ?? prettify(id)
-        const wr = typeof r.winrate === 'number' ? ` ${(r.winrate * 100).toFixed(0)}%` : ''
-        out.push(`${name}${wr}`)
+        const lift = typeof r.lift === 'number' ? ` · ${r.lift.toFixed(1)}× lift` : ''
+        const wr = typeof r.winrate === 'number' ? ` · ${(r.winrate * 100).toFixed(0)}% win rate` : ''
+        out.push(`${name}${lift}${wr}`)
       }
     }
     return out
@@ -487,9 +1208,33 @@ export class CodexClient {
       // Schema first: a cache written by an older build can carry a current
       // apiVersion, which would satisfy the freshness check and pin the app to
       // a shape that no longer has the tables it now reads.
-      if (raw?.schema !== SNAPSHOT_SCHEMA) return null
-      if (Array.isArray(raw.ids?.cards) && raw.metrics?.cards) return raw as Snapshot
-      return null
+      if (
+        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== SNAPSHOT_SCHEMA) ||
+        !Array.isArray(raw.ids?.cards) ||
+        !raw.metrics?.cards
+      ) {
+        return null
+      }
+      // Preserve the last known global stats from schema 2 when offline. The
+      // new section endpoints simply remain empty until a successful re-prime.
+      const migrated = raw.schema !== SNAPSHOT_SCHEMA
+      for (const kind of METRIC_KINDS) {
+        const table = raw.metrics?.[kind] ?? {}
+        for (const row of Object.values(table) as any[]) {
+          row.pick_rate_by_act ??= [null, null, null]
+          row.lift ??= null
+          row.lift_n ??= 0
+          row.offered ??= 0
+          row.picked ??= 0
+          row.used ??= null
+          row.use_rate ??= null
+        }
+      }
+      raw.sections ??= { shops: {}, events: {}, campfires: {}, upgrades: {} }
+      raw.skip ??= null
+      if (migrated) raw.primedAt = 0
+      raw.schema = SNAPSHOT_SCHEMA
+      return raw as Snapshot
     } catch {
       return null
     }

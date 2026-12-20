@@ -55,6 +55,7 @@ export function TitleBar({ active }: { active: TabId }): JSX.Element {
           <circle cx="12" cy="12" r="2.3" style={{ fill: 'var(--brand)', stroke: 'none' }} />
         </Gem>
         <span>Reliquary</span>
+        <Edition>KZS EDITION</Edition>
       </Brand>
 
       <Tabs>
@@ -132,6 +133,20 @@ const Brand = styled.div`
     color: var(--brand);
     margin-left: 5px;
   }
+`
+
+const Edition = styled.span`
+  padding: 3px 6px;
+  border: 1px solid color-mix(in oklch, var(--brand) 38%, transparent);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--brand);
+  background: color-mix(in oklch, var(--brand) 7%, transparent);
 `
 
 const Gem = styled.svg`

@@ -639,6 +639,7 @@ export class JournalDemoDriver {
       hand: this.hand.map(rawCard),
       exhaust: this.exhaustPile.map(rawCard),
       deck: this.deck.map(rawCard),
+      relics: [],
       deckSize: this.deck.length,
       deckPartial: false
     }

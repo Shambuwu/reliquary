@@ -20,6 +20,7 @@ import {
   NHoverTipSet,
   NMapRoomClassName,
   NMerchantRoom,
+  NRestSiteRoom,
   NRestSiteRoomClassName,
   NRun,
   NTreasureRoomClassName,
@@ -163,6 +164,8 @@ export interface RawPileState {
    * May be SHORT — see `deckSize`/`deckPartial` before treating it as the deck.
    */
   deck: RawCard[]
+  /** IDs of the local player's currently owned relics, read outside combat too. */
+  relics: string[] | null
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -205,9 +208,22 @@ export function readPileState(context: GodotContext): RawPileState | null {
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
+  let relics: string[] | null = null
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
+    try {
+      if (player) {
+        relics = []
+        for (const relic of player.Relics) {
+          if (relic) relics.push(relic.Id.Entry)
+        }
+      }
+    } catch {
+      // Relics are optional context. A transient relic-list read must not
+      // invalidate the owned-deck snapshot used by draft recommendations.
+      relics = null
+    }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
     // between the two shows up as a mismatch instead of passing silently.
@@ -234,7 +250,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
-    return { draw: [], discard: [], hand: [], exhaust: [], deck, deckSize, deckPartial }
+    return { draw: [], discard: [], hand: [], exhaust: [], deck, relics, deckSize, deckPartial }
   }
 
   const combatRoom = currentRoom as NCombatRoom
@@ -250,6 +266,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
     hand: cards(hand),
     exhaust: cards(exhaust),
     deck,
+    relics,
     deckSize,
     deckPartial
   }
@@ -427,6 +444,8 @@ export function readNGameState(context: GodotContext): RawNGameState | null {
 export interface RawItem {
   kind: 'card' | 'relic' | 'potion' | 'choice'
   id: string | null
+  /** Parent event ID for a normal event choice, when applicable. */
+  contextId?: string
   cost?: number
   isHovered: boolean
   /**
@@ -450,8 +469,10 @@ export interface RawVisibleItems {
    *                (NOT additive — must not get "add to your deck" advice)
    * merchant     — shop stock · ancient — ancient event choices
    */
-  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient'
+  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire'
   items: RawItem[]
+  /** Current gold, attached only to merchant screens. */
+  gold?: number | null
 }
 
 /**
@@ -531,7 +552,21 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           const local = safe(() => control.getPosition() as [number, number], [0, 0])
           if (local[0] === 0 && local[1] === 0) continue
         }
-        const { cx, cy, w, h } = itemFraction(screenSize, control, holder._hitbox.getControl())
+        // The holder Control is sized to the visible card-art region, not the
+        // full card. Anchoring badges to it puts them across the artwork. The
+        // holder's dedicated hitbox follows the complete selectable card frame,
+        // so use its own global position AND size as the badge/card rectangle.
+        const cardHitbox = holder._hitbox
+        const hitboxControl = cardHitbox.getControl()
+        // Godot Control positions are top-left. RawItem/Sts2StatPanel anchors
+        // are centres, so convert the full hitbox rect before sending it on.
+        // Use the wrapper's tree-walk position instead of the cached global
+        // transform, which can lag behind cards moved by the reward animation.
+        const position = cardHitbox.computeGlobalPosition(screenSize)
+        const bounds = itemFraction(screenSize, hitboxControl, hitboxControl, position)
+        const cx = bounds.cx + bounds.w / 2
+        const cy = bounds.cy + bounds.h / 2
+        const { w, h } = bounds
         items.push({
           kind: 'card',
           id: safe(() => holder._baseCard.Id.Entry, null),
@@ -541,6 +576,25 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           w,
           h
         })
+      }
+      if (source === 'cardReward') {
+        const skip = overlay.asNCardRewardSelectionScreen().getSkipButton()
+        if (skip) {
+          const control = skip.getControl()
+          if (control.isVisible()) {
+            const pos = skip.computeGlobalPosition(screenSize)
+            const { cx, cy, w, h } = itemFraction(screenSize, control, control, pos)
+            items.push({
+              kind: 'choice',
+              id: 'SKIP',
+              isHovered: safe(() => skip._isHovered, false),
+              cx,
+              cy,
+              w,
+              h
+            })
+          }
+        }
       }
       return { source, items }
     }
@@ -557,7 +611,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       if (!id) continue
       const control = slot.getControl()
       if (!control.isVisible()) continue
-      const { cx, cy, w, h } = itemFraction(screenSize, control, slot._hitbox.getControl())
+      const { cx, cy, w, h } = itemFraction(screenSize, control, control)
       items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
     }
     for (const slot of inv.getRelicSlots()) {
@@ -578,16 +632,19 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       const { cx, cy, w, h } = itemFraction(screenSize, control, slot._hitbox.getControl(), pos)
       items.push({ kind: 'potion', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
     }
-    return { source: 'merchant', items }
+    const gold = safe(() => findLocalPlayer(context, run)?.Gold ?? null, null)
+    return { source: 'merchant', items, gold }
   }
 
-  // 3) Ancient event choices.
+  // 3) Ancient and normal event choices.
   if (room instanceof NEventRoom) {
-    const ancient = (room as NEventRoom).getAncientLayout()
-    if (ancient) {
-      const containerPos = ancient._optionsContainer.computeGlobalPosition(screenSize)
+    const eventRoom = room as NEventRoom
+    const ancient = eventRoom.getAncientLayout()
+    const layout = ancient ?? eventRoom.getEventLayout()
+    if (layout) {
+      const containerPos = layout._optionsContainer.computeGlobalPosition(screenSize)
       const items: RawItem[] = []
-      for (const button of ancient.getOptionButtons()) {
+      for (const button of layout.getOptionButtons()) {
         const control = button.getControl()
         if (!control.isVisible()) continue
         if (safe(() => button.Option.IsProceed, false)) continue
@@ -597,6 +654,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
         items.push({
           kind: 'choice',
           id: safe(() => button.Option.getChoiceId(), null),
+          contextId: ancient ? undefined : safe(() => button.Option.getEventId(), undefined),
           isHovered: safe(() => button._isHovered, false),
           cx,
           cy,
@@ -604,8 +662,29 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           h
         })
       }
-      return { source: 'ancient', items }
+      return { source: ancient ? 'ancient' : 'event', items }
     }
+  }
+
+  if (room && safe(() => room.className, '') === NRestSiteRoomClassName) {
+    const restSite = room.cast(NRestSiteRoom)
+    const items: RawItem[] = []
+    for (const button of restSite.getOptionButtons()) {
+      const control = button.getControl()
+      if (!control.isVisible()) continue
+      const pos = button.computeGlobalPosition(screenSize)
+      const { cx, cy, w, h } = itemFraction(screenSize, control, control, pos)
+      items.push({
+        kind: 'choice',
+        id: safe(() => button.Option.OptionId, null),
+        isHovered: safe(() => button._isHovered, false),
+        cx,
+        cy,
+        w,
+        h
+      })
+    }
+    return { source: 'campfire', items }
   }
 
   return null

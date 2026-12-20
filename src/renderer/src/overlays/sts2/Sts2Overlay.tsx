@@ -1,4 +1,4 @@
-import type { Sts2StatPanel } from '@shared/types'
+import { useState } from 'react'
 import { ErrorBoundary } from '../../telemetry'
 import { useIpc, useSetting, useDiagnostics } from '../../hooks/useIpc'
 import { DeckTracker } from './DeckTracker'
@@ -6,6 +6,8 @@ import { FreeDeckTracker } from './FreeDeckTracker'
 import { AttackSummary } from './AttackSummary'
 import { StatPanels } from './StatPanels'
 import { ModeBadge } from './ModeBadge'
+import { WatchlistPanel } from './WatchlistPanel'
+import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /**
  * Root of the transparent StS2 overlay window (#/overlay/sts2).
@@ -22,13 +24,13 @@ export function Sts2Overlay(): JSX.Element {
   const enemiesState = useIpc('sts2.enemiesState')
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
+  const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
+  const [overlayRetryVersion, setOverlayRetryVersion] = useState(0)
+  const retryOverlayPanels = (): void => setOverlayRetryVersion((value) => value + 1)
 
   const enableDeckTracker = useSetting('enableDeckTracker')
   const enableFreeTrackerLayout = useSetting('enableFreeTrackerLayout')
   const enableAttackSummary = useSetting('enableAttackSummary')
-  const enableCardRewardStats = useSetting('enableCardRewardStats')
-  const enableShopStats = useSetting('enableShopStats')
-  const enableAncientChoiceStats = useSetting('enableAncientChoiceStats')
 
   const room = nGameState?.room ?? null
   // "Hard" obscurers always suppress every overlay (full-screen UI that genuinely
@@ -46,37 +48,42 @@ export function Sts2Overlay(): JSX.Element {
     nGameState.isGameOver
   const subMenuOpen = nGameState?.isSubMenuOpen ?? false
   const isObscured = hardObscured || subMenuOpen
-  const isHidden = !room || isObscured
+  // Run Intelligence is a persistent planning aid, so the map and map-travel
+  // states must not hide it. Keep genuinely blocking screens suppressed.
+  const watchlistObscured =
+    !nGameState ||
+    nGameState.capstoneScreen ||
+    nGameState.isPreviewContainerOpen ||
+    nGameState.isInspectCardScreenOpen ||
+    nGameState.isInspectRelicScreenOpen ||
+    nGameState.isGameOver
 
   const isCombat = room?.type === 'combat'
 
-  function gatedPanels(): Sts2StatPanel[] {
-    // Panels are already gated to live-visible items in the provider's reader, so
-    // only suppress them for full-screen obscuring UI — not for a missing room
-    // (a card reward can sit over a null/transitioning room and must still show).
-    if (!layout || hardObscured) return []
-    // A submenu suppresses panels EXCEPT for the shop, where the buy screen itself
-    // is the submenu the tips belong to.
-    if (subMenuOpen && layout.source !== 'merchant') return []
-    switch (layout.source) {
-      case 'cardReward':
-      case 'chooseACard':
-      case 'grid':
-        // All card-selection surfaces share the reward-stats toggle. Grid screens
-        // (removal/transform/upgrade) show global card stats only — the provider
-        // withholds deck-conditioned advice for them.
-        return enableCardRewardStats ? layout.panels : []
-      case 'merchant':
-        return enableShopStats ? layout.panels : []
-      case 'ancient':
-        return enableAncientChoiceStats ? layout.panels : []
-      case 'event':
-        return layout.panels
-      default:
-        return []
-    }
-  }
-  const panels = gatedPanels()
+  // Card badges belong to detected card surfaces, including card-grid Smithing.
+  // A submenu flag alone must not hide an otherwise readable choice surface.
+  const isCardSelectionSurface =
+    layout?.source === 'cardReward' || layout?.source === 'chooseACard' || layout?.source === 'grid'
+  const panels =
+    !layout ||
+    hardObscured ||
+    (subMenuOpen && layout.source !== 'merchant' && !isCardSelectionSurface)
+      ? []
+      : layout.panels
+
+  const statResetKey = `${overlayRetryVersion}|${layout?.source ?? 'none'}|${(layout?.panels ?? []).map((p) =>
+    `${p.header}:${p.score ?? ''}:${p.badge?.score ?? ''}:${p.badge?.smithElo ?? ''}`
+  ).join('|')}`
+  const watchlistResetKey = `${overlayRetryVersion}|` + [
+    ...(layout?.watchlist?.items ?? []).map((item) => `${item.id}:${item.score}:${item.scoreType}`),
+    ...(layout?.smithing?.items ?? []).map((item) => `${item.id}:${item.elo ?? ''}:${item.picks}`)
+  ].join('|')
+  const pileResetKey = `${overlayRetryVersion}|` + [
+    ...(pileState?.draw ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
+    ...(pileState?.hand ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
+    ...(pileState?.discard ?? []).map((card) => `${card.id}:${card.upgradeLevel}`)
+  ].join('|')
+  const enemyResetKey = `${overlayRetryVersion}|` + (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.join(',') ?? '').join('|')
 
   return (
     <div className="sts2-overlay">
@@ -86,7 +93,7 @@ export function Sts2Overlay(): JSX.Element {
           an unhandled render error would silently blank the whole surface with
           nothing on screen to indicate anything went wrong. */}
       {enableAttackSummary && isCombat ? (
-        <ErrorBoundary name="AttackSummary">
+        <ErrorBoundary name="AttackSummary" resetKey={enemyResetKey} fallback={<OverlayPanelFailure label="Attack summary" onRetry={retryOverlayPanels} />}>
           <AttackSummary
             enemies={enemiesState?.enemies ?? null}
             isCombatInProgress={enemiesState?.isCombatInProgress ?? false}
@@ -101,7 +108,7 @@ export function Sts2Overlay(): JSX.Element {
       !isObscured &&
       isCombat &&
       enemiesState?.isCombatInProgress ? (
-        <ErrorBoundary name="DeckTracker">
+        <ErrorBoundary name="DeckTracker" resetKey={pileResetKey} fallback={<OverlayPanelFailure label="Deck tracker" onRetry={retryOverlayPanels} />}>
           {enableFreeTrackerLayout ? (
             <FreeDeckTracker
               pileState={pileState}
@@ -113,16 +120,85 @@ export function Sts2Overlay(): JSX.Element {
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
+              onBoundsChange={setDeckTrackerBottom}
             />
           )}
         </ErrorBoundary>
       ) : null}
 
-      <ErrorBoundary name="StatPanels">
+      {layout?.watchlist && !watchlistObscured ? (
+        <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" onRetry={retryOverlayPanels} />}>
+          <WatchlistPanel
+            items={layout.watchlist.items}
+            pending={layout.watchlist.pending}
+            smithing={layout.smithing}
+            cardData={cardData}
+            topPx={
+              enableDeckTracker && isCombat && enemiesState?.isCombatInProgress && pileState && !isObscured
+                ? deckTrackerBottom
+                : null
+            }
+          />
+        </ErrorBoundary>
+      ) : null}
+
+      <ErrorBoundary name="StatPanels" resetKey={statResetKey} fallback={<OverlayPanelFailure label="Choice badges" onRetry={retryOverlayPanels} />}>
         {/* The game's own tooltip rects, so a panel steps aside instead of
             covering the explanation the player hovered for. */}
-        <StatPanels panels={panels} gameTips={layout?.gameTips} />
+        <StatPanels
+          panels={panels}
+          gameTips={layout?.gameTips}
+          skipRecommendation={layout?.skipRecommendation}
+          skipRecommendationPending={layout?.skipRecommendationPending}
+          showHoverPanels={false}
+          shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
+        />
       </ErrorBoundary>
+    </div>
+  )
+}
+
+function OverlayPanelFailure({ label, onRetry }: { label: string; onRetry: () => void }): JSX.Element {
+  return (
+    <div
+      className="interactive"
+      role="status"
+      title={`${label} hit a rendering error. It will retry when the game data changes or when Retry is pressed.`}
+      onMouseEnter={activateOverlayInput}
+      onMouseLeave={releaseOverlayInput}
+      style={{
+        position: 'absolute',
+        top: 8,
+        left: 12,
+        zIndex: 100,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        padding: '4px 6px 4px 8px',
+        color: '#ffe5ae',
+        background: 'rgba(42, 22, 18, 0.94)',
+        border: '1px solid rgba(226, 151, 92, 0.72)',
+        borderRadius: 5,
+        font: '700 9px Montserrat, sans-serif',
+        pointerEvents: 'auto'
+      }}
+    >
+      <span>{label} paused</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        style={{
+          padding: '3px 6px',
+          color: '#2c1d12',
+          background: 'linear-gradient(180deg, #f1d59a, #c99d5c)',
+          border: '1px solid #f3d9a1',
+          borderRadius: 4,
+          font: '800 8px Montserrat, sans-serif',
+          cursor: 'pointer'
+        }}
+      >
+        Retry
+      </button>
     </div>
   )
 }

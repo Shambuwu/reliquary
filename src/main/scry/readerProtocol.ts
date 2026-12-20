@@ -19,12 +19,16 @@ import type {
 
 export type HostToReader = { type: 'start' } | { type: 'stop' }
 
+export type RawReadField = 'nGame' | 'pile' | 'enemies' | 'items'
+
 /** The raw reads that make up one poll, as a unit the cache can hold. */
 export interface RawSnapshot {
   nGame: RawNGameState | null
   pile: RawPileState | null
   enemies: RawEnemiesState | null
   items: RawVisibleItems | null
+  /** Core reads that threw this poll. A normal null result is not a failure. */
+  readFailures?: Partial<Record<RawReadField, true>>
   /**
    * Where the GAME is drawing its own hover popups this instant.
    *
@@ -63,6 +67,7 @@ export type ReaderToHost =
       transient: boolean
       errorStreak: number
       transientTotal: number
+      fields: RawReadField[]
     }
   | { type: 'error'; scope: string; message: string; stack: string | null; transient: boolean }
   | { type: 'log'; level: 'log' | 'warn' | 'error'; text: string }
