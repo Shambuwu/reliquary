@@ -40,8 +40,9 @@ const SNAPSHOT_SCHEMA = 4
 
 /**
  * How long an unversioned snapshot stands before the next prime re-fetches it.
- * Prime runs at launch and on each game connect, so this bounds the cost at
- * six requests per half day while still picking up new cards the same day.
+ * Prime runs at launch and on each game connect. The expanded card, shop,
+ * event, campfire, upgrade and Skip tables are refreshed at most twice a day
+ * when the API does not publish a version.
  */
 const UNVERSIONED_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
