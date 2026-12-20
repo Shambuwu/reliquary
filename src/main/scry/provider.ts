@@ -836,21 +836,32 @@ export class Sts2ScryProvider {
     }
   }
 
+  private skipRecommendationPairAdviceFor = ''
+  private skipRecommendationRetryAt = 0
+
   private requestSkipRecommendation(
     key: string,
     offered: string[],
     pairAdvice: Record<string, DeckAdvice> | null
   ): void {
+    if (!this.deckSnapshotComplete || !this.character || this.skipRecommendationInFlight === key) return
+
+    const hasPairAdvice = pairAdvice !== null
+    const hasResult = this.skipRecommendationResultFor === key && this.skipRecommendationCache !== null
+    const resultAlreadyUsesPairAdvice = this.skipRecommendationPairAdviceFor === key
+    // A coach-only result is useful immediately. Re-run it once when pairwise
+    // advice arrives so the final score uses both independent deck signals.
+    if (hasResult && (!hasPairAdvice || resultAlreadyUsesPairAdvice)) return
     if (
-      !this.deckSnapshotComplete ||
-      !this.character ||
-      this.skipRecommendationRequestedFor === key ||
-      this.skipRecommendationInFlight === key
+      this.skipRecommendationRequestedFor === key &&
+      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
     ) return
+    // Retry an unavailable coach occasionally, but let newly-arrived pairwise
+    // evidence bypass the timer because it can still produce a valid answer.
+    if (!hasPairAdvice && Date.now() < this.skipRecommendationRetryAt) return
 
     this.skipRecommendationRequestedFor = key
     this.skipRecommendationInFlight = key
-    this.skipRecommendationCache = null
     const character = this.character
     const deck = [...this.deckSnapshot]
     const relics = [...this.relicSnapshot]
@@ -859,27 +870,36 @@ export class Sts2ScryProvider {
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = result
+      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = result || hasPairAdvice ? key : ''
+      this.skipRecommendationRetryAt = result ? 0 : Date.now() + 15_000
       this.lastLayout = ''
       if (result) {
         this.dbg(
-          `skip advice: ${result.decision} (${result.skipScore}% skip score), ` +
+          `skip advice: ${result.decision} (${result.skipScore}% relative skip score), ` +
           `best offer=${result.bestCardName} ${result.bestCardScore}, ` +
-          `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`}`
+          `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`} ` +
+          `(pairwise=${hasPairAdvice ? 'yes' : 'pending'})`
         )
       } else {
-        this.dbg('skip advice unavailable for the current card reward')
+        this.dbg(
+          `skip advice unavailable for the current card reward ` +
+          `(deck=${deck.length}, relics=${relics.length}, pairwise=${hasPairAdvice ? 'ready' : 'pending'})`
+        )
       }
     }).catch((err) => {
       if (this.skipRecommendationInFlight !== key) return
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = null
+      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRequestedFor = hasPairAdvice ? key : ''
+      this.skipRecommendationRetryAt = Date.now() + 15_000
       this.lastLayout = ''
       console.warn('[codex-provider] skip recommendation failed', err)
       telemetry.issue('skip_recommendation_failed', 'warn', { character }, err)
     })
   }
-
   private requestSmithingMetrics(character: string): void {
     const key = character.trim().toUpperCase()
     if (!key || this.smithingReadyFor === key || this.smithingRequestedFor === key || Date.now() < this.smithingRetryAt) return
@@ -1169,6 +1189,8 @@ export class Sts2ScryProvider {
     this.skipRecommendationRequestedFor = ''
     this.skipRecommendationResultFor = ''
     this.skipRecommendationInFlight = ''
+    this.skipRecommendationPairAdviceFor = ''
+    this.skipRecommendationRetryAt = 0
     this.adviceCache.clear()
     this.adviceInFlight.clear()
     this.adviceBackoff.clear()
