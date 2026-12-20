@@ -552,7 +552,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           const local = safe(() => control.getPosition() as [number, number], [0, 0])
           if (local[0] === 0 && local[1] === 0) continue
         }
-        const { cx, cy, w, h } = itemFraction(screenSize, control, holder._hitbox.getControl())
+        const { cx, cy, w, h } = itemFraction(screenSize, control, control)
         items.push({
           kind: 'card',
           id: safe(() => holder._baseCard.Id.Entry, null),
@@ -597,7 +597,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       if (!id) continue
       const control = slot.getControl()
       if (!control.isVisible()) continue
-      const { cx, cy, w, h } = itemFraction(screenSize, control, slot._hitbox.getControl())
+      const { cx, cy, w, h } = itemFraction(screenSize, control, control)
       items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
     }
     for (const slot of inv.getRelicSlots()) {

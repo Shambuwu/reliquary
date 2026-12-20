@@ -197,6 +197,8 @@ export interface Sts2StatPanel {
   isHovered: boolean
   header: string
   rows: Array<[string, string]>
+  /** True when this panel belongs to an actual card, not a choice button. */
+  isCard?: boolean
   /** Gold remaining after purchasing the hovered shop item, when known. */
   remainingGold?: number | null
   /** Always-visible compact score / pick / act / run badge for this option. */

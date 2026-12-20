@@ -81,17 +81,22 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!stats) return null
   const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
-  // Centre the badge under its option instead of pinning its left edge to the
-  // option and shifting it again. Keep the centre inside the viewport for edge
-  // choices on Ancient/event layouts.
-  const left = Math.max(8, Math.min(92, panel.x * 100))
-  // Anchor the combined shield + metric strip on the card's lower edge. Its
-  // centre now overlaps the card frame instead of sitting entirely below it.
-  const top = Math.max(4, Math.min(96, (panel.y + panel.h / 2) * 100))
+  // Card badges are anchored to the visible card's lower-left corner. Other
+  // selectable buttons (Skip, event and Ancient choices) keep their centered
+  // placement because they do not have a card frame to align against.
+  const cardLeft = (panel.x - panel.w / 2) * 100
+  const left = panel.isCard
+    ? Math.max(0.5, Math.min(98, cardLeft))
+    : Math.max(8, Math.min(92, panel.x * 100))
+  const cardBottom = (panel.y + panel.h / 2) * 100
+  const top = panel.isCard
+    ? `calc(${Math.max(2, Math.min(98, cardBottom))}% - 16px)`
+    : `${Math.max(4, Math.min(90, cardBottom))}%`
   const heat = heatFor(stats.score)
   return (
     <BadgeAnchor
-      style={{ left: `${left}%`, top: `${top}%` }}
+      $card={!!panel.isCard}
+      style={{ left: `${left}%`, top }}
       aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
       title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
@@ -526,14 +531,8 @@ const GoldValue = styled.span`
 `
 
 const badgeEnter = keyframes`
-  from {
-    opacity: 0;
-    transform: translate(-50%, -35%) scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
+  from { opacity: 0; filter: brightness(0.88); }
+  to { opacity: 1; filter: brightness(1); }
 `
 
 const firePulse = keyframes`
@@ -552,13 +551,13 @@ const flameFlicker = keyframes`
   50% { transform: translateY(-2px) scale(1.05) rotate(1deg); filter: brightness(1.2); }
 `
 
-const BadgeAnchor = styled.div`
+const BadgeAnchor = styled.div<{ $card: boolean }>`
   position: absolute;
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 6px;
-  transform: translate(-50%, -50%);
+  transform: ${(p) => p.$card ? 'translateY(-50%)' : 'translate(-50%, -50%)'};
   animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   pointer-events: none;
   user-select: none;
