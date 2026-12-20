@@ -1,0 +1,247 @@
+import { useState } from 'react'
+import styled from 'styled-components'
+import type { Sts2CardData, Sts2WatchlistItem } from '@shared/types'
+import { getCardArtUrl } from './theme'
+
+/** Collapsible cards-to-watch panel backed by the live deck advisor. */
+export function WatchlistPanel({
+  items,
+  pending,
+  cardData
+}: {
+  items: Sts2WatchlistItem[]
+  pending: boolean
+  cardData: Sts2CardData | null
+}): JSX.Element | null {
+  const [collapsed, setCollapsed] = useState(false)
+  const [hovered, setHovered] = useState<string | null>(null)
+
+  if (!pending && items.length === 0) return null
+
+  const active = items.find((item) => item.id === hovered) ?? null
+  return (
+    <Shell className="interactive" $collapsed={collapsed}>
+      <Header>
+        <Heading>
+          <Overline>RUN INTELLIGENCE</Overline>
+          <Title>Cards to look for</Title>
+        </Heading>
+        <HeaderRight>
+          <Count>{pending ? '…' : items.length}</Count>
+          <Toggle
+            type="button"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? 'Expand card watchlist' : 'Collapse card watchlist'}
+            title={collapsed ? 'Expand' : 'Collapse'}
+          >
+            {collapsed ? '›' : '⌄'}
+          </Toggle>
+        </HeaderRight>
+      </Header>
+      {!collapsed ? (
+        <>
+          <Subhead>{pending ? 'Updating from winning runs…' : 'Based on similar winning decks'}</Subhead>
+          <List>
+            {items.map((item, index) => {
+              const info = cardData?.[item.id]
+              return (
+                <Item
+                  key={item.id}
+                  type="button"
+                  $active={hovered === item.id}
+                  onMouseEnter={() => setHovered(item.id)}
+                  onMouseLeave={() => setHovered(null)}
+                  onFocus={() => setHovered(item.id)}
+                  onBlur={() => setHovered(null)}
+                >
+                  <Rank>{String(index + 1).padStart(2, '0')}</Rank>
+                  <Portrait
+                    $color={info?.color ?? 'colorless'}
+                    $id={item.id}
+                    aria-hidden="true"
+                  />
+                  <Name>{item.name}</Name>
+                  <Score>{item.score}%</Score>
+                </Item>
+              )
+            })}
+          </List>
+          {active ? (
+            <Detail>
+              <DetailTop>
+                <DetailName>{active.name}</DetailName>
+                <DetailScore>{active.score}%</DetailScore>
+              </DetailTop>
+              <Reason>{active.reason}</Reason>
+              <Footnote>Share of the nearest winning decks carrying this card</Footnote>
+            </Detail>
+          ) : (
+            <Hint>Hover a card to see why it is recommended</Hint>
+          )}
+        </>
+      ) : null}
+    </Shell>
+  )
+}
+
+const Shell = styled.aside<{ $collapsed: boolean }>`
+  position: absolute;
+  top: 16%;
+  right: 18px;
+  width: 252px;
+  max-height: 62vh;
+  overflow: hidden;
+  color: var(--sts-color-cream);
+  background: linear-gradient(155deg, oklch(0.20 0.025 300 / 96%), oklch(0.12 0.018 295 / 97%));
+  border: 1px solid oklch(0.78 0.09 78 / 32%);
+  border-radius: 11px;
+  box-shadow: 7px 8px 0 oklch(0 0 0 / 38%), inset 0 1px oklch(1 0 0 / 8%);
+  font-family: 'Kreon', Georgia, serif;
+  transition: width 0.18s ease;
+  ${(p) => p.$collapsed && 'width: 210px;'}
+`
+
+const Header = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 8px 9px 7px 12px;
+  background: linear-gradient(90deg, oklch(0.34 0.07 300 / 50%), transparent);
+  border-bottom: 1px solid oklch(0.78 0.09 78 / 22%);
+`
+
+const Heading = styled.div`
+  min-width: 0;
+`
+const Overline = styled.div`
+  color: var(--brand-soft);
+  font: 700 8px/1.2 'Montserrat', sans-serif;
+  letter-spacing: 0.16em;
+`
+const Title = styled.div`
+  margin-top: 3px;
+  color: #fff3d4;
+  font-size: 17px;
+  line-height: 1.1;
+  text-shadow: 1px 2px 0 #000;
+`
+const HeaderRight = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+`
+const Count = styled.span`
+  color: var(--sts-color-gold);
+  font: 600 11px 'Cascadia Code', monospace;
+`
+const Toggle = styled.button`
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #fff3d4;
+  background: oklch(1 0 0 / 7%);
+  border: 1px solid oklch(1 0 0 / 14%);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 18px;
+  &:hover { background: oklch(1 0 0 / 15%); }
+`
+const Subhead = styled.div`
+  padding: 7px 12px 5px;
+  color: oklch(0.83 0.025 80);
+  font: 500 9px 'Montserrat', sans-serif;
+`
+const List = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 35vh;
+  overflow-y: auto;
+  padding: 0 7px 7px;
+  &::-webkit-scrollbar { width: 4px; }
+  &::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 22%); border-radius: 4px; }
+`
+const Item = styled.button<{ $active: boolean }>`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 7px;
+  color: #fff2d6;
+  text-align: left;
+  background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 19%)' : 'oklch(1 0 0 / 3%)'};
+  border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 48%)' : 'transparent'};
+  border-radius: 5px;
+  cursor: default;
+  &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 19%); outline: none; }
+`
+const Rank = styled.span`
+  width: 16px;
+  color: oklch(0.70 0.025 80);
+  font: 9px 'Cascadia Code', monospace;
+`
+const Portrait = styled.span<{ $color: string; $id: string }>`
+  flex: 0 0 23px;
+  width: 23px;
+  height: 23px;
+  border-radius: 3px;
+  background-color: #29232b;
+  background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
+  background-size: cover;
+  background-position: center 22%;
+  border: 1px solid oklch(1 0 0 / 22%);
+  box-shadow: 0 1px 3px #000;
+`
+const Name = styled.span`
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+`
+const Score = styled.span`
+  color: var(--sts-color-green);
+  font: 600 11px 'Cascadia Code', monospace;
+`
+const Detail = styled.div`
+  margin: 0 8px 8px;
+  padding: 9px 10px 8px;
+  background: oklch(0 0 0 / 27%);
+  border: 1px solid oklch(0.78 0.09 78 / 25%);
+  border-radius: 7px;
+`
+const DetailTop = styled.div`
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+`
+const DetailName = styled.strong`
+  color: #fff3d4;
+  font-size: 15px;
+  font-weight: 400;
+`
+const DetailScore = styled.span`
+  color: var(--sts-color-green);
+  font: 700 12px 'Cascadia Code', monospace;
+`
+const Reason = styled.p`
+  margin: 6px 0;
+  color: var(--sts-color-blue);
+  font-size: 12px;
+  line-height: 1.35;
+`
+const Footnote = styled.div`
+  color: oklch(0.70 0.02 80);
+  font: 9px/1.35 'Montserrat', sans-serif;
+`
+const Hint = styled.div`
+  padding: 2px 12px 10px;
+  color: oklch(0.70 0.02 80);
+  font: 9px 'Montserrat', sans-serif;
+`
