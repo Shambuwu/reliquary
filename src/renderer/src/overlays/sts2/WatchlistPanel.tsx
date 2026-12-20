@@ -4,7 +4,7 @@ import type { Sts2CardData, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
-/** Collapsible, deck-aware card recommendations with animated list reordering. */
+/** Collapsible, deck-aware recommendations with persistent side-by-side previews. */
 export function WatchlistPanel({
   items,
   pending,
@@ -17,7 +17,10 @@ export function WatchlistPanel({
   topPx?: number | null
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false)
-  const [hovered, setHovered] = useState<string | null>(null)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [hoveredSourceKey, setHoveredSourceKey] = useState<string | null>(null)
+  const [detailTop, setDetailTop] = useState(0)
+  const shellRef = useRef<HTMLElement>(null)
   const rowElements = useRef(new Map<string, HTMLButtonElement>())
   const previousPositions = useRef(new Map<string, number>())
   const animationFrame = useRef<number | null>(null)
@@ -29,15 +32,36 @@ export function WatchlistPanel({
     if (a.name !== b.name) return a.name.localeCompare(b.name)
     return a.id.localeCompare(b.id)
   })
-  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score > 50)
+  // 50 is the neutral 1× draft-value baseline. Untapped's CARD SYNERGIES
+  // grouping starts at that score, so keep the threshold inclusive.
+  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score >= 50)
   const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score > 0)
   const visibleItems = [...synergies, ...topCards]
-  const active = visibleItems.find((item) => item.id === hovered) ?? null
+  const active = visibleItems.find((item) => item.id === hoveredId) ?? null
+  const activeInfo = active ? cardData?.[active.id] : undefined
+  const activeSource = active?.contributions?.find(
+    (source) => `${source.sourceType}:${source.id}` === hoveredSourceKey
+  )
+  const sourceInfo =
+    activeSource?.sourceType === 'card' ? cardData?.[activeSource.id] : undefined
   const layoutKey = visibleItems.map((item) => `${item.id}:${item.scoreType}:${item.score}`).join('|')
 
-  // FLIP animation: retain the previous row positions, measure the new layout,
-  // then animate the delta back to zero. Existing cards slide into their new
-  // ranks while newly-added cards fade and rise into the list.
+  const hoverItem = (id: string): void => {
+    setHoveredId(id)
+    setHoveredSourceKey(null)
+    const row = rowElements.current.get(id)
+    const shell = shellRef.current
+    if (row && shell) {
+      const rowRect = row.getBoundingClientRect()
+      const shellRect = shell.getBoundingClientRect()
+      // Keep the side preview aligned with the row, while clamping it so its
+      // top never escapes the visible watchlist area.
+      setDetailTop(Math.max(0, Math.min(rowRect.top - shellRect.top - 8, Math.max(0, shell.clientHeight - 190))))
+    }
+  }
+
+  // FLIP animation: existing rows slide to their new ranks; new entries rise
+  // and fade in. Reduced-motion preferences are respected.
   useLayoutEffect(() => {
     const nodes = rowElements.current
     const nextPositions = new Map<string, number>()
@@ -98,130 +122,181 @@ export function WatchlistPanel({
   if (!pending && visibleItems.length === 0) return null
 
   return (
-    <Shell
+    <Stage
       className="interactive"
-      $collapsed={collapsed}
-      style={{
-        top: topPx == null ? undefined : `${topPx + 12}px`,
-        maxHeight: topPx == null ? undefined : `calc(100vh - ${topPx + 24}px)`
-      }}
+      style={{ top: topPx == null ? '16%' : `${topPx + 12}px` }}
       onMouseEnter={activateOverlayInput}
       onMouseLeave={() => {
-        setHovered(null)
+        setHoveredId(null)
+        setHoveredSourceKey(null)
         releaseOverlayInput()
       }}
     >
-      <Header>
-        <Heading>
-          <Overline>RUN INTELLIGENCE</Overline>
-          <Title>Cards to look for</Title>
-        </Heading>
-        <HeaderRight>
-          <Count>{pending ? '…' : visibleItems.length}</Count>
-          <Toggle
-            type="button"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-label={collapsed ? 'Expand card watchlist' : 'Collapse card watchlist'}
-            title={collapsed ? 'Expand' : 'Collapse'}
-          >
-            {collapsed ? '›' : '⌄'}
-          </Toggle>
-        </HeaderRight>
-      </Header>
-      {!collapsed ? (
-        <>
-          <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
-          {synergies.length > 0 ? (
+      <Shell ref={shellRef} $collapsed={collapsed}>
+        <Header>
+          <Heading>
+            <Overline>RUN INTELLIGENCE</Overline>
+            <Title>Cards to look for</Title>
+          </Heading>
+          <HeaderRight>
+            <Count>{pending ? '…' : visibleItems.length}</Count>
+            <Toggle
+              type="button"
+              onClick={() => {
+                setCollapsed((value) => !value)
+                setHoveredId(null)
+                setHoveredSourceKey(null)
+              }}
+              aria-label={collapsed ? 'Expand card watchlist' : 'Collapse card watchlist'}
+              title={collapsed ? 'Expand' : 'Collapse'}
+            >
+              {collapsed ? '›' : '⌄'}
+            </Toggle>
+          </HeaderRight>
+        </Header>
+        {!collapsed ? (
+          <ListBody>
+            <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
             <Category>
               <CategoryHeading>
                 <CategoryTitle>CARD SYNERGIES</CategoryTitle>
-                <CategoryNote>Pairs well with cards and relics you own</CategoryNote>
+                <CategoryNote>Deck-conditioned picks · score 50+</CategoryNote>
               </CategoryHeading>
-              <List>
-                {synergies.map((item, index) => (
-                  <RecommendationRow
-                    key={item.id}
-                    item={item}
-                    rank={index + 1}
-                    info={cardData?.[item.id]}
-                    active={hovered === item.id}
-                    register={(element) => {
-                      if (element) rowElements.current.set(item.id, element)
-                      else rowElements.current.delete(item.id)
-                    }}
-                    onHover={() => setHovered(item.id)}
-                    onBlur={() => setHovered(null)}
-                  />
-                ))}
-              </List>
+              {synergies.length > 0 ? (
+                <List>
+                  {synergies.map((item, index) => (
+                    <RecommendationRow
+                      key={item.id}
+                      item={item}
+                      rank={index + 1}
+                      info={cardData?.[item.id]}
+                      active={hoveredId === item.id}
+                      register={(element) => {
+                        if (element) rowElements.current.set(item.id, element)
+                        else rowElements.current.delete(item.id)
+                      }}
+                      onHover={() => hoverItem(item.id)}
+                    />
+                  ))}
+                </List>
+              ) : (
+                <EmptyState>{pending ? 'Checking deck synergies…' : 'No cards scored 50+ for this deck yet.'}</EmptyState>
+              )}
             </Category>
-          ) : null}
-          {topCards.length > 0 ? (
             <Category>
               <CategoryHeading>
                 <CategoryTitle>TOP CARDS</CategoryTitle>
                 <CategoryNote>Strong performers across winning runs</CategoryNote>
               </CategoryHeading>
-              <List>
-                {topCards.map((item, index) => (
-                  <RecommendationRow
-                    key={item.id}
-                    item={item}
-                    rank={index + 1}
-                    info={cardData?.[item.id]}
-                    active={hovered === item.id}
-                    register={(element) => {
-                      if (element) rowElements.current.set(item.id, element)
-                      else rowElements.current.delete(item.id)
-                    }}
-                    onHover={() => setHovered(item.id)}
-                    onBlur={() => setHovered(null)}
-                  />
-                ))}
-              </List>
+              {topCards.length > 0 ? (
+                <List>
+                  {topCards.map((item, index) => (
+                    <RecommendationRow
+                      key={item.id}
+                      item={item}
+                      rank={index + 1}
+                      info={cardData?.[item.id]}
+                      active={hoveredId === item.id}
+                      register={(element) => {
+                        if (element) rowElements.current.set(item.id, element)
+                        else rowElements.current.delete(item.id)
+                      }}
+                      onHover={() => hoverItem(item.id)}
+                    />
+                  ))}
+                </List>
+              ) : (
+                <EmptyState>{pending ? 'Loading top cards…' : 'No general support data available.'}</EmptyState>
+              )}
             </Category>
-          ) : null}
-          {active ? (
-            <Detail>
-              <DetailArt $color={cardData?.[active.id]?.color ?? 'colorless'} $id={active.id} />
-              <DetailTop>
+          </ListBody>
+        ) : null}
+      </Shell>
+
+      {!collapsed && active ? (
+        <DetailRail style={{ marginTop: `${detailTop}px` }}>
+          <Detail>
+            <DetailHeader>
+              <DetailArt $color={activeInfo?.color ?? 'colorless'} $id={active.id} />
+              <DetailIdentity>
                 <DetailName>{active.name}</DetailName>
                 <DetailScore $synergy={active.scoreType === 'synergy'}>
                   {active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}
                 </DetailScore>
-              </DetailTop>
-              <Reason>{active.reason}</Reason>
-              {active.contributions && active.contributions.length > 0 ? (
-                <ContributionList>
-                  <ContributionHeading>Owned synergy sources</ContributionHeading>
-                  {active.contributions.map((contribution, index) => (
-                    <ContributionRow key={`${contribution.name}-${index}`}>
-                      <ContributionName>{contribution.name}</ContributionName>
-                      <ContributionValue>
-                        {contribution.lift == null ? '—' : `${contribution.lift.toFixed(2)}×`}
-                      </ContributionValue>
-                      <ContributionWin>
-                        {contribution.winRate == null ? '' : `${Math.round(contribution.winRate * 100)}% WR`}
-                      </ContributionWin>
-                    </ContributionRow>
-                  ))}
-                </ContributionList>
+                <Meta>
+                  {[activeInfo?.type, activeInfo?.rarity, activeInfo?.cost != null ? `${activeInfo.cost} energy` : null]
+                    .filter(Boolean)
+                    .join(' · ') || 'Card details'}
+                </Meta>
+              </DetailIdentity>
+            </DetailHeader>
+            {activeInfo?.description ? (
+              <CardDescription>{activeInfo.description}</CardDescription>
+            ) : (
+              <MutedText>Card rules text is not available in the current catalog.</MutedText>
+            )}
+            {activeInfo?.upgradeDescription ? (
+              <UpgradeText>Upgrade: {activeInfo.upgradeDescription}</UpgradeText>
+            ) : null}
+            {active.contributions && active.contributions.length > 0 ? (
+              <ContributionList>
+                <ContributionHeading>Synergy sources</ContributionHeading>
+                {active.contributions.map((source) => (
+                  <ContributionButton
+                    key={`${source.sourceType}:${source.id}`}
+                    type="button"
+                    $active={hoveredSourceKey === `${source.sourceType}:${source.id}`}
+                    onMouseEnter={() => setHoveredSourceKey(`${source.sourceType}:${source.id}`)}
+                    onFocus={() => setHoveredSourceKey(`${source.sourceType}:${source.id}`)}
+                  >
+                    <SourceName>{source.name}</SourceName>
+                    <ContributionValue>{source.lift == null ? '—' : `${source.lift.toFixed(2)}×`}</ContributionValue>
+                    <ContributionWin>
+                      {source.winRate == null ? '' : `${Math.round(source.winRate * 100)}% WR`}
+                    </ContributionWin>
+                  </ContributionButton>
+                ))}
+              </ContributionList>
+            ) : (
+              <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
+            )}
+            <Footnote>
+              {active.scoreType === 'synergy'
+                ? '50 is neutral. Higher scores indicate increased deck-conditioned draft value.'
+                : 'Support is the share of nearby winning decks that carry this card.'}
+            </Footnote>
+          </Detail>
+
+          {activeSource ? (
+            <SourcePreview>
+              <SourceOverline>{activeSource.sourceType === 'card' ? 'OWNED CARD' : 'OWNED RELIC'}</SourceOverline>
+              {activeSource.sourceType === 'card' ? (
+                <SourceArt $color={sourceInfo?.color ?? 'colorless'} $id={activeSource.id} />
               ) : null}
-              <Footnote>
-                {active.scoreType === 'synergy'
-                  ? 'Synergy index: 50 is neutral, 100 is 2× baseline pick rate. Hover details are based on recorded pairwise lift.'
-                  : 'Share of the nearest winning decks carrying this card.'}
-              </Footnote>
-            </Detail>
-          ) : (
-            <Hint>Hover a card to see why it is recommended</Hint>
-          )}
-          {visibleItems.length === 0 && pending ? (
-            <Hint>Refreshing the run recommendations…</Hint>
+              <SourceNameLarge>{activeSource.name}</SourceNameLarge>
+              {sourceInfo?.description ? (
+                <CardDescription>{sourceInfo.description}</CardDescription>
+              ) : (
+                <MutedText>
+                  {activeSource.sourceType === 'card'
+                    ? 'Card rules text is not available in the current catalog.'
+                    : 'This relic contributes to the recorded synergy.'}
+                </MutedText>
+              )}
+              {sourceInfo?.upgradeDescription ? (
+                <UpgradeText>Upgrade: {sourceInfo.upgradeDescription}</UpgradeText>
+              ) : null}
+              {activeSource.lift != null || activeSource.winRate != null ? (
+                <SourceStats>
+                  {activeSource.lift != null ? <span>{activeSource.lift.toFixed(2)}× pair lift</span> : null}
+                  {activeSource.winRate != null ? <span>{Math.round(activeSource.winRate * 100)}% run win rate</span> : null}
+                </SourceStats>
+              ) : null}
+            </SourcePreview>
           ) : null}
-        </>
+        </DetailRail>
       ) : null}
-    </Shell>
+    </Stage>
   )
 }
 
@@ -231,8 +306,7 @@ function RecommendationRow({
   info,
   active,
   register,
-  onHover,
-  onBlur
+  onHover
 }: {
   item: Sts2WatchlistItem
   rank: number
@@ -240,7 +314,6 @@ function RecommendationRow({
   active: boolean
   register: (element: HTMLButtonElement | null) => void
   onHover: () => void
-  onBlur: () => void
 }): JSX.Element {
   return (
     <Item
@@ -249,7 +322,6 @@ function RecommendationRow({
       $active={active}
       onMouseEnter={onHover}
       onFocus={onHover}
-      onBlur={onBlur}
     >
       <Rank>{String(rank).padStart(2, '0')}</Rank>
       <Portrait $color={info?.color ?? 'colorless'} $id={item.id} aria-hidden="true" />
@@ -261,23 +333,36 @@ function RecommendationRow({
   )
 }
 
-const Shell = styled.aside<{ $collapsed: boolean }>`
+const Stage = styled.div`
   position: absolute;
-  top: 16%;
   left: 12px;
   right: auto;
+  z-index: 31;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+`
+
+const Shell = styled.aside<{ $collapsed: boolean }>`
+  position: relative;
+  flex: 0 0 252px;
   width: 252px;
-  max-height: 46vh;
+  max-height: 62vh;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
   color: var(--sts-color-cream);
-  background: linear-gradient(155deg, oklch(0.20 0.025 300 / 96%), oklch(0.12 0.018 295 / 97%));
-  border: 1px solid oklch(0.78 0.09 78 / 32%);
+  background: linear-gradient(155deg, oklch(0.20 0.025 300 / 97%), oklch(0.12 0.018 295 / 98%));
+  border: 1px solid oklch(0.78 0.09 78 / 36%);
   border-radius: 11px;
   box-shadow: 7px 8px 0 oklch(0 0 0 / 38%), inset 0 1px oklch(1 0 0 / 8%);
   font-family: 'Kreon', Georgia, serif;
-  transition: width 0.18s ease, max-height 0.2s ease;
-  ${(p) => p.$collapsed && 'width: 210px;'}
+  transition: width 0.18s ease;
+  ${(p) => p.$collapsed && 'flex-basis: 210px; width: 210px;'}
+  &::-webkit-scrollbar { width: 5px; }
+  &::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 23%); border-radius: 5px; }
 `
 
 const Header = styled.div`
@@ -288,11 +373,11 @@ const Header = styled.div`
   padding: 8px 9px 7px 12px;
   background: linear-gradient(90deg, oklch(0.34 0.07 300 / 50%), transparent);
   border-bottom: 1px solid oklch(0.78 0.09 78 / 22%);
+  position: sticky;
+  top: 0;
+  z-index: 1;
 `
-
-const Heading = styled.div`
-  min-width: 0;
-`
+const Heading = styled.div`min-width: 0;`
 const Overline = styled.div`
   color: var(--brand-soft);
   font: 700 8px/1.2 'Montserrat', sans-serif;
@@ -305,44 +390,30 @@ const Title = styled.div`
   line-height: 1.1;
   text-shadow: 1px 2px 0 #000;
 `
-const HeaderRight = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 7px;
-`
+const HeaderRight = styled.div`display: flex; align-items: center; gap: 7px;`
 const Count = styled.span`
   color: var(--sts-color-gold);
   font: 600 11px 'Cascadia Code', monospace;
 `
 const Toggle = styled.button`
-  width: 25px;
-  height: 25px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  color: #fff3d4;
-  background: oklch(1 0 0 / 7%);
-  border: 1px solid oklch(1 0 0 / 14%);
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 18px;
+  width: 25px; height: 25px; display: grid; place-items: center; padding: 0;
+  color: #fff3d4; background: oklch(1 0 0 / 7%);
+  border: 1px solid oklch(1 0 0 / 14%); border-radius: 6px;
+  cursor: pointer; font-size: 18px;
   &:hover { background: oklch(1 0 0 / 15%); }
 `
+const ListBody = styled.div`padding-bottom: 5px;`
 const Subhead = styled.div`
   padding: 7px 12px 8px;
   color: oklch(0.83 0.025 80);
   font: 500 9px 'Montserrat', sans-serif;
 `
 const Category = styled.section`
-  margin: 0 7px 8px;
-  padding: 7px 0 0;
+  margin: 0 7px 8px; padding: 7px 0 0;
   border-top: 1px solid oklch(0.78 0.09 78 / 19%);
 `
 const CategoryHeading = styled.div`
-  padding: 0 5px 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  padding: 0 5px 5px; display: flex; flex-direction: column; gap: 2px;
 `
 const CategoryTitle = styled.div`
   color: #f0c96f;
@@ -354,149 +425,143 @@ const CategoryNote = styled.div`
   font: 400 8px/1.3 'Montserrat', sans-serif;
 `
 const List = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 25vh;
-  overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
   padding: 0 0 3px;
-  &::-webkit-scrollbar { width: 4px; }
-  &::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 22%); border-radius: 4px; }
+`
+const EmptyState = styled.div`
+  padding: 4px 7px 7px;
+  color: oklch(0.67 0.02 80);
+  font: 9px/1.35 'Montserrat', sans-serif;
 `
 const Item = styled.button<{ $active: boolean }>`
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 30px;
-  padding: 3px 7px;
-  color: #fff2d6;
-  text-align: left;
-  background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 19%)' : 'oklch(1 0 0 / 3%)'};
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px;
+  padding: 3px 7px; color: #fff2d6; text-align: left;
+  background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 20%)' : 'oklch(1 0 0 / 3%)'};
   border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 48%)' : 'transparent'};
-  border-radius: 5px;
-  cursor: help;
-  will-change: transform, opacity;
+  border-radius: 5px; cursor: help; will-change: transform, opacity;
   &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 19%); outline: none; }
 `
-const Rank = styled.span`
-  width: 16px;
-  color: oklch(0.70 0.025 80);
-  font: 9px 'Cascadia Code', monospace;
-`
+const Rank = styled.span`width: 16px; color: oklch(0.70 0.025 80); font: 9px 'Cascadia Code', monospace;`
 const Portrait = styled.span<{ $color: string; $id: string }>`
-  flex: 0 0 23px;
-  width: 23px;
-  height: 23px;
-  border-radius: 3px;
-  background-color: #29232b;
-  background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
-  background-size: cover;
-  background-position: center 22%;
-  border: 1px solid oklch(1 0 0 / 22%);
-  box-shadow: 0 1px 3px #000;
+  flex: 0 0 23px; width: 23px; height: 23px; border-radius: 3px;
+  background-color: #29232b; background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
+  background-size: cover; background-position: center 22%;
+  border: 1px solid oklch(1 0 0 / 22%); box-shadow: 0 1px 3px #000;
 `
 const Name = styled.span`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13px;
 `
 const Score = styled.span<{ $synergy: boolean }>`
   color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
   font: 600 11px 'Cascadia Code', monospace;
 `
-const Detail = styled.div`
-  margin: 2px 8px 8px;
-  padding: 9px 10px 8px;
-  background: oklch(0 0 0 / 27%);
-  border: 1px solid oklch(0.78 0.09 78 / 25%);
-  border-radius: 7px;
-  animation: detailReveal 180ms ease-out both;
-  @keyframes detailReveal {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
+
+const DetailRail = styled.div`
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-height: 62vh;
+  animation: detailSlide 180ms ease-out both;
+  @keyframes detailSlide {
+    from { opacity: 0; transform: translateX(-6px); }
+    to { opacity: 1; transform: translateX(0); }
   }
 `
+const Detail = styled.aside`
+  width: 280px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 10px;
+  color: #fff2d6;
+  background: linear-gradient(155deg, oklch(0.20 0.025 300 / 98%), oklch(0.11 0.018 295 / 99%));
+  border: 1px solid oklch(0.78 0.09 78 / 42%);
+  border-radius: 10px;
+  box-shadow: 7px 8px 0 oklch(0 0 0 / 38%), inset 0 1px oklch(1 0 0 / 8%);
+`
+const DetailHeader = styled.div`display: flex; align-items: flex-start; gap: 9px; margin-bottom: 9px;`
 const DetailArt = styled.div<{ $color: string; $id: string }>`
-  height: 92px;
-  margin: -2px -3px 8px;
-  border-radius: 5px;
+  flex: 0 0 76px; width: 76px; height: 105px; border-radius: 5px;
   background-color: #211b24;
-  background-image: linear-gradient(0deg, oklch(0.10 0.02 300 / 15%), transparent), url(${(p) => getCardArtUrl(p.$color, p.$id)});
-  background-size: cover;
-  background-position: center 24%;
+  background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
+  background-size: cover; background-position: center 24%;
   border: 1px solid oklch(1 0 0 / 15%);
-  box-shadow: inset 0 0 18px oklch(0 0 0 / 28%);
+  box-shadow: 0 2px 7px #000;
 `
-const DetailTop = styled.div`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-`
+const DetailIdentity = styled.div`min-width: 0; display: flex; flex-direction: column; gap: 5px; padding-top: 4px;`
 const DetailName = styled.strong`
-  color: #fff3d4;
-  font-size: 15px;
-  font-weight: 400;
+  color: #fff3d4; font-size: 16px; line-height: 1.15; font-weight: 400;
 `
 const DetailScore = styled.span<{ $synergy: boolean }>`
   color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
-  font: 700 12px 'Cascadia Code', monospace;
+  font: 700 10px 'Cascadia Code', monospace;
 `
-const Reason = styled.p`
-  margin: 6px 0;
-  color: var(--sts-color-blue);
-  font-size: 12px;
-  line-height: 1.35;
+const Meta = styled.span`color: oklch(0.73 0.025 80); font: 8px/1.4 'Montserrat', sans-serif;`
+const CardDescription = styled.div`
+  color: #f4e7ca; font: 11px/1.45 'Kreon', Georgia, serif;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+`
+const UpgradeText = styled.div`
+  margin-top: 7px; padding-top: 6px; border-top: 1px solid oklch(1 0 0 / 10%);
+  color: #9ee6a6; font: 10px/1.4 'Kreon', Georgia, serif;
+`
+const MutedText = styled.div`
+  color: oklch(0.68 0.02 80); font: 9px/1.4 'Montserrat', sans-serif;
 `
 const ContributionList = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid oklch(1 0 0 / 10%);
+  display: flex; flex-direction: column; gap: 3px; margin-top: 10px; padding-top: 8px;
+  border-top: 1px solid oklch(1 0 0 / 12%);
 `
 const ContributionHeading = styled.div`
-  margin-bottom: 2px;
-  color: oklch(0.82 0.035 80);
-  font: 700 8px 'Montserrat', sans-serif;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  margin-bottom: 2px; color: oklch(0.82 0.035 80);
+  font: 700 8px 'Montserrat', sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
 `
-const ContributionRow = styled.div`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: baseline;
-  gap: 7px;
-  min-height: 17px;
+const ContributionButton = styled.button<{ $active: boolean }>`
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline;
+  gap: 7px; min-height: 23px; padding: 3px 6px; border-radius: 4px;
+  color: #f0dfc0; text-align: left; cursor: help;
+  background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 20%)' : 'oklch(1 0 0 / 3%)'};
+  border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 42%)' : 'transparent'};
+  &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 20%); outline: none; }
 `
-const ContributionName = styled.span`
-  overflow: hidden;
-  color: #f0dfc0;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`
-const ContributionValue = styled.span`
-  color: var(--sts-color-green);
-  font: 600 10px 'Cascadia Code', monospace;
-`
+const SourceName = styled.span`overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap;`
+const ContributionValue = styled.span`color: var(--sts-color-green); font: 600 9px 'Cascadia Code', monospace;`
 const ContributionWin = styled.span`
-  min-width: 42px;
-  color: oklch(0.72 0.025 80);
-  text-align: right;
-  font: 9px 'Cascadia Code', monospace;
+  min-width: 40px; color: oklch(0.72 0.025 80); text-align: right;
+  font: 8px 'Cascadia Code', monospace;
 `
 const Footnote = styled.div`
-  color: oklch(0.70 0.02 80);
-  font: 9px/1.35 'Montserrat', sans-serif;
+  margin-top: 9px; color: oklch(0.62 0.02 80); font: 8px/1.35 'Montserrat', sans-serif;
 `
-const Hint = styled.div`
-  padding: 4px 12px 10px;
-  color: oklch(0.70 0.02 80);
-  font: 9px 'Montserrat', sans-serif;
+const SourcePreview = styled.aside`
+  width: 236px; max-height: 62vh; overflow-y: auto; padding: 10px;
+  color: #fff2d6;
+  background: linear-gradient(155deg, oklch(0.18 0.025 300 / 98%), oklch(0.10 0.018 295 / 99%));
+  border: 1px solid oklch(0.78 0.09 78 / 32%);
+  border-radius: 10px; box-shadow: 7px 8px 0 oklch(0 0 0 / 38%);
+  animation: sourceReveal 160ms ease-out both;
+  @keyframes sourceReveal {
+    from { opacity: 0; transform: translateX(-4px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
 `
+const SourceOverline = styled.div`
+  margin-bottom: 7px; color: var(--brand-soft);
+  font: 700 8px 'Montserrat', sans-serif; letter-spacing: 0.14em;
+`
+const SourceArt = styled.div<{ $color: string; $id: string }>`
+  width: 100%; height: 130px; margin-bottom: 8px; border-radius: 5px;
+  background-color: #211b24;
+  background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
+  background-size: cover; background-position: center 22%;
+  border: 1px solid oklch(1 0 0 / 15%);
+`
+const SourceNameLarge = styled.div`
+  margin-bottom: 8px; color: #fff3d4; font-size: 15px; line-height: 1.2;
+`
+const SourceStats = styled.div`
+  display: flex; flex-direction: column; gap: 4px; margin-top: 9px; padding-top: 7px;
+  border-top: 1px solid oklch(1 0 0 / 10%);
+  color: var(--sts-color-green); font: 9px 'Cascadia Code', monospace;
+`
+const FootnoteDummy = styled.div``
