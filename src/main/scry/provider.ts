@@ -944,7 +944,7 @@ export class Sts2ScryProvider {
       this.watchlistInFlight = true
       const requestedHash = watchlistKey
       const character = this.character
-      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 12).then((items) => {
+      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 20).then((items) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
         if (requestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`) {
