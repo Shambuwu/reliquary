@@ -625,11 +625,15 @@ export class EventOption extends ScryObject {
   get IsProceed(): boolean {
     return this.boolean('IsProceed') as boolean
   }
-  /** Full TextKey is e.g. NEOW.pages.INITIAL.options.PRECISE_SCISSORS -> PRECISE_SCISSORS. */
+  /** Full TextKey is e.g. NEOW.pages.INITIAL.options.PRECISE_SCISSORS. */
   getChoiceId(): string {
     const key = this.TextKey
     const idx = key.lastIndexOf('.')
     return idx === -1 ? key : key.slice(idx + 1)
+  }
+  /** Event identifier from the first TextKey segment (e.g. NEOW). */
+  getEventId(): string {
+    return this.TextKey.split('.')[0] ?? ''
   }
 }
 
@@ -677,6 +681,14 @@ export class NEventRoom extends ScryObject {
       return sceneObj.cast(NAncientEventLayout)
     }
     return null
+  }
+  /** A regular or Ancient event-choice layout, identified by its options container. */
+  getEventLayout(): NEventLayout | null {
+    const scene = this._eventContainer._currentScene
+    if (!scene) return null
+    const sceneObj = new ScryObject(scene)
+    const options = sceneObj.object('_optionsContainer', true)
+    return options ? sceneObj.cast(NEventLayout) : null
   }
 }
 
