@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import styled, { keyframes } from 'styled-components'
 import type { Sts2LayoutState, Sts2Rect, Sts2StatPanel } from '@shared/types'
 // The A–F palette is shared with the Codex tab, which grades the same cards —
@@ -107,13 +107,12 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
         ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
         : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
-      <BadgeEmblem $heat={heat}>
-        {heat === 'hot' || heat === 'fire' ? <ShieldFlame $heat={heat} /> : null}
-        <ScoreShield $heat={heat}>
-          <ShieldInset>
-            <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
-          </ShieldInset>
-        </ScoreShield>
+      <BadgeEmblem>
+        <ShieldArtwork score={stats.score} />
+        {stats.score != null && Math.round(stats.score) > 0 ? (
+          <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
+        ) : null}
+        <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
       </BadgeEmblem>
       <MetricStrip $heat={heat}>
         {stats.smithing ? (
@@ -156,50 +155,217 @@ type BadgeHeat = 'muted' | 'dull' | 'warm' | 'hot' | 'fire'
 
 const BADGE_HEAT: Record<
   BadgeHeat,
-  { shield: string; border: string; glow: string; strip: string; stripBorder: string }
+  { strip: string; stripBorder: string }
 > = {
   muted: {
-    shield: 'linear-gradient(145deg, #d6d9d8 0%, #777d82 42%, #303943 100%)',
-    border: '#e3e5e3',
-    glow: '0 1px 5px rgba(0, 0, 0, 0.9)',
-    strip: 'linear-gradient(180deg, #3b4249 0%, #1c2229 100%)',
-    stripBorder: 'rgba(196, 206, 211, 0.32)'
+    strip: 'linear-gradient(180deg, #343b43 0%, #171d25 100%)',
+    stripBorder: 'rgba(177, 190, 201, 0.34)'
   },
   dull: {
-    shield: 'linear-gradient(145deg, #dfc58a 0%, #87643a 45%, #34261e 100%)',
-    border: '#f0d69b',
-    glow: '0 0 6px rgba(176, 128, 58, 0.3), 0 1px 5px #000',
-    strip: 'linear-gradient(180deg, #514332 0%, #241d1c 100%)',
-    stripBorder: 'rgba(232, 190, 117, 0.34)'
+    strip: 'linear-gradient(180deg, #354755 0%, #17232d 100%)',
+    stripBorder: 'rgba(127, 174, 193, 0.4)'
   },
   warm: {
-    shield: 'linear-gradient(145deg, #fff2aa 0%, #e6a438 40%, #71300f 100%)',
-    border: '#fff0b6',
-    glow: '0 0 8px rgba(255, 182, 63, 0.38), 0 1px 5px #000',
-    strip: 'linear-gradient(180deg, #65452a 0%, #2d211b 100%)',
-    stripBorder: 'rgba(255, 208, 112, 0.48)'
+    strip: 'linear-gradient(180deg, #264d53 0%, #14292f 100%)',
+    stripBorder: 'rgba(113, 207, 204, 0.42)'
   },
   hot: {
-    shield: 'linear-gradient(145deg, #fff8be 0%, #ffad30 27%, #ef4b16 68%, #681409 100%)',
-    border: '#fff0b0',
-    glow: '0 0 8px rgba(255, 211, 100, 0.78), 0 0 17px rgba(255, 78, 20, 0.7), 0 1px 6px #000',
-    strip: 'linear-gradient(180deg, #743821 0%, #351b19 100%)',
-    stripBorder: 'rgba(255, 150, 83, 0.58)'
+    strip: 'linear-gradient(180deg, #5c522d 0%, #29251b 100%)',
+    stripBorder: 'rgba(235, 206, 116, 0.48)'
   },
   fire: {
-    shield: 'linear-gradient(145deg, #fffbd0 0%, #ffd34b 18%, #ff7621 42%, #e52c0d 72%, #510b08 100%)',
-    border: '#fff5c3',
-    glow: '0 0 7px rgba(255, 238, 166, 0.95), 0 0 18px rgba(255, 101, 22, 0.9), 0 0 29px rgba(198, 29, 7, 0.55), 0 1px 6px #000',
-    strip: 'linear-gradient(180deg, #85321f 0%, #3c1514 100%)',
-    stripBorder: 'rgba(255, 177, 115, 0.72)'
+    strip: 'linear-gradient(180deg, #743821 0%, #351b19 100%)',
+    stripBorder: 'rgba(255, 150, 83, 0.58)'
   }
+}
+
+interface ShieldStop {
+  score: number
+  rim: string
+  highlight: string
+  top: string
+  bottom: string
+  faceTop: string
+  faceBottom: string
+  glow: string
+}
+
+/** The reference badge evolves from cold steel through cyan, gold and flame. */
+const SHIELD_STOPS: ShieldStop[] = [
+  { score: 0, rim: '#60666c', highlight: '#b8bec2', top: '#515961', bottom: '#242b34', faceTop: '#35404a', faceBottom: '#111821', glow: '#9daab3' },
+  { score: 20, rim: '#617b91', highlight: '#c4d2dc', top: '#4d6174', bottom: '#1b2b3b', faceTop: '#263b4d', faceBottom: '#101b28', glow: '#8faec5' },
+  { score: 35, rim: '#4b98ad', highlight: '#c4e6e8', top: '#36778e', bottom: '#163747', faceTop: '#1d5368', faceBottom: '#102531', glow: '#66c4d4' },
+  { score: 55, rim: '#57b7b0', highlight: '#d0f0d7', top: '#398d89', bottom: '#17494b', faceTop: '#1e696b', faceBottom: '#102e35', glow: '#7bd9ce' },
+  { score: 60, rim: '#b4b96c', highlight: '#f0e8a7', top: '#85864d', bottom: '#414326', faceTop: '#505332', faceBottom: '#20251b', glow: '#d4d28a' },
+  { score: 70, rim: '#d3a34f', highlight: '#fff0bd', top: '#ae8135', bottom: '#674018', faceTop: '#765023', faceBottom: '#2c1e16', glow: '#f2c56a' },
+  { score: 80, rim: '#e68b38', highlight: '#fff0ad', top: '#c76b25', bottom: '#783016', faceTop: '#8f431f', faceBottom: '#351b17', glow: '#ff9a43' },
+  { score: 90, rim: '#ec632c', highlight: '#fff0bd', top: '#cf4d21', bottom: '#751b12', faceTop: '#9a321b', faceBottom: '#3a1412', glow: '#ff6a2b' },
+  { score: 100, rim: '#ff7b32', highlight: '#fff8d2', top: '#e45a20', bottom: '#8d150b', faceTop: '#ad3518', faceBottom: '#46100c', glow: '#ffad33' }
+]
+
+function mixHex(a: string, b: string, amount: number): string {
+  const x = Number.parseInt(a.slice(1), 16)
+  const y = Number.parseInt(b.slice(1), 16)
+  const channel = (shift: number): number =>
+    Math.round(((x >> shift) & 255) + (((y >> shift) & 255) - ((x >> shift) & 255)) * amount)
+  return `#${[channel(16), channel(8), channel(0)].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+
+function shieldPalette(score: number | null): Omit<ShieldStop, 'score'> {
+  const value = Math.max(0, Math.min(100, score ?? 0))
+  let lower = SHIELD_STOPS[0]
+  let upper = SHIELD_STOPS[SHIELD_STOPS.length - 1]
+  for (let i = 1; i < SHIELD_STOPS.length; i++) {
+    if (value <= SHIELD_STOPS[i].score) {
+      lower = SHIELD_STOPS[i - 1]
+      upper = SHIELD_STOPS[i]
+      break
+    }
+  }
+  const t = upper.score === lower.score ? 0 : (value - lower.score) / (upper.score - lower.score)
+  return {
+    rim: mixHex(lower.rim, upper.rim, t),
+    highlight: mixHex(lower.highlight, upper.highlight, t),
+    top: mixHex(lower.top, upper.top, t),
+    bottom: mixHex(lower.bottom, upper.bottom, t),
+    faceTop: mixHex(lower.faceTop, upper.faceTop, t),
+    faceBottom: mixHex(lower.faceBottom, upper.faceBottom, t),
+    glow: mixHex(lower.glow, upper.glow, t)
+  }
+}
+
+function ShieldArtwork({ score }: { score: number | null }): JSX.Element {
+  const id = `shield-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const palette = shieldPalette(score)
+  const value = score ?? 0
+  const flameLevel = value >= 80 ? Math.min(1, (value - 76) / 24) : 0
+  return (
+    <svg
+      viewBox="0 0 72 84"
+      width="46"
+      height="54"
+      aria-hidden="true"
+      focusable="false"
+      style={{ overflow: 'visible', position: 'absolute', top: 0, left: 1 }}
+    >
+      <defs>
+        <linearGradient id={`${id}-rim`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor={palette.highlight} />
+          <stop offset="0.34" stopColor={palette.rim} />
+          <stop offset="0.7" stopColor={palette.top} />
+          <stop offset="1" stopColor={palette.bottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-body`} x1="0" y1="0" x2="0.18" y2="1">
+          <stop offset="0" stopColor={palette.top} />
+          <stop offset="1" stopColor={palette.bottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-face`} x1="0" y1="0" x2="0.1" y2="1">
+          <stop offset="0" stopColor={palette.faceTop} />
+          <stop offset="1" stopColor={palette.faceBottom} />
+        </linearGradient>
+        <linearGradient id={`${id}-flame`} x1="0" y1="0" x2="0.2" y2="1">
+          <stop offset="0" stopColor="#fff7b5" />
+          <stop offset="0.28" stopColor="#ffcf4c" />
+          <stop offset="0.62" stopColor="#ff741f" />
+          <stop offset="1" stopColor="#c71e0c" />
+        </linearGradient>
+        <filter id={`${id}-glow`} x="-45%" y="-35%" width="190%" height="190%">
+          <feGaussianBlur stdDeviation="2.4" />
+        </filter>
+        <filter id={`${id}-shadow`} x="-30%" y="-25%" width="160%" height="170%">
+          <feGaussianBlur in="SourceAlpha" stdDeviation="1.7" result="blur" />
+          <feOffset in="blur" dx="0" dy="2" result="offset" />
+          <feComponentTransfer>
+            <feFuncA type="linear" slope="0.72" />
+          </feComponentTransfer>
+          <feMerge>
+            <feMergeNode />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      {flameLevel > 0 ? (
+        <g opacity={0.62 + flameLevel * 0.38}>
+          <path
+            d="M9 73 C2 67 2 59 7 52 C1 45 4 35 12 28 C9 39 15 44 19 47 C16 35 21 23 29 14 C27 28 33 34 36 40 C39 27 46 17 55 10 C51 25 56 32 62 36 C68 30 69 23 69 18 C76 32 71 44 65 52 C70 60 66 68 60 73 C48 79 22 79 9 73 Z"
+            fill={`url(#${id}-flame)`}
+            filter={`url(#${id}-glow)`}
+          />
+          <path
+            d="M10 70 C4 63 8 55 13 50 C12 59 18 63 23 65 M59 69 C66 62 63 54 59 49 C59 58 53 63 49 65"
+            fill="none"
+            stroke="#ffb747"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            opacity={0.65}
+          />
+        </g>
+      ) : null}
+      <path
+        d="M36 3 L60 14 L67 23 L62 55 L36 79 L10 55 L5 23 L12 14 Z"
+        fill={`url(#${id}-rim)`}
+        stroke={palette.bottom}
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+        filter={`url(#${id}-shadow)`}
+      />
+      <path
+        d="M36 9 L56 19 L61 25 L57 52 L36 72 L15 52 L11 25 L16 19 Z"
+        fill={`url(#${id}-body)`}
+        stroke={palette.highlight}
+        strokeOpacity="0.38"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M36 14 L53 22 L57 27 L53 49 L36 67 L19 49 L15 27 L19 22 Z"
+        fill={`url(#${id}-face)`}
+      />
+      <path
+        d="M12 20 L36 7 L60 20 M12 25 L16 51 L36 72"
+        fill="none"
+        stroke={palette.highlight}
+        strokeOpacity="0.72"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M60 25 L56 51 L36 72"
+        fill="none"
+        stroke={palette.bottom}
+        strokeOpacity="0.92"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M19 23 L36 15 L53 23"
+        fill="none"
+        stroke="#ffffff"
+        strokeOpacity="0.23"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      {value >= 90 ? (
+        <path
+          d="M10 63 C15 68 21 69 26 69 M62 63 C57 68 51 69 46 69"
+          fill="none"
+          stroke="#ffe8a0"
+          strokeOpacity="0.72"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      ) : null}
+    </svg>
+  )
 }
 
 function heatFor(score: number | null): BadgeHeat {
   if (score == null || score < 20) return 'muted'
-  if (score < 35) return 'dull'
-  if (score < 50) return 'warm'
-  if (score < 65) return 'hot'
+  if (score < 30) return 'dull'
+  if (score < 60) return 'warm'
+  if (score < 85) return 'hot'
   return 'fire'
 }
 
@@ -561,23 +727,7 @@ const badgeEnter = keyframes`
   to { opacity: 1; filter: brightness(1); }
 `
 
-const firePulse = keyframes`
-  0%, 100% {
-    filter: brightness(1);
-    box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), 0 0 5px rgba(255, 232, 139, 0.48), 0 0 12px rgba(255, 75, 16, 0.48), 0 1px 5px #000;
-  }
-  50% {
-    filter: brightness(1.12);
-    box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), 0 0 8px rgba(255, 244, 180, 0.78), 0 0 19px rgba(255, 75, 16, 0.72), 0 1px 5px #000;
-  }
-`
-
-const flameFlicker = keyframes`
-  0%, 100% { transform: translateY(1px) scale(0.98) rotate(-1deg); filter: brightness(0.96); }
-  50% { transform: translateY(-2px) scale(1.05) rotate(1deg); filter: brightness(1.2); }
-`
-
-const BadgeAnchor = styled.div<{ $card: boolean }>`
+const BadgeAnchor =const BadgeAnchor = styled.div<{ $card: boolean }>`
   position: absolute;
   z-index: 20;
   display: flex;
@@ -590,77 +740,41 @@ const BadgeAnchor = styled.div<{ $card: boolean }>`
   filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
 `
 
-const BadgeEmblem = styled.span<{ $heat: BadgeHeat }>`
+const BadgeEmblem = styled.span`
   position: relative;
   isolation: isolate;
-  flex: 0 0 40px;
-  width: 40px;
-  height: 46px;
-  display: grid;
-  place-items: center;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 62px;
+  display: block;
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.95));
 `
 
-const ShieldFlame = styled.span<{ $heat: BadgeHeat }>`
-  position: absolute;
-  z-index: 0;
-  top: -7px;
-  left: -5px;
-  width: 50px;
-  height: 54px;
-  opacity: ${(p) => p.$heat === 'fire' ? 1 : 0.78};
-  clip-path: polygon(
-    50% 0, 59% 17%, 76% 5%, 74% 25%, 97% 16%, 86% 41%,
-    100% 52%, 85% 65%, 76% 86%, 50% 100%, 24% 86%, 15% 65%,
-    0 52%, 14% 41%, 3% 16%, 26% 25%, 24% 5%, 41% 17%
-  );
-  background: ${(p) => p.$heat === 'fire'
-    ? 'linear-gradient(180deg, #fff8c5 0%, #ffd23f 24%, #ff6a1a 56%, #c91e0b 100%)'
-    : 'linear-gradient(180deg, #ffe69a 0%, #ff9c27 38%, #dc3211 100%)'};
-  filter: drop-shadow(0 0 5px rgba(255, 106, 24, 0.9));
-  animation: ${flameFlicker} 1.65s ease-in-out infinite;
-`
-
-const ScoreShield = styled.div<{ $heat: BadgeHeat }>`
-  position: relative;
-  z-index: 1;
-  width: 36px;
-  height: 42px;
-  flex: 0 0 36px;
-  display: grid;
-  place-items: center;
-  clip-path: polygon(50% 0, 88% 11%, 100% 24%, 91% 70%, 50% 100%, 9% 70%, 0 24%, 12% 11%);
-  background: ${(p) => BADGE_HEAT[p.$heat].shield};
-  border: 1px solid ${(p) => BADGE_HEAT[p.$heat].border};
-  box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.85), ${(p) => BADGE_HEAT[p.$heat].glow};
-  filter: drop-shadow(0 0 2px ${(p) => BADGE_HEAT[p.$heat].border});
-  animation: ${(p) => p.$heat === 'fire' ? `${firePulse} 2.5s ease-in-out infinite` : p.$heat === 'hot' ? `${firePulse} 3.4s ease-in-out infinite` : 'none'};
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 2px;
-    clip-path: polygon(50% 0, 88% 11%, 100% 24%, 91% 70%, 50% 100%, 9% 70%, 0 24%, 12% 11%);
-    background: linear-gradient(155deg, rgba(255,255,255,0.42), transparent 28%, rgba(0,0,0,0.4) 78%);
-    pointer-events: none;
-  }
-`
-
-const ShieldInset = styled.span`
-  position: absolute;
-  inset: 4px;
-  display: grid;
-  place-items: center;
-  clip-path: polygon(50% 0, 87% 12%, 96% 25%, 87% 69%, 50% 95%, 13% 69%, 4% 25%, 13% 12%);
-  background: linear-gradient(155deg, rgba(39, 19, 17, 0.58), rgba(17, 13, 19, 0.88));
-  box-shadow: inset 0 1px 3px rgba(255, 224, 146, 0.52);
-`
-
 const ScoreNumber = styled.span`
-  position: relative;
+  position: absolute;
   z-index: 2;
-  color: #fff;
-  font: 800 15px/1 'Kreon', Georgia, serif;
-  text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 230, 160, 0.28);
+  top: 25px;
+  left: 2px;
+  right: 2px;
+  transform: translateY(-50%);
+  color: #f7f1df;
+  text-align: center;
+  font: 800 14px/1 'Kreon', Georgia, serif;
+  letter-spacing: -0.5px;
+  text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 238, 193, 0.26);
+  pointer-events: none;
+`
+
+const ScoreCaption = styled.span`
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  color: #90949a;
+  text-align: center;
+  font: 600 9px/1 'Kreon', Georgia, serif;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
 `
 
 const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
