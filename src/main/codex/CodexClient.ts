@@ -676,10 +676,13 @@ export class CodexClient {
    * Cards carried by nearby winning decks that this run does not own yet.
    * Uses the nightly run-vector index and is called only when the owned deck changes.
    */
-  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 12): Promise<Array<{
+  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 20): Promise<Array<{
     id: string
     name: string
     score: number
+    baseScore: number
+    synergyLift: number
+    winnerSupport: number | null
     scoreType: 'synergy' | 'support'
     contributions: Array<{
       id: string
@@ -698,49 +701,73 @@ export class CodexClient {
     if (deck.length) params.set('cards', [...new Set(deck)].join(','))
     if (relics.length) params.set('relics', [...new Set(relics)].join(','))
     try {
+      // The deck advisor identifies cards carried by the nearest winning runs.
+      // Its support percentage is useful context, but it is NOT itself a card
+      // rating and must never be confused with a synergy multiplier.
       const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
       if (res?.available !== true || !Array.isArray(res.items)) return null
       const candidates = res.items
         .filter((item: any) => item?.etype === 'cards' && typeof item.id === 'string')
         .slice(0, limit)
       if (!candidates.length) return []
-      // Re-score likely future cards against both the owned deck and relics.
-      // draft-advice returns the recorded pairwise sources for each candidate.
+
+      // draft-advice starts with the card's baseline offer take-rate and
+      // multiplies it by empirically measured pairwise lifts from cards/relics
+      // already owned. A ratio of 1.0 is neutral, not a score of 50.
       const held = [
         ...deck.map((id) => `cards:${id}`),
         ...relics.map((id) => `relics:${id}`)
       ]
       const advice = await this.advise(held, candidates.map((item: any) => item.id))
+
       return candidates.map((item: any) => {
         const a = advice?.[item.id]
-        // The score ratio is the signal: 50 is neutral (1× baseline), and
-        // values above 50 mean the current deck improves this card's draft value.
-        // Do not require a separate prose reason: structured contribution data
-        // can be present even when the API omits its display string.
-        if (a && a.base > 0 && a.score / a.base >= 1) {
-          const lift = a.score / a.base
-          const score = Math.max(0, Math.min(100, Math.round(lift * 50)))
-          return {
-            id: item.id,
-            name: typeof item.name === 'string' ? item.name : prettify(item.id),
-            score,
-            scoreType: 'synergy' as const,
-            contributions: a.contributions,
-            reason: a.reasons.length
-              ? `Synergy from: ${a.reasons.join(', ')}.`
-              : 'Deck-conditioned draft value is at or above the standalone baseline.'
-          }
-        }
-        const support = typeof item.support === 'number' ? Math.round(item.support) : 0
+        const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
+        const winnerSupport = typeof item.support === 'number' ? item.support : null
+        // Codex Score is a Bayesian-shrunk 0–100 community win-rate rating.
+        // Nearby-winner support is an honest fallback for cards without a
+        // published baseline score in this snapshot.
+        const baseScore = typeof codexBase === 'number'
+          ? codexBase
+          : winnerSupport ?? 0
+
+        const synergyLift = a && a.base > 0 ? a.score / a.base : 1
+        // Convert multiplicative lift into a bounded, symmetric point delta:
+        // 2× pairwise draft preference adds 12 points; 0.5× removes 12.
+        // This leaves the underlying card rating visible instead of replacing
+        // every neutral candidate with 50.
+        const boundedLift = Math.max(0.25, Math.min(4, synergyLift))
+        const adjustment = 12 * Math.log2(boundedLift)
+        const score = Math.max(0, Math.min(100, Math.round(baseScore + adjustment)))
+
+        // A neutral/no-evidence result belongs under TOP CARDS. CARD SYNERGIES
+        // requires recorded positive pairwise evidence AND a net positive lift.
+        const hasPositivePair = (a?.contributions ?? []).some(
+          (entry) => entry.lift != null && entry.lift > 1.05
+        )
+        const isSynergy =
+          hasPositivePair && synergyLift > 1.05 && score >= 50
+
+        const adjustmentRounded = Math.round(score - baseScore)
+        const adjustmentText = `${adjustmentRounded >= 0 ? '+' : ''}${adjustmentRounded}`
+        const name = typeof item.name === 'string' ? item.name : prettify(item.id)
+        const reason =
+          `Base ${codexBase == null ? 'winning-deck support' : 'Codex Score'} ${Math.round(baseScore)}; ` +
+          `net pairwise deck lift ${synergyLift.toFixed(2)}× (${adjustmentText} points).` +
+          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks.`)
+
         return {
           id: item.id,
-          name: typeof item.name === 'string' ? item.name : prettify(item.id),
-          score: support,
-          scoreType: 'support' as const,
-          contributions: [],
-          reason: `Carried by ${support}% of the nearest winning decks for this build.`
+          name,
+          score,
+          baseScore: Math.round(baseScore),
+          synergyLift,
+          winnerSupport,
+          scoreType: isSynergy ? 'synergy' as const : 'support' as const,
+          contributions: a?.contributions ?? [],
+          reason
         }
-      })
+      }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
