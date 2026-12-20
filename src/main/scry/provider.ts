@@ -1204,10 +1204,19 @@ function prettifyId(id: string): string {
 function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
   panel.deckScored = true
   panel.reasons = a.reasons
-  // Drop the global 0..100 "Score" row so we don't show two different "scores"
-  // on different scales in the same panel.
+  // The badge uses the deck-conditioned score when the API has ranked this
+  // exact offer set; global Codex score remains available in the hover table.
+  if (panel.badge) {
+    panel.badge = { ...panel.badge, score: Math.round(a.score * 100) }
+  }
+  // Keep the dynamic score explicit in the detail panel and preserve the
+  // separate global score/tier in the badge metadata.
   const rows = panel.rows.filter(([label]) => label !== 'Score')
-  panel.rows = [['For your deck', deckScoreGrade(a.score * 100)], ...rows]
+  panel.rows = [
+    ['For your deck', deckScoreGrade(a.score * 100)],
+    ['Deck score', String(Math.round(a.score * 100))],
+    ...rows
+  ]
 }
 
 /**
