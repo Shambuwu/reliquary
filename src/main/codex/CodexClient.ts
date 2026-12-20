@@ -67,6 +67,8 @@ interface MetricRow {
   pick_rate_by_act: Array<number | null>
   lift: number | null
   lift_n: number
+  offered: number
+  picked: number
   picks: number
 }
 
@@ -232,6 +234,8 @@ export class CodexClient {
               : [null, null, null],
             lift: numOrNull(row.lift),
             lift_n: Number.isFinite(row.lift_n) ? row.lift_n : 0,
+            offered: Number.isFinite(row.offered) ? row.offered : 0,
+            picked: Number.isFinite(row.picked) ? row.picked : 0,
             picks: row.picks
           }
           // The TRAP z-scores compare an item against the population it was
@@ -458,9 +462,9 @@ export class CodexClient {
         : m.pick_rate
     const runWinDelta = isShop ? shop?.lift ?? null : m.lift
     const winRate = isShop ? shop?.win_rate ?? null : m.win_rate
-    const sample = isShop ? shop?.seen ?? null : m.picks
+    const sample = isShop ? shop?.seen ?? null : hitKind === 'cards' ? m.offered : m.picks
     const pickLabel = isShop ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
-    const sampleLabel = isShop ? 'Shelf appearances' : 'Picks'
+    const sampleLabel = isShop ? 'Shelf appearances' : hitKind === 'cards' ? 'Offers' : 'Picks'
 
     // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
@@ -468,6 +472,7 @@ export class CodexClient {
     rows.push(['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`])
     if (pickRate != null) rows.push([source === 'merchant' ? 'Buy rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
     if (runWinDelta != null) rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
+    rows.push(['Act win-rate lift', 'Not published in the available community metrics'])
     rows.push([sampleLabel, fmtCount(sample)])
 
     const badge: Sts2ChoiceBadgeStats = {
