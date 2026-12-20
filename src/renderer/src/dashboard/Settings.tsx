@@ -180,7 +180,7 @@ export function Settings(): JSX.Element {
             <RowAside>
               <Button
                 onClick={() =>
-                  window.spectra.openExternal('https://github.com/ProjectBarks/reliquary')
+                  window.spectra.openExternal('https://github.com/Shambuwu/reliquary')
                 }
               >
                 <StarMark viewBox="0 0 14 14" aria-hidden>
