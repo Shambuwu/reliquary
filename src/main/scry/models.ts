@@ -162,6 +162,10 @@ export class Player extends ScryObject {
     const value = this.object('Deck', true)
     return value ? new CardPile(value) : null
   }
+  /** Owned relics for the live run, used as context for synergy recommendations. */
+  get Relics(): List<AbstractModel> {
+    return new List(this.object('Relics'), AbstractModel)
+  }
 }
 
 export class Creature extends ScryObject {
