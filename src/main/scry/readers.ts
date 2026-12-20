@@ -427,6 +427,8 @@ export function readNGameState(context: GodotContext): RawNGameState | null {
 export interface RawItem {
   kind: 'card' | 'relic' | 'potion' | 'choice'
   id: string | null
+  /** Parent event ID for a normal event choice, when applicable. */
+  contextId?: string
   cost?: number
   isHovered: boolean
   /**
@@ -450,7 +452,7 @@ export interface RawVisibleItems {
    *                (NOT additive — must not get "add to your deck" advice)
    * merchant     — shop stock · ancient — ancient event choices
    */
-  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient'
+  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event'
   items: RawItem[]
 }
 
@@ -581,13 +583,15 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
     return { source: 'merchant', items }
   }
 
-  // 3) Ancient event choices.
+  // 3) Ancient and normal event choices.
   if (room instanceof NEventRoom) {
-    const ancient = (room as NEventRoom).getAncientLayout()
-    if (ancient) {
-      const containerPos = ancient._optionsContainer.computeGlobalPosition(screenSize)
+    const eventRoom = room as NEventRoom
+    const ancient = eventRoom.getAncientLayout()
+    const layout = ancient ?? eventRoom.getEventLayout()
+    if (layout) {
+      const containerPos = layout._optionsContainer.computeGlobalPosition(screenSize)
       const items: RawItem[] = []
-      for (const button of ancient.getOptionButtons()) {
+      for (const button of layout.getOptionButtons()) {
         const control = button.getControl()
         if (!control.isVisible()) continue
         if (safe(() => button.Option.IsProceed, false)) continue
@@ -597,6 +601,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
         items.push({
           kind: 'choice',
           id: safe(() => button.Option.getChoiceId(), null),
+          contextId: ancient ? undefined : safe(() => button.Option.getEventId(), undefined),
           isHovered: safe(() => button._isHovered, false),
           cx,
           cy,
@@ -604,7 +609,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           h
         })
       }
-      return { source: 'ancient', items }
+      return { source: ancient ? 'ancient' : 'event', items }
     }
   }
 
