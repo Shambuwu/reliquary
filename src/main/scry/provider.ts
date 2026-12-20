@@ -578,7 +578,14 @@ export class Sts2ScryProvider {
   private pollItems(raw: RawVisibleItems | null, tips: RawHoverTips | null): void {
     const value: Sts2LayoutState = raw
       ? this.toLayoutState(raw)
-      : { source: 'none', panels: [] }
+      : {
+          source: 'none',
+          panels: [],
+          watchlist: {
+            items: this.watchlistCache,
+            pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== this.deckHash)
+          }
+        }
     // Carried through untouched, and only when a panel could actually be shown:
     // it is the renderer that decides where a panel goes, and this is the only
     // thing it was missing to keep out from under the game's own tooltip.
