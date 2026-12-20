@@ -391,9 +391,14 @@ export class CodexClient {
       ]
       if (Array.isArray(skip.pick_act)) {
         const byAct = skip.pick_act
-          .map((value, index) => value == null ? null : `Act ${index + 1} ${Number(value).toFixed(1)}`)
+          .map((value, index) => {
+            const total = skip.off_act?.[index]
+            return value == null || total == null || total === 0
+              ? null
+              : `Act ${index + 1} ${(Number(value) / Number(total) * 100).toFixed(1)}%`
+          })
           .filter((value): value is string => value !== null)
-        if (byAct.length) skipRows.splice(1, 0, ['Skip count by act', byAct.join(' · ')])
+        if (byAct.length) skipRows.splice(1, 0, ['Skip rate by act', byAct.join(' · ')])
       }
       return {
         rows: skipRows,
