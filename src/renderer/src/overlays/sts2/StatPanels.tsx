@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import styled, { keyframes } from 'styled-components'
-import type { Sts2LayoutState, Sts2Rect, Sts2StatPanel } from '@shared/types'
+import type { Sts2LayoutState, Sts2Rect, Sts2SkipRecommendation, Sts2StatPanel } from '@shared/types'
 // The A–F palette is shared with the Codex tab, which grades the same cards —
 // two copies would eventually disagree about what a "B" looks like.
 import { TIER_COLORS } from '../../codex/tiers'
@@ -19,11 +19,15 @@ export function StatPanels({
   panels,
   gameTips,
   shopGold,
+  skipRecommendation,
+  skipRecommendationPending = false,
   showHoverPanels = true
 }: {
   panels: Sts2StatPanel[]
   gameTips?: Sts2LayoutState['gameTips']
   shopGold?: number | null
+  skipRecommendation?: Sts2SkipRecommendation | null
+  skipRecommendationPending?: boolean
   showHoverPanels?: boolean
 }): JSX.Element {
   // Match the original: only the item the game reports as hovered shows its full
@@ -31,11 +35,19 @@ export function StatPanels({
   // one panel is on screen at a time instead of every item's tip overlapping.
   const visible = showHoverPanels ? panels.filter((p) => p.isHovered) : []
   const obstacles = gameTips ? [...gameTips.text, ...gameTips.card] : []
+  const skipPanel = panels.find((panel) => panel.id?.toUpperCase() === 'SKIP') ?? null
   return (
     <>
       {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
+      {skipPanel && (skipRecommendation || skipRecommendationPending) ? (
+        <SkipRecommendationBadge
+          panel={skipPanel}
+          recommendation={skipRecommendation ?? null}
+          pending={skipRecommendationPending}
+        />
+      ) : null}
       {panels.map((panel, i) => (
-        panel.badge || panel.score != null ? (
+        panel.id?.toUpperCase() !== 'SKIP' && (panel.badge || panel.score != null) ? (
           <ChoiceBadge
             key={`badge-${panel.header}-${i}-${panel.badge?.score ?? panel.score ?? 'none'}`}
             panel={panel}
@@ -56,6 +68,55 @@ function GoldIndicator({ gold }: { gold: number }): JSX.Element {
       <GoldLabel>Gold</GoldLabel>
       <GoldValue>{gold.toLocaleString()}</GoldValue>
     </GoldAnchor>
+  )
+}
+
+function SkipRecommendationBadge({
+  panel,
+  recommendation,
+  pending
+}: {
+  panel: Sts2StatPanel
+  recommendation: Sts2SkipRecommendation | null
+  pending: boolean
+}): JSX.Element {
+  const left = Math.max(12, Math.min(88, panel.x * 100))
+  const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
+  const skipFavoured = recommendation?.decision === 'SKIP'
+  const title = recommendation
+    ? `Skip score ${recommendation.skipScore}%. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
+    : 'Comparing the offered cards against the current deck and relics.'
+  return (
+    <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
+      <SkipDecisionButton
+        type="button"
+        disabled
+        $skip={skipFavoured}
+        title={title}
+        aria-label={title}
+      >
+        <SkipDecisionHeading>
+          {pending ? 'COMPARING OFFER' : skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD'}
+        </SkipDecisionHeading>
+        <SkipDecisionMetrics>
+          <SkipDecisionMetric>
+            <SkipDecisionLabel>SKIP SCORE</SkipDecisionLabel>
+            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}%` : '…'}</SkipDecisionValue>
+          </SkipDecisionMetric>
+          <SkipDecisionDivider />
+          <SkipDecisionMetric>
+            <SkipDecisionLabel>RUN WR</SkipDecisionLabel>
+            <SkipDecisionValue>{recommendation?.runWinRate == null ? '—' : `${recommendation.runWinRate.toFixed(1)}%`}</SkipDecisionValue>
+          </SkipDecisionMetric>
+        </SkipDecisionMetrics>
+        {recommendation ? (
+          <SkipDecisionBest>
+            Best offer: {recommendation.bestCardName} · {recommendation.bestCardScore}
+            {recommendation.communitySkipRate == null ? '' : ` · Community skip ${recommendation.communitySkipRate.toFixed(1)}%`}
+          </SkipDecisionBest>
+        ) : null}
+      </SkipDecisionButton>
+    </SkipDecisionAnchor>
   )
 }
 
@@ -677,6 +738,76 @@ function placePanel(
   }
   return { left: best.left, top: best.top }
 }
+
+const SkipDecisionAnchor = styled.div`
+  position: absolute;
+  z-index: 24;
+  transform: translateX(-50%);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 3px 4px rgba(0,0,0,0.82));
+`
+const SkipDecisionButton = styled.button<{ $skip: boolean }>`
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 154px;
+  max-width: 194px;
+  padding: 5px 8px 4px;
+  color: #fff2d6;
+  background: ${(p) => p.$skip
+    ? 'linear-gradient(180deg, rgba(89, 39, 28, 0.97), rgba(38, 21, 21, 0.98))'
+    : 'linear-gradient(180deg, rgba(33, 72, 53, 0.97), rgba(16, 34, 30, 0.98))'};
+  border: 1px solid ${(p) => p.$skip ? 'rgba(255, 131, 79, 0.76)' : 'rgba(120, 214, 153, 0.72)'};
+  border-radius: 7px;
+  box-shadow: inset 0 1px rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.6);
+  opacity: 1;
+  &:disabled { opacity: 1; cursor: default; }
+`
+const SkipDecisionHeading = styled.span`
+  margin-bottom: 4px;
+  color: #f5d69c;
+  text-align: center;
+  font: 800 8px/1 'Montserrat', sans-serif;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px #000;
+`
+const SkipDecisionMetrics = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+`
+const SkipDecisionMetric = styled.span`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+`
+const SkipDecisionLabel = styled.span`
+  color: #c6c1b5;
+  font: 700 7px/1 'Montserrat', sans-serif;
+  letter-spacing: 0.05em;
+`
+const SkipDecisionValue = styled.strong`
+  color: #fff1d2;
+  font: 800 13px/1 'Cascadia Code', monospace;
+  text-shadow: 0 1px 3px #000;
+`
+const SkipDecisionDivider = styled.span`
+  width: 1px;
+  align-self: stretch;
+  background: rgba(255,255,255,0.22);
+`
+const SkipDecisionBest = styled.span`
+  margin-top: 4px;
+  color: rgba(255, 239, 211, 0.78);
+  text-align: center;
+  white-space: nowrap;
+  font: 7px/1.2 'Montserrat', sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+`
 
 const GoldAnchor = styled.div`
   position: absolute;

@@ -140,6 +140,8 @@ export function Sts2Overlay(): JSX.Element {
         <StatPanels
           panels={panels}
           gameTips={layout?.gameTips}
+          skipRecommendation={layout?.skipRecommendation}
+          skipRecommendationPending={layout?.skipRecommendationPending}
           showHoverPanels={false}
           shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
         />
