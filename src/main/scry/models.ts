@@ -458,11 +458,41 @@ export class NCardGrid extends ScryGodotObject {
   }
 }
 
+export class NCardRewardAlternativeButton extends ScryGodotObject {
+  get _isHovered(): boolean {
+    return this.boolean('_isHovered', true) ?? false
+  }
+}
+
 export class NCardRewardSelectionScreen extends IOverlayScreen {
   static ClassName =
     'MegaCrit.Sts2.Core.Nodes.Screens.CardSelection.NCardRewardSelectionScreen'
   get _cardRow(): CardRowControl {
     return new CardRowControl(this.object('_cardRow'))
+  }
+  /** The first visible reward alternative is the Skip control. */
+  getSkipButton(): NCardRewardAlternativeButton | null {
+    try {
+      const row = this.getNode().getNodeOrNull('UI/RewardAlternatives')
+      if (!row) return null
+      const visit = (node: any, depth: number): NCardRewardAlternativeButton | null => {
+        if (!node || depth > 12) return null
+        for (const child of node.getChildren()) {
+          const obj = child.getDotNetCoreObject()
+          const className = obj?.getClassName?.() ?? ''
+          if (String(className).endsWith('NCardRewardAlternativeButton')) {
+            const button = new NCardRewardAlternativeButton(obj)
+            if (button.getControl().isVisible()) return button
+          }
+          const nested = visit(child, depth + 1)
+          if (nested) return nested
+        }
+        return null
+      }
+      return visit(row, 0)
+    } catch {
+      return null
+    }
   }
 }
 
@@ -606,6 +636,55 @@ export class NMerchantInventory extends ScryGodotObject {
       new ScryGodotObject(this.object('_relicContainer')),
       NMerchantRelic
     )
+  }
+}
+
+export class RestSiteOption extends ScryObject {
+  get OptionId(): string {
+    return this.string('OptionId') as string
+  }
+  get IsEnabled(): boolean {
+    return this.boolean('IsEnabled') as boolean
+  }
+}
+
+export class NRestSiteButton extends ScryGodotObject {
+  static ClassName = 'MegaCrit.Sts2.Core.Nodes.RestSite.NRestSiteButton'
+  get Option(): RestSiteOption {
+    return new RestSiteOption(this.object('Option'))
+  }
+  get _isHovered(): boolean {
+    return this.boolean('_isHovered', true) ?? false
+  }
+}
+
+export class NRestSiteRoom extends ScryObject {
+  static ClassName = NRestSiteRoomClassName
+  get Options(): List<RestSiteOption> {
+    return new List(this.object('Options'), RestSiteOption)
+  }
+  getOptionButtons(): NRestSiteButton[] {
+    const buttons: NRestSiteButton[] = []
+    const root = new ScryGodotObject(this.obj).getNode()
+    const liveOptions = new Set([...this.Options].map((option) => option.OptionId))
+    const visit = (node: any, depth: number): void => {
+      if (!node || depth > 24) return
+      for (const child of node.getChildren()) {
+        const obj = child.getDotNetCoreObject()
+        if (obj?.getClassName?.() === NRestSiteButton.ClassName) {
+          const button = new NRestSiteButton(obj)
+          try {
+            const id = button.Option.OptionId
+            if (button.Option.IsEnabled && id !== 'MEND' && liveOptions.has(id)) buttons.push(button)
+          } catch {
+            // A button can be freed between the child walk and the option read.
+          }
+        }
+        visit(child, depth + 1)
+      }
+    }
+    visit(root, 0)
+    return buttons
   }
 }
 
