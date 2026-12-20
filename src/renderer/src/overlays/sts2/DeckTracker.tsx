@@ -29,7 +29,7 @@ export function DeckTracker({
   pileState: Sts2PileState
   cardData: Sts2CardData | null
   isPeekButtonVisible: boolean
-  onBoundsChange?: (bottom: number) => void
+  onBoundsChange?: (bottom: number | null) => void
 }): JSX.Element {
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
@@ -37,8 +37,15 @@ export function DeckTracker({
   const nav = useDraggableNav('sts2.deckTracker.topPct', 15)
 
   useLayoutEffect(() => {
+    if (!onBoundsChange) return
     const element = containerRef.current
-    if (!element || !onBoundsChange) return
+    // A hidden tracker occupies no screen area. Clear the saved obstruction so
+    // Run Intelligence returns to its normal anchor instead of staying below
+    // the monitor's old, now-invisible bottom edge.
+    if (hidden || !element) {
+      onBoundsChange(null)
+      return
+    }
     const report = (): void => onBoundsChange(element.getBoundingClientRect().bottom)
     report()
     const observer = new ResizeObserver(report)
