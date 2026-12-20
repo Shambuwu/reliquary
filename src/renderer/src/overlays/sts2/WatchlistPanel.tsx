@@ -2,25 +2,46 @@ import { useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2CardData, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
+import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /** Collapsible cards-to-watch panel backed by the live deck advisor. */
 export function WatchlistPanel({
   items,
   pending,
-  cardData
+  cardData,
+  topPx
 }: {
   items: Sts2WatchlistItem[]
   pending: boolean
   cardData: Sts2CardData | null
+  topPx?: number | null
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
 
   if (!pending && items.length === 0) return null
 
-  const active = items.find((item) => item.id === hovered) ?? null
+  const sortedItems = [...items].sort((a, b) => {
+    const scoreOrder = b.score - a.score
+    if (scoreOrder !== 0) return scoreOrder
+    if (a.scoreType !== b.scoreType) return a.scoreType === 'synergy' ? -1 : 1
+    return a.name.localeCompare(b.name)
+  })
+  const active = sortedItems.find((item) => item.id === hovered) ?? null
   return (
-    <Shell className="interactive" $collapsed={collapsed} onMouseLeave={() => setHovered(null)}>
+    <Shell
+      className="interactive"
+      $collapsed={collapsed}
+      style={{
+        top: topPx == null ? undefined : `${topPx + 12}px`,
+        maxHeight: topPx == null ? undefined : `calc(100vh - ${topPx + 24}px)`
+      }}
+      onMouseEnter={activateOverlayInput}
+      onMouseLeave={() => {
+        setHovered(null)
+        releaseOverlayInput()
+      }}
+    >
       <Header>
         <Heading>
           <Overline>RUN INTELLIGENCE</Overline>
@@ -42,7 +63,7 @@ export function WatchlistPanel({
         <>
           <Subhead>{pending ? 'Updating deck intelligence…' : 'Deck-conditioned synergy and winner support'}</Subhead>
           <List>
-            {items.map((item, index) => {
+            {sortedItems.map((item, index) => {
               const info = cardData?.[item.id]
               return (
                 <Item
@@ -103,10 +124,12 @@ export function WatchlistPanel({
 const Shell = styled.aside<{ $collapsed: boolean }>`
   position: absolute;
   top: 16%;
-  right: 18px;
+  left: 12px;
+  right: auto;
   width: 252px;
-  max-height: 62vh;
-  overflow: hidden;
+  max-height: 46vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
   color: var(--sts-color-cream);
   background: linear-gradient(155deg, oklch(0.20 0.025 300 / 96%), oklch(0.12 0.018 295 / 97%));
   border: 1px solid oklch(0.78 0.09 78 / 32%);
@@ -174,7 +197,7 @@ const List = styled.div`
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 35vh;
+  max-height: 32vh;
   overflow-y: auto;
   padding: 0 7px 7px;
   &::-webkit-scrollbar { width: 4px; }
@@ -192,7 +215,7 @@ const Item = styled.button<{ $active: boolean }>`
   background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 19%)' : 'oklch(1 0 0 / 3%)'};
   border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 48%)' : 'transparent'};
   border-radius: 5px;
-  cursor: default;
+  cursor: help;
   &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 19%); outline: none; }
 `
 const Rank = styled.span`
