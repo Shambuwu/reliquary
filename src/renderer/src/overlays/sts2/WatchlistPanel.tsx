@@ -543,6 +543,16 @@ const DetailRail = styled.div`
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #9c7a43 #1c1720;
+  &::-webkit-scrollbar { width: 8px; background: transparent; }
+  &::-webkit-scrollbar-track { margin: 5px 2px; background: #1c1720; border-radius: 8px; }
+  &::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, #c2a16a, #795a32 58%, #493624);
+    border: 2px solid #211a23;
+    border-radius: 8px;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, #e1c184, #a27b45 58%, #65482d);
+  }
   animation: detailSlide 180ms ease-out both;
   @keyframes detailSlide {
     from { opacity: 0; transform: translateX(-6px); }
@@ -572,8 +582,8 @@ const DetailIdentity = styled.div`min-width: 0; display: flex; flex-direction: c
 const DetailName = styled.strong`
   color: #fff3d4; font-size: 16px; line-height: 1.15; font-weight: 400;
 `
-const DetailScore = styled.span<{ $synergy: boolean }>`
-  color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
+const DetailScore = styled.span<{ $score: number }>`
+  color: ${(p) => scoreTone(p.$score)};
   font: 700 10px 'Cascadia Code', monospace;
 `
 const Meta = styled.span`color: oklch(0.73 0.025 80); font: 8px/1.4 'Montserrat', sans-serif;`
