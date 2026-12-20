@@ -90,6 +90,7 @@ export interface RawCard {
   id: string
   upgradeLevel: number
   enchantment: string | null
+  affliction?: string | null
   costsX: boolean
   cost: number | null
   defaultCost: number | null
@@ -143,6 +144,7 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
     meta: cardMeta(card, id),
     upgradeLevel: card._currentUpgradeLevel,
     enchantment: card.Enchantment?.Id.Entry ?? null,
+    affliction: card.Affliction?.Id.Entry ?? null,
     costsX: energyCost?.CostsX ?? false,
     cost: energyCost?.getCurrentCost() ?? null,
     defaultCost: energyCost?.Canonical ?? null,
@@ -272,8 +274,29 @@ export function readPileState(context: GodotContext): RawPileState | null {
   }
 }
 
+export interface RawCombatPower {
+  id: string
+  amount: number
+}
+
 export interface RawEnemiesState {
-  enemies: Array<{ intents: Array<{ type: string; valueLabel: string }> }>
+  enemies: Array<{
+    id: string
+    modelId: string | null
+    name: string
+    currentHp: number | null
+    maxHp: number | null
+    block: number | null
+    powers: RawCombatPower[] | null
+    intents: Array<{ type: string; valueLabel: string }>
+  }>
+  player: {
+    energy: number | null
+    currentHp: number | null
+    maxHp: number | null
+    block: number | null
+    powers: RawCombatPower[] | null
+  } | null
   isCombatInProgress: boolean
   currentSide: number
 }
@@ -289,17 +312,79 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
 
   const room = currentRoom as NCombatRoom
   const combatManager = CombatManager.getInstance(context)
+  const readNumber = (read: () => number): number | null => {
+    try {
+      const value = read()
+      return Number.isFinite(value) ? value : null
+    } catch {
+      return null
+    }
+  }
+  const readPowers = (creature: any): RawCombatPower[] | null => {
+    try {
+      return creature._powers.map((power: any) => ({
+        id: power.Id.Entry,
+        amount: power.Amount
+      })).filter((power: RawCombatPower) => !!power.id && Number.isFinite(power.amount))
+    } catch {
+      return null
+    }
+  }
+
   const enemies: RawEnemiesState['enemies'] = []
-  for (const enemy of room.getEnemyNCreatures()) {
-    if (enemy.Entity._currentHp <= 0) continue
+  for (const [index, enemy] of room.getEnemyNCreatures().entries()) {
+    const entity = enemy.Entity
+    const currentHp = readNumber(() => entity._currentHp)
+    if (currentHp !== null && currentHp <= 0) continue
+    let name = 'Enemy ' + (index + 1)
+    let modelId: string | null = null
+    try {
+      modelId = entity.ModelId.Entry
+    } catch {
+      // New game versions may change the model id field.
+    }
+    try {
+      name = entity.Name || modelId || name
+    } catch {
+      // The stable fallback name is enough to identify this target in the panel.
+    }
     const intents: Array<{ type: string; valueLabel: string }> = []
     for (const intent of enemy.getIntents()) {
       intents.push({ type: intent._intent.className, valueLabel: intent.getIntentLabelText() })
     }
-    enemies.push({ intents })
+    enemies.push({
+      id: 'enemy-' + (index + 1),
+      modelId,
+      name,
+      currentHp,
+      maxHp: readNumber(() => entity._maxHp),
+      block: readNumber(() => entity._block),
+      powers: readPowers(entity),
+      intents
+    })
   }
+
+  let player: RawEnemiesState['player'] = null
+  try {
+    const localPlayer = findLocalPlayer(context, run)
+    if (localPlayer) {
+      const creature = localPlayer.Creature
+      const combatState = localPlayer.PlayerCombatState
+      player = {
+        energy: combatState ? readNumber(() => combatState.Energy) : null,
+        currentHp: readNumber(() => creature._currentHp),
+        maxHp: readNumber(() => creature._maxHp),
+        block: readNumber(() => creature._block),
+        powers: readPowers(creature)
+      }
+    }
+  } catch {
+    // A partial player read is represented as unavailable fields, never fabricated values.
+  }
+
   return {
     enemies,
+    player,
     isCombatInProgress: combatManager?.isInProgress() ?? false,
     currentSide: room._visuals.CombatState.CurrentSide
   }
