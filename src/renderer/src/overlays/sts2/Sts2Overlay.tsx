@@ -144,7 +144,7 @@ export function Sts2Overlay(): JSX.Element {
         <StatPanels
           panels={panels}
           gameTips={layout?.gameTips}
-          showHoverPanels={layout?.source !== 'grid' && layout?.source !== 'ancient' && layout?.source !== 'event'}
+          showHoverPanels={false}
           shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
         />
       </ErrorBoundary>
