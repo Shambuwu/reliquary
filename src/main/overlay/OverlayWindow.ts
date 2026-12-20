@@ -89,12 +89,12 @@ export class OverlayWindow {
     if (!this.win) return
     this.interactive = interactive
     if (interactive) {
+      // Receive clicks without taking keyboard focus away from the game.
       this.win.setIgnoreMouseEvents(false)
-      this.win.setFocusable(true)
     } else {
-      // forward:true still lets us receive mousemove for hover effects.
+      // forward:true delivers mouse movement so renderer regions can opt in
+      // before the next click. The overlay remains non-focusable in both modes.
       this.win.setIgnoreMouseEvents(true, { forward: true })
-      this.win.setFocusable(false)
     }
   }
 
