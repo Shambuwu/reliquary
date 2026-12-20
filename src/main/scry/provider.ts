@@ -753,6 +753,7 @@ export class Sts2ScryProvider {
     return {
       source: raw.source,
       panels,
+      shopGold: raw.source === 'merchant' ? raw.gold ?? null : null,
       watchlist: {
         items: this.watchlistCache,
         pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`)
