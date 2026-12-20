@@ -59,6 +59,31 @@ export function DeckTracker({
     [pileState.draw, cardsNotInDraw, cardData]
   )
 
+  // Do not leave an absolutely positioned overflow button hanging off a
+  // zero-sized parent. That parent loses pointer tracking when the panel slides
+  // away, which can turn the visible reopen arrow into an unclickable dead zone.
+  if (hidden) {
+    return (
+      <CollapsedHandle
+        className="interactive"
+        style={{ top: `${nav.topPct}%` }}
+        onMouseEnter={() => {
+          activateOverlayInput()
+          nav.onEnter()
+        }}
+        onMouseLeave={() => {
+          nav.onLeave()
+          releaseOverlayInput()
+        }}
+        onClick={() => setHidden(false)}
+        title="Show draw-pile monitor"
+        aria-label="Show draw-pile monitor"
+      >
+        ›
+      </CollapsedHandle>
+    )
+  }
+
   return (
     <Container
       ref={containerRef}
@@ -217,6 +242,27 @@ const PANEL_WIDTH = 180
 const PANEL_LEFT_OFFSET = 7
 const BUTTON_SIZE = 40
 const BUTTON_GAP = 10
+
+const CollapsedHandle = styled.button`
+  position: absolute;
+  left: 0;
+  z-index: 24;
+  width: 38px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #fff0cf;
+  font: 700 22px/1 'Kreon', Georgia, serif;
+  background: linear-gradient(155deg, rgba(55, 45, 54, 0.96), rgba(27, 24, 29, 0.97));
+  border: 1px solid rgba(220, 187, 124, 0.42);
+  border-left: none;
+  border-radius: 0 9px 9px 0;
+  box-shadow: 5px 5px 0 rgba(0,0,0,0.32), inset 0 1px rgba(255,255,255,0.1);
+  cursor: pointer;
+  &:hover { color: #fff; background: linear-gradient(155deg, #665044, #30242d); border-color: rgba(235, 198, 129, 0.8); }
+  &:focus-visible { outline: 1px solid #e8c27d; outline-offset: 2px; }
+`
 
 const Container = styled.div<{ $hidden: boolean }>`
   position: absolute;
