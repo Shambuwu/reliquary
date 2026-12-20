@@ -657,13 +657,14 @@ export class CodexClient {
    * Cards carried by nearby winning decks that this run does not own yet.
    * Uses the nightly run-vector index and is called only when the owned deck changes.
    */
-  async watchlist(character: string, deck: string[], limit = 12): Promise<Array<{ id: string; name: string; score: number; scoreType: 'synergy' | 'support'; contributions: Array<{ name: string; lift: number | null; winRate: number | null }>; reason: string }> | null> {
-    if (!character || !deck.length) return []
+  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 12): Promise<Array<{ id: string; name: string; score: number; scoreType: 'synergy' | 'support'; contributions: Array<{ name: string; lift: number | null; winRate: number | null }>; reason: string }> | null> {
+    if (!character || (!deck.length && !relics.length)) return []
     const params = new URLSearchParams({
       character: character.toUpperCase(),
-      cards: [...new Set(deck)].join(','),
       limit: String(Math.max(1, Math.min(20, limit)))
     })
+    if (deck.length) params.set('cards', [...new Set(deck)].join(','))
+    if (relics.length) params.set('relics', [...new Set(relics)].join(','))
     try {
       const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
       if (res?.available !== true || !Array.isArray(res.items)) return null
@@ -671,10 +672,13 @@ export class CodexClient {
         .filter((item: any) => item?.etype === 'cards' && typeof item.id === 'string')
         .slice(0, limit)
       if (!candidates.length) return []
-      // Re-score these likely additions against the exact held deck. The
-      // draft-advice response exposes the combined pairwise lift and the cards
-      // responsible for it, so the watchlist can explain actual synergies.
-      const advice = await this.advise(deck, candidates.map((item: any) => item.id))
+      // Re-score likely future cards against both the owned deck and relics.
+      // draft-advice returns the recorded pairwise sources for each candidate.
+      const held = [
+        ...deck.map((id) => `cards:${id}`),
+        ...relics.map((id) => `relics:${id}`)
+      ]
+      const advice = await this.advise(held, candidates.map((item: any) => item.id))
       return candidates.map((item: any) => {
         const a = advice?.[item.id]
         if (a && a.base > 0) {
@@ -719,7 +723,7 @@ export class CodexClient {
    */
   async advise(deck: string[], offer: string[]): Promise<Record<string, DeckAdvice> | null> {
     if (!offer.length) return null
-    const body = { deck: deck.map((id) => `cards:${id}`), offered: offer }
+    const body = { deck: deck.map((id) => id.includes(':') ? id : `cards:${id}`), offered: offer }
     this.log(`advise → deck=${deck.length} offer=[${offer.join(', ')}]`)
     try {
       const res = await this.post('/api/draft-advice', body)
