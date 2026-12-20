@@ -138,6 +138,9 @@ export class Player extends ScryObject {
     if (this._netId === null) this._netId = this.number('NetId') as number
     return this._netId
   }
+  get Gold(): number {
+    return this.number('Gold') as number
+  }
   get Character(): AbstractModel {
     return new AbstractModel(this.object('Character'))
   }
