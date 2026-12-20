@@ -1042,23 +1042,21 @@ export class CodexClient {
     character: string,
     deck: string[],
     relics: string[],
-    offered: string[]
+    offered: string[],
+    pairAdvice: Record<string, DeckAdvice> | null
   ): Promise<Sts2SkipRecommendation | null> {
     const ids = [...new Set(offered.map((id) => id.trim().toUpperCase()).filter(Boolean))]
     if (!ids.length || (!deck.length && !relics.length)) return null
 
-    const held = [
-      ...deck.map((id) => `cards:${id}`),
-      ...relics.map((id) => `relics:${id}`)
-    ]
-    const [advice, coach] = await Promise.all([
-      this.advise(held, ids),
-      this.pickCoach(character, deck, relics, ids)
-    ])
+    const advice = pairAdvice
+    const coach = await this.pickCoach(character, deck, relics, ids)
 
     const ranked = ids.map((id) => {
       const pair = advice?.[id]
       const build = coach?.offers[id]
+      const hasPairEvidence = !!pair && Number.isFinite(pair.base) && pair.base > 0
+      const hasCoachEvidence = !!build
+      if (!hasPairEvidence && !hasCoachEvidence) return null
       const baseline = this.snap?.metrics?.cards?.[id]?.score
       // Draft-advice base values are take-rate probabilities (0..1), whereas
       // Codex scores and the watchlist score are percentages (0..100).
@@ -1078,7 +1076,8 @@ export class CodexClient {
         name: this.displayName(id) ?? prettify(id),
         score
       }
-    }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    }).filter((item): item is { id: string; name: string; score: number } => item !== null)
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
 
     const best = ranked[0]
     if (!best) return null

@@ -688,10 +688,11 @@ export class Sts2ScryProvider {
     // owned-deck snapshot is available. The score compares the strongest offer
     // against skipping, using the same pairwise + archetype model as the list.
     const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
-    const skipKey = skipOfferIds.length && this.deckSnapshotComplete
+    const skipPairAdviceReady = !!advice || (!!offerKey && this.adviceNoData.has(offerKey))
+    const skipKey = skipOfferIds.length && this.deckSnapshotComplete && skipPairAdviceReady
       ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
       : ''
-    if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds)
+    if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
     const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
       ? this.skipRecommendationCache
       : null
@@ -830,7 +831,11 @@ export class Sts2ScryProvider {
     }
   }
 
-  private requestSkipRecommendation(key: string, offered: string[]): void {
+  private requestSkipRecommendation(
+    key: string,
+    offered: string[],
+    pairAdvice: Record<string, DeckAdvice> | null
+  ): void {
     if (
       !this.deckSnapshotComplete ||
       !this.character ||
@@ -844,7 +849,7 @@ export class Sts2ScryProvider {
     const character = this.character
     const deck = [...this.deckSnapshot]
     const relics = [...this.relicSnapshot]
-    void this.codex.skipRecommendation(character, deck, relics, offered).then((result) => {
+    void this.codex.skipRecommendation(character, deck, relics, offered, pairAdvice).then((result) => {
       if (this.skipRecommendationInFlight !== key) return
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
