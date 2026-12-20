@@ -751,7 +751,7 @@ export class Sts2ScryProvider {
       panels,
       watchlist: {
         items: this.watchlistCache,
-        pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== this.deckHash)
+        pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}`)
       }
     }
   }
