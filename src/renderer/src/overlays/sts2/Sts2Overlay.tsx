@@ -130,7 +130,7 @@ export function Sts2Overlay(): JSX.Element {
             pending={layout.watchlist.pending}
             cardData={cardData}
             topPx={
-              enableDeckTracker && isCombat && pileState && !isObscured
+              enableDeckTracker && isCombat && enemiesState?.isCombatInProgress && pileState && !isObscured
                 ? deckTrackerBottom
                 : null
             }
