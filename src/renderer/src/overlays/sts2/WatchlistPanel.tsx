@@ -466,6 +466,9 @@ const DetailRail = styled.div`
   align-items: flex-start;
   gap: 10px;
   max-height: 62vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
   animation: detailSlide 180ms ease-out both;
   @keyframes detailSlide {
     from { opacity: 0; transform: translateX(-6px); }
@@ -473,9 +476,8 @@ const DetailRail = styled.div`
   }
 `
 const Detail = styled.aside`
+  flex: 0 0 280px;
   width: 280px;
-  max-height: 62vh;
-  overflow-y: auto;
   padding: 10px;
   color: #fff2d6;
   background: linear-gradient(155deg, oklch(0.20 0.025 300 / 98%), oklch(0.11 0.018 295 / 99%));
@@ -538,7 +540,9 @@ const Footnote = styled.div`
   margin-top: 9px; color: oklch(0.62 0.02 80); font: 8px/1.35 'Montserrat', sans-serif;
 `
 const SourcePreview = styled.aside`
-  width: 236px; max-height: 62vh; overflow-y: auto; padding: 10px;
+  flex: 0 0 236px;
+  width: 236px;
+  padding: 10px;
   color: #fff2d6;
   background: linear-gradient(155deg, oklch(0.18 0.025 300 / 98%), oklch(0.10 0.018 295 / 99%));
   border: 1px solid oklch(0.78 0.09 78 / 32%);
