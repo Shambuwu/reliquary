@@ -30,7 +30,10 @@ export function WatchlistPanel({
 
   const safeItems = (Array.isArray(items) ? items : []).filter((item) =>
     !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
-    Number.isFinite(item.score) && Number.isFinite(item.baseScore) && Number.isFinite(item.synergyLift)
+    Number.isFinite(item.score) && Number.isFinite(item.baseScore) && Number.isFinite(item.synergyLift) &&
+    Number.isFinite(item.ownedCopies) &&
+    (item.coachScore == null || Number.isFinite(item.coachScore)) &&
+    (item.commitmentDelta == null || Number.isFinite(item.commitmentDelta))
   )
   const smithingItems = (Array.isArray(smithing?.items) ? smithing.items : []).filter((item) =>
     !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
@@ -43,11 +46,10 @@ export function WatchlistPanel({
     if (a.name !== b.name) return a.name.localeCompare(b.name)
     return a.id.localeCompare(b.id)
   })
-  // A 50+ item only belongs in CARD SYNERGIES when its score includes a
-  // measured, net-positive pairwise interaction. A neutral 1× multiplier is
-  // not a synergy; it simply leaves the underlying Codex Score unchanged.
-  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score >= 50)
-  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score >= 0)
+  // Every measured, net-positive interaction belongs in synergies, regardless
+  // of final card score. Owned cards can return only when another copy helps.
+  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy')
+  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.ownedCopies === 0)
   const visibleItems = [...synergies, ...topCards]
   const active = visibleItems.find((item) => item.id === hoveredId) ?? null
   const activeInfo = active ? cardData?.[active.id] : undefined
@@ -178,7 +180,7 @@ export function WatchlistPanel({
             <Category>
               <CategoryHeading>
                 <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
-                <CategoryNote>Measured positive card/relic interactions · final score 50+</CategoryNote>
+                <CategoryNote>Measured positive card/relic interactions · owned cards return only when another copy helps</CategoryNote>
               </CategoryHeading>
               {synergies.length > 0 ? (
                 <List>
@@ -198,13 +200,13 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Checking deck synergies…' : 'No measured positive synergies with a final score of 50+ yet.'}</EmptyState>
+                <EmptyState>{pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
               )}
             </Category>
             <Category>
               <CategoryHeading>
                 <CategoryTitle>TOP CARDS</CategoryTitle>
-                <CategoryNote>Character-card quality adjusted by owned cards and relics</CategoryNote>
+                <CategoryNote>Character-card quality adjusted by pairwise lift and archetype fit</CategoryNote>
               </CategoryHeading>
               {topCards.length > 0 ? (
                 <List>
@@ -268,7 +270,10 @@ export function WatchlistPanel({
                 </DetailScore>
                 <ScoreBreakdown>
                   Base {active.baseScore} · Pairwise lift {active.synergyLift.toFixed(2)}×
+                  {active.coachScore == null ? '' : ` · Archetype fit ${Math.round(active.coachScore)}/100`}
+                  {active.commitmentDelta == null ? '' : ` · Build shift ${active.commitmentDelta > 0 ? '+' : ''}${active.commitmentDelta.toFixed(2)}`}
                   {active.winnerSupport == null ? '' : ` · Winner support ${Math.round(active.winnerSupport)}%`}
+                  {active.ownedCopies > 0 ? ` · ${active.ownedCopies} already owned` : ''}
                 </ScoreBreakdown>
                 <Meta>
                   {[activeInfo?.type, activeInfo?.rarity, activeInfo?.cost != null ? `${activeInfo.cost} energy` : null]
@@ -308,7 +313,7 @@ export function WatchlistPanel({
               <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
             )}
             <Footnote>
-              Base = Bayesian Codex Score (0–100). The deck adjustment is 12 × log₂ of the combined offer-conditioned pairwise lift from owned cards and relics, bounded to ±24 points. A neutral 1.00× lift changes nothing. CARD SYNERGIES additionally requires recorded positive pairwise evidence and a final score of 50+.
+              Score starts from the Bayesian Codex Score, scales by the combined offer-conditioned pairwise lift, then blends 65% of that result with 35% of the pick-coach archetype score when available. CARD SYNERGIES requires a measured positive held-card/relic pair and a net lift above 1.00×, with no minimum final score. Already-owned cards are hidden unless another copy meets that synergy test.
             </Footnote>
           </Detail>
 
@@ -400,9 +405,10 @@ function RecommendationRow({
     >
       <Rank>{String(rank).padStart(2, '0')}</Rank>
       <Name>{item.name}</Name>
+      {item.ownedCopies > 0 ? <OwnedTag>OWNED ×{item.ownedCopies}</OwnedTag> : null}
       <Score $score={item.score}>
         {item.score}
-        {item.synergyLift > 1.05 ? ' ↑' : item.synergyLift < 0.95 ? ' ↓' : ''}
+        {item.synergyLift > 1 ? ' ↑' : item.synergyLift < 1 ? ' ↓' : ''}
       </Score>
     </Item>
   )
@@ -537,6 +543,17 @@ const CategoryNote = styled.div`
   color: oklch(0.70 0.025 80);
   font: 400 8px/1.3 'Montserrat', sans-serif;
 `
+const OwnedTag = styled.span`
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  color: #b7d9c0;
+  background: rgba(25, 55, 39, 0.86);
+  border: 1px solid rgba(118, 195, 139, 0.35);
+  border-radius: 4px;
+  font: 700 7px 'Montserrat', sans-serif;
+  letter-spacing: 0.04em;
+`
+
 const SmithList = styled.div`
   display: flex; flex-direction: column; gap: 3px; padding: 0 0 4px;
 `

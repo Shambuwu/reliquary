@@ -143,6 +143,12 @@ export interface DeckAdvice {
   }>
 }
 
+type PickCoachSignal = {
+  score: number
+  commitmentDelta: number | null
+  winnerSupport: number | null
+}
+
 type WatchlistRecommendation = {
   id: string
   name: string
@@ -150,6 +156,9 @@ type WatchlistRecommendation = {
   baseScore: number
   synergyLift: number
   winnerSupport: number | null
+  coachScore: number | null
+  commitmentDelta: number | null
+  ownedCopies: number
   scoreType: 'synergy' | 'support'
   contributions: Array<{
     id: string
@@ -831,14 +840,19 @@ export class CodexClient {
         this.log(`deck-advisor FAILED; using Codex card baselines: ${e?.message ?? e}`)
       }
 
-      const owned = new Set(deck.map((id) => id.toUpperCase()))
+      const ownedCounts = new Map<string, number>()
+      for (const rawId of deck) {
+        const id = rawId.toUpperCase()
+        ownedCounts.set(id, (ownedCounts.get(id) ?? 0) + 1)
+      }
+      const owned = new Set(ownedCounts.keys())
       const allowedCandidates = new Set(candidateIds.map((id) => id.toUpperCase()))
       const pool = new Map<string, WatchlistCandidate>()
       for (const item of nearbyItems) {
         if (item?.etype !== 'cards' || typeof item.id !== 'string') continue
         const id = item.id.toUpperCase()
         // The nearby-winner API can return colorless or otherwise out-of-pool
-        // cards. Apply the same active-character whitelist as the full pool.
+        // cards. Owned cards are re-added below from the active character pool.
         if (owned.has(id) || !allowedCandidates.has(id)) continue
         pool.set(id, {
           id,
@@ -848,9 +862,9 @@ export class CodexClient {
       }
       for (const rawId of candidateIds) {
         const id = rawId.toUpperCase()
-        if (!id || owned.has(id) || pool.has(id)) continue
-        // Do not turn missing/zero API rows into recommendations. A candidate
-        // needs a real Bayesian base score before it can enter the full pool.
+        if (!id || pool.has(id)) continue
+        // Include owned cards too. A duplicate survives only if live pairwise
+        // evidence says it has positive net synergy with the rest of the run.
         if (typeof this.snap?.metrics?.cards?.[id]?.score !== 'number') continue
         pool.set(id, {
           id,
@@ -868,34 +882,50 @@ export class CodexClient {
         ...deck.map((id) => `cards:${id}`),
         ...relics.map((id) => `relics:${id}`)
       ]
-      const advice = await this.advise(held, candidates.map((item) => item.id))
+      const [advice, coach] = await Promise.all([
+        this.advise(held, candidates.map((item) => item.id)),
+        this.pickCoach(character, deck, relics, candidates.map((item) => item.id))
+      ])
 
-      const recommendations: WatchlistRecommendation[] = candidates.map((item) => {
+      const recommendations: Array<WatchlistRecommendation | null> = candidates.map((item) => {
         const a = advice?.[item.id]
+        const build = coach?.[item.id]
         const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
-        const winnerSupport = item.support
-        const baseScore = typeof codexBase === 'number'
-          ? codexBase
-          : winnerSupport ?? 0
+        const baseScore = typeof codexBase === 'number' ? codexBase : item.support ?? 0
+        const ownedCopies = ownedCounts.get(item.id) ?? 0
 
         const synergyLift = a && a.base > 0 ? a.score / a.base : 1
         const boundedLift = Math.max(0.25, Math.min(4, synergyLift))
-        const adjustment = 12 * Math.log2(boundedLift)
-        const score = Math.max(0, Math.min(100, Math.round(baseScore + adjustment)))
+        // Pairwise lifts are multiplicative, so the baseline is scaled by the
+        // measured net lift rather than adjusted by an arbitrary point bonus.
+        const pairwiseScore = Math.max(0, Math.min(100, baseScore * boundedLift))
+        const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
+        const commitmentDelta = build?.commitmentDelta ?? null
+        // Blend pairwise card quality with movement toward a nearby winning
+        // archetype. Pairwise-only scoring remains the fallback if vectors are down.
+        const score = Math.round(
+          coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
+        )
 
-        // A synergy must be supported by actual positive pair rows and a net
-        // positive combined lift. A neutral ratio is never a synergy score.
         const hasPositivePair = (a?.contributions ?? []).some(
           (entry) => entry.lift != null && entry.lift > 1
         )
-        const isSynergy = hasPositivePair && synergyLift > 1.05 && score >= 50
+        const isSynergy = hasPositivePair && synergyLift > 1
 
-        const adjustmentRounded = Math.round(score - baseScore)
-        const adjustmentText = `${adjustmentRounded >= 0 ? '+' : ''}${adjustmentRounded}`
+        // Already-owned cards are not general "look for" suggestions. Keep an
+        // owned card only when another copy has measured positive net synergy.
+        if (ownedCopies > 0 && !isSynergy) return null
+
+        const winnerSupport = build?.winnerSupport ?? item.support
+        const adjustment = Math.round(pairwiseScore - baseScore)
         const reason =
           `Base ${codexBase == null ? 'winning-deck support' : 'Codex Score'} ${Math.round(baseScore)}; ` +
-          `net pairwise deck lift ${synergyLift.toFixed(2)}× (${adjustmentText} points).` +
-          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks.`)
+          `pairwise lift ${synergyLift.toFixed(2)}× (${adjustment >= 0 ? '+' : ''}${adjustment} points).` +
+          (coachScore == null
+            ? ''
+            : ` Archetype coach ${Math.round(coachScore)}/100${commitmentDelta == null ? '' : ` (commitment ${commitmentDelta > 0 ? '+' : ''}${commitmentDelta.toFixed(2)}).`}`) +
+          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks.`) +
+          (ownedCopies > 0 ? ` Already own ${ownedCopies}; another copy has measured positive synergy.` : '')
 
         return {
           id: item.id,
@@ -904,16 +934,81 @@ export class CodexClient {
           baseScore: Math.round(baseScore),
           synergyLift,
           winnerSupport,
+          coachScore,
+          commitmentDelta,
+          ownedCopies,
           scoreType: isSynergy ? 'synergy' as const : 'support' as const,
           contributions: a?.contributions ?? [],
           reason
         }
       })
-      return recommendations.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      return recommendations
+        .filter((item): item is WatchlistRecommendation => item !== null)
+        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
     }
+  }
+
+  /**
+   * Score cards against the nearest winning archetype for this character/build.
+   * /api/runs/pick-coach accepts at most five offered cards per request; process
+   * the full character pool in small waves to respect its 120/minute limit.
+   */
+  private async pickCoach(
+    character: string,
+    deck: string[],
+    relics: string[],
+    offered: string[]
+  ): Promise<Record<string, PickCoachSignal> | null> {
+    const char = character.trim().toUpperCase().replace(/^THE_/, '')
+    if (!char || !offered.length || (!deck.length && !relics.length)) return null
+
+    const cards = [...new Set(deck.map((id) => id.toUpperCase()))]
+    const heldRelics = [...new Set(relics.map((id) => id.toUpperCase()))]
+    const chunks: string[][] = []
+    for (let i = 0; i < offered.length; i += 5) chunks.push(offered.slice(i, i + 5))
+
+    const result: Record<string, PickCoachSignal> = {}
+    let successfulBatches = 0
+    for (let i = 0; i < chunks.length; i += 4) {
+      const wave = chunks.slice(i, i + 4)
+      const rows = await Promise.all(wave.map(async (chunk) => {
+        const params = new URLSearchParams({
+          character: char,
+          offer: chunk.join(',')
+        })
+        if (cards.length) params.set('cards', cards.join(','))
+        if (heldRelics.length) params.set('relics', heldRelics.join(','))
+        try {
+          const response = await this.get(`/api/runs/pick-coach?${params.toString()}`)
+          if (response?.available !== true || !Array.isArray(response.offers)) return null
+          return response.offers
+        } catch (err: any) {
+          this.log(`pick-coach failed for [${chunk.join(', ')}]: ${err?.message ?? err}`)
+          return null
+        }
+      }))
+      for (const batch of rows) {
+        if (!batch) continue
+        successfulBatches++
+        for (const row of batch) {
+          if (typeof row?.id !== 'string') continue
+          result[row.id.toUpperCase()] = {
+            score: Number.isFinite(row.coach_score) ? Number(row.coach_score) : 0,
+            commitmentDelta: numOrNull(row.commitment_delta),
+            winnerSupport: numOrNull(row.winner_support)
+          }
+        }
+      }
+    }
+    if (!successfulBatches) {
+      this.log(`pick-coach unavailable for ${char}; keeping pairwise-only recommendations`)
+      return null
+    }
+    this.log(`pick-coach loaded ${Object.keys(result).length}/${offered.length} ${char} candidates`)
+    return result
   }
 
   /**

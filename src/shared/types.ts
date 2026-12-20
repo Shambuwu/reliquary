@@ -247,14 +247,20 @@ export interface Sts2Rect {
 export interface Sts2WatchlistItem {
   id: string
   name: string
-  /** Final 0–100 score: baseline Codex card score plus a bounded log2 pairwise-lift adjustment. */
+  /** Final 0–100 score: pairwise-adjusted card quality blended with archetype coach fit when available. */
   score: number
   /** Unadjusted Bayesian Codex Score, falling back to nearby winning-deck support when unavailable. */
   baseScore: number
   /** Product of the offer-conditioned pairwise lifts; 1.0 is neutral. */
   synergyLift: number
-  /** Share of the nearest winning decks carrying this card, when available. */
+  /** Share of nearby winning decks carrying this card, when available. */
   winnerSupport: number | null
+  /** Pick-coach score for movement toward the nearest winning archetype, when available. */
+  coachScore: number | null
+  /** Change in similarity to the nearest winning archetype after adding this card. */
+  commitmentDelta: number | null
+  /** Number of copies already in the owned deck. Non-zero cards are shown only as positive synergies. */
+  ownedCopies: number
   scoreType: 'synergy' | 'support'
   /** Individual card/relic contributions returned by deck-conditioned draft advice. */
   contributions?: Array<{
