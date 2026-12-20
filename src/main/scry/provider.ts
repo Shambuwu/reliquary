@@ -203,6 +203,7 @@ export class Sts2ScryProvider {
   private watchlistInFlight = false
   private watchlistRequestedHash = ''
   private character = ''
+  private currentActIndex = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
   private adviceInFlight = new Set<string>()
@@ -495,6 +496,7 @@ export class Sts2ScryProvider {
     // Detect a real character change (a new run) and reset run-scoped state so
     // the first reward isn't scored against the previous run's deck. Ignore the
     // transient '' the game reports on menus/transitions (don't reset or clobber).
+    this.currentActIndex = Math.max(0, Math.min(2, value.currentActIndex ?? 0))
     const newChar = value.localPlayer?.characterId ?? ''
     if (newChar) {
       if (this.character && newChar !== this.character) this.resetRunState()
@@ -695,7 +697,7 @@ export class Sts2ScryProvider {
     const panels: Sts2StatPanel[] = []
     for (const item of raw.items) {
       if (!item.id) continue
-      const ctx = this.codex.contextStats(item)
+      const ctx = this.codex.contextStats(item, this.currentActIndex, raw.source)
       const header = this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
       if (item.kind !== 'card') {
@@ -721,6 +723,7 @@ export class Sts2ScryProvider {
           isHovered: item.isHovered,
           header,
           rows: ctx?.rows ?? [],
+          badge: ctx?.badge ?? null,
           known: false
         })
         continue
@@ -735,6 +738,7 @@ export class Sts2ScryProvider {
         isHovered: item.isHovered,
         header,
         rows: ctx.rows,
+        badge: ctx.badge,
         tier: ctx.tier,
         score: ctx.score,
         confidence: ctx.confidence,
