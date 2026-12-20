@@ -508,7 +508,7 @@ export class CodexClient {
         continue
       }
       if (r && typeof r === 'object' && r.from) {
-        const id = String(r.from).replace(/^cards:/, '')
+        const id = String(r.from).replace(/^(cards|relics):/, '')
         const name = this.displayName(id) ?? prettify(id)
         const lift = typeof r.lift === 'number' ? ` · ${r.lift.toFixed(1)}× lift` : ''
         const wr = typeof r.winrate === 'number' ? ` · ${(r.winrate * 100).toFixed(0)}% win rate` : ''
