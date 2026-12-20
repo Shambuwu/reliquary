@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2CardData, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
-/** Collapsible cards-to-watch panel backed by the live deck advisor. */
+/** Collapsible, deck-aware card recommendations with animated list reordering. */
 export function WatchlistPanel({
   items,
   pending,
@@ -18,16 +18,84 @@ export function WatchlistPanel({
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
+  const rowElements = useRef(new Map<string, HTMLButtonElement>())
+  const previousPositions = useRef(new Map<string, number>())
+  const animationFrame = useRef<number | null>(null)
+  const cleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   if (!pending && items.length === 0) return null
 
   const sortedItems = [...items].sort((a, b) => {
     const scoreOrder = b.score - a.score
     if (scoreOrder !== 0) return scoreOrder
-    if (a.scoreType !== b.scoreType) return a.scoreType === 'synergy' ? -1 : 1
-    return a.name.localeCompare(b.name)
+    if (a.name !== b.name) return a.name.localeCompare(b.name)
+    return a.id.localeCompare(b.id)
   })
+  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy')
+  const topCards = sortedItems.filter((item) => item.scoreType === 'support')
   const active = sortedItems.find((item) => item.id === hovered) ?? null
+  const layoutKey = sortedItems.map((item) => `${item.id}:${item.scoreType}:${item.score}`).join('|')
+
+  // FLIP animation: retain the previous row positions, measure the new layout,
+  // then animate the delta back to zero. Existing cards slide into their new
+  // ranks while newly-added cards fade and rise into the list.
+  useLayoutEffect(() => {
+    const nodes = rowElements.current
+    const nextPositions = new Map<string, number>()
+    const motions: HTMLButtonElement[] = []
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+
+    for (const [id, element] of nodes) {
+      const nextTop = element.getBoundingClientRect().top
+      const previousTop = previousPositions.current.get(id)
+      nextPositions.set(id, nextTop)
+      if (reduceMotion) continue
+
+      element.style.transition = 'none'
+      if (previousTop == null) {
+        element.style.transform = 'translate3d(0, 7px, 0)'
+        element.style.opacity = '0'
+        motions.push(element)
+      } else {
+        const delta = previousTop - nextTop
+        if (Math.abs(delta) > 1) {
+          element.style.transform = `translate3d(0, ${delta}px, 0)`
+          motions.push(element)
+        }
+      }
+    }
+
+    previousPositions.current = nextPositions
+    if (!motions.length) return
+
+    if (animationFrame.current != null) window.cancelAnimationFrame(animationFrame.current)
+    if (cleanupTimer.current) clearTimeout(cleanupTimer.current)
+    animationFrame.current = window.requestAnimationFrame(() => {
+      animationFrame.current = null
+      for (const element of motions) {
+        element.style.transition =
+          'transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease'
+        element.style.transform = 'translate3d(0, 0, 0)'
+        element.style.opacity = '1'
+      }
+    })
+    cleanupTimer.current = setTimeout(() => {
+      for (const element of motions) {
+        element.style.transition = ''
+        element.style.transform = ''
+        element.style.opacity = ''
+      }
+      cleanupTimer.current = null
+    }, 320)
+
+    return () => {
+      if (animationFrame.current != null) window.cancelAnimationFrame(animationFrame.current)
+      if (cleanupTimer.current) clearTimeout(cleanupTimer.current)
+      animationFrame.current = null
+      cleanupTimer.current = null
+    }
+  }, [layoutKey])
+
   return (
     <Shell
       className="interactive"
@@ -61,37 +129,65 @@ export function WatchlistPanel({
       </Header>
       {!collapsed ? (
         <>
-          <Subhead>{pending ? 'Updating deck intelligence…' : 'Deck-conditioned synergy and winner support'}</Subhead>
-          <List>
-            {sortedItems.map((item, index) => {
-              const info = cardData?.[item.id]
-              return (
-                <Item
-                  key={item.id}
-                  type="button"
-                  $active={hovered === item.id}
-                  onMouseEnter={() => setHovered(item.id)}
-                  onFocus={() => setHovered(item.id)}
-                  onBlur={() => setHovered(null)}
-                >
-                  <Rank>{String(index + 1).padStart(2, '0')}</Rank>
-                  <Portrait
-                    $color={info?.color ?? 'colorless'}
-                    $id={item.id}
-                    aria-hidden="true"
+          <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
+          {synergies.length > 0 ? (
+            <Category>
+              <CategoryHeading>
+                <CategoryTitle>CARD SYNERGIES</CategoryTitle>
+                <CategoryNote>Pairs well with cards and relics you own</CategoryNote>
+              </CategoryHeading>
+              <List>
+                {synergies.map((item, index) => (
+                  <RecommendationRow
+                    key={item.id}
+                    item={item}
+                    rank={index + 1}
+                    info={cardData?.[item.id]}
+                    active={hovered === item.id}
+                    register={(element) => {
+                      if (element) rowElements.current.set(item.id, element)
+                      else rowElements.current.delete(item.id)
+                    }}
+                    onHover={() => setHovered(item.id)}
+                    onBlur={() => setHovered(null)}
                   />
-                  <Name>{item.name}</Name>
-                  <Score>{item.scoreType === 'synergy' ? item.score : `${item.score}%`}</Score>
-                </Item>
-              )
-            })}
-          </List>
+                ))}
+              </List>
+            </Category>
+          ) : null}
+          {topCards.length > 0 ? (
+            <Category>
+              <CategoryHeading>
+                <CategoryTitle>TOP CARDS</CategoryTitle>
+                <CategoryNote>Strong performers across winning runs</CategoryNote>
+              </CategoryHeading>
+              <List>
+                {topCards.map((item, index) => (
+                  <RecommendationRow
+                    key={item.id}
+                    item={item}
+                    rank={index + 1}
+                    info={cardData?.[item.id]}
+                    active={hovered === item.id}
+                    register={(element) => {
+                      if (element) rowElements.current.set(item.id, element)
+                      else rowElements.current.delete(item.id)
+                    }}
+                    onHover={() => setHovered(item.id)}
+                    onBlur={() => setHovered(null)}
+                  />
+                ))}
+              </List>
+            </Category>
+          ) : null}
           {active ? (
             <Detail>
               <DetailArt $color={cardData?.[active.id]?.color ?? 'colorless'} $id={active.id} />
               <DetailTop>
                 <DetailName>{active.name}</DetailName>
-                <DetailScore>{active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}</DetailScore>
+                <DetailScore $synergy={active.scoreType === 'synergy'}>
+                  {active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}
+                </DetailScore>
               </DetailTop>
               <Reason>{active.reason}</Reason>
               {active.contributions && active.contributions.length > 0 ? (
@@ -110,14 +206,57 @@ export function WatchlistPanel({
                   ))}
                 </ContributionList>
               ) : null}
-              <Footnote>{active.scoreType === 'synergy' ? 'Index from combined draft lift. 50 = neutral, 100 = 2× baseline pick rate. Source lift compares observed take rate with the card baseline.' : 'Share of the nearest winning decks carrying this card.'}</Footnote>
+              <Footnote>
+                {active.scoreType === 'synergy'
+                  ? 'Synergy index: 50 is neutral, 100 is 2× baseline pick rate. Hover details are based on recorded pairwise lift.'
+                  : 'Share of the nearest winning decks carrying this card.'}
+              </Footnote>
             </Detail>
           ) : (
             <Hint>Hover a card to see why it is recommended</Hint>
           )}
+          {synergies.length === 0 && topCards.length === 0 && pending ? (
+            <Hint>Refreshing the run recommendations…</Hint>
+          ) : null}
         </>
       ) : null}
     </Shell>
+  )
+}
+
+function RecommendationRow({
+  item,
+  rank,
+  info,
+  active,
+  register,
+  onHover,
+  onBlur
+}: {
+  item: Sts2WatchlistItem
+  rank: number
+  info: Sts2CardData[string] | undefined
+  active: boolean
+  register: (element: HTMLButtonElement | null) => void
+  onHover: () => void
+  onBlur: () => void
+}): JSX.Element {
+  return (
+    <Item
+      ref={register}
+      type="button"
+      $active={active}
+      onMouseEnter={onHover}
+      onFocus={onHover}
+      onBlur={onBlur}
+    >
+      <Rank>{String(rank).padStart(2, '0')}</Rank>
+      <Portrait $color={info?.color ?? 'colorless'} $id={item.id} aria-hidden="true" />
+      <Name>{item.name}</Name>
+      <Score $synergy={item.scoreType === 'synergy'}>
+        {item.scoreType === 'synergy' ? item.score : `${item.score}%`}
+      </Score>
+    </Item>
   )
 }
 
@@ -136,7 +275,7 @@ const Shell = styled.aside<{ $collapsed: boolean }>`
   border-radius: 11px;
   box-shadow: 7px 8px 0 oklch(0 0 0 / 38%), inset 0 1px oklch(1 0 0 / 8%);
   font-family: 'Kreon', Georgia, serif;
-  transition: width 0.18s ease;
+  transition: width 0.18s ease, max-height 0.2s ease;
   ${(p) => p.$collapsed && 'width: 210px;'}
 `
 
@@ -189,17 +328,37 @@ const Toggle = styled.button`
   &:hover { background: oklch(1 0 0 / 15%); }
 `
 const Subhead = styled.div`
-  padding: 7px 12px 5px;
+  padding: 7px 12px 8px;
   color: oklch(0.83 0.025 80);
   font: 500 9px 'Montserrat', sans-serif;
+`
+const Category = styled.section`
+  margin: 0 7px 8px;
+  padding: 7px 0 0;
+  border-top: 1px solid oklch(0.78 0.09 78 / 19%);
+`
+const CategoryHeading = styled.div`
+  padding: 0 5px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`
+const CategoryTitle = styled.div`
+  color: #f0c96f;
+  font: 700 9px/1.2 'Montserrat', sans-serif;
+  letter-spacing: 0.13em;
+`
+const CategoryNote = styled.div`
+  color: oklch(0.70 0.025 80);
+  font: 400 8px/1.3 'Montserrat', sans-serif;
 `
 const List = styled.div`
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 32vh;
+  max-height: 25vh;
   overflow-y: auto;
-  padding: 0 7px 7px;
+  padding: 0 0 3px;
   &::-webkit-scrollbar { width: 4px; }
   &::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 22%); border-radius: 4px; }
 `
@@ -216,6 +375,7 @@ const Item = styled.button<{ $active: boolean }>`
   border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 48%)' : 'transparent'};
   border-radius: 5px;
   cursor: help;
+  will-change: transform, opacity;
   &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 19%); outline: none; }
 `
 const Rank = styled.span`
@@ -243,16 +403,21 @@ const Name = styled.span`
   white-space: nowrap;
   font-size: 13px;
 `
-const Score = styled.span`
-  color: var(--sts-color-green);
+const Score = styled.span<{ $synergy: boolean }>`
+  color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
   font: 600 11px 'Cascadia Code', monospace;
 `
 const Detail = styled.div`
-  margin: 0 8px 8px;
+  margin: 2px 8px 8px;
   padding: 9px 10px 8px;
   background: oklch(0 0 0 / 27%);
   border: 1px solid oklch(0.78 0.09 78 / 25%);
   border-radius: 7px;
+  animation: detailReveal 180ms ease-out both;
+  @keyframes detailReveal {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 `
 const DetailArt = styled.div<{ $color: string; $id: string }>`
   height: 92px;
@@ -276,8 +441,8 @@ const DetailName = styled.strong`
   font-size: 15px;
   font-weight: 400;
 `
-const DetailScore = styled.span`
-  color: var(--sts-color-green);
+const DetailScore = styled.span<{ $synergy: boolean }>`
+  color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
   font: 700 12px 'Cascadia Code', monospace;
 `
 const Reason = styled.p`
@@ -330,7 +495,7 @@ const Footnote = styled.div`
   font: 9px/1.35 'Montserrat', sans-serif;
 `
 const Hint = styled.div`
-  padding: 2px 12px 10px;
+  padding: 4px 12px 10px;
   color: oklch(0.70 0.02 80);
   font: 9px 'Montserrat', sans-serif;
 `
