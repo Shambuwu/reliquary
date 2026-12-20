@@ -7,6 +7,7 @@ import { AttackSummary } from './AttackSummary'
 import { StatPanels } from './StatPanels'
 import { ModeBadge } from './ModeBadge'
 import { WatchlistPanel } from './WatchlistPanel'
+import { CombatAdvisor } from './CombatAdvisor'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /**
@@ -14,8 +15,8 @@ import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
  *
  * Mirrors the original's NGameStateOverlays -> RoomOverlay gating: read the
  * keyed game state, decide which overlays are visible for the current room, and
- * render them at fixed screen anchors. The whole surface is click-through; only
- * the DeckTracker opts back into pointer events (.interactive).
+ * render them at fixed screen anchors. The whole surface is click-through; interactive
+ * panels opt back into pointer events (.interactive) and enable native mouse input on hover.
  */
 export function Sts2Overlay(): JSX.Element {
   const nGameState = useIpc('sts2.nGameState')
@@ -31,6 +32,7 @@ export function Sts2Overlay(): JSX.Element {
   const enableDeckTracker = useSetting('enableDeckTracker')
   const enableFreeTrackerLayout = useSetting('enableFreeTrackerLayout')
   const enableAttackSummary = useSetting('enableAttackSummary')
+  const enableCombatAdvisor = useSetting('enableCombatAdvisor')
 
   const room = nGameState?.room ?? null
   // "Hard" obscurers always suppress every overlay (full-screen UI that genuinely
@@ -83,7 +85,8 @@ export function Sts2Overlay(): JSX.Element {
     ...(pileState?.hand ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
     ...(pileState?.discard ?? []).map((card) => `${card.id}:${card.upgradeLevel}`)
   ].join('|')
-  const enemyResetKey = `${overlayRetryVersion}|` + (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.join(',') ?? '').join('|')
+  const enemyResetKey = `${overlayRetryVersion}|` + (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.map((intent) => intent.type + ':' + intent.valueLabel).join(',') ?? '').join('|')
+  const advisorResetKey = `${overlayRetryVersion}|` + (pileState?.hand ?? []).map((card) => card.id + ':' + card.cost + ':' + card.upgradeLevel).join('|') + '|' + JSON.stringify(enemiesState?.enemies ?? []) + '|' + String(enemiesState?.player?.energy ?? 'unknown')
 
   return (
     <div className="sts2-overlay">
@@ -99,6 +102,18 @@ export function Sts2Overlay(): JSX.Element {
             isCombatInProgress={enemiesState?.isCombatInProgress ?? false}
             currentSide={enemiesState?.currentSide}
             isObscured={!!isObscured}
+          />
+        </ErrorBoundary>
+      ) : null}
+
+      {enableCombatAdvisor && isCombat && !isObscured && enemiesState?.isCombatInProgress && enemiesState ? (
+        <ErrorBoundary name="CombatAdvisor" resetKey={advisorResetKey} fallback={<OverlayPanelFailure label="Combat advisor" onRetry={retryOverlayPanels} />}>
+          <CombatAdvisor
+            hand={pileState?.hand ?? []}
+            cardData={cardData}
+            enemiesState={enemiesState}
+            currentSide={enemiesState.currentSide}
+            mode={diagnostics?.mode ?? 'live'}
           />
         </ErrorBoundary>
       ) : null}
