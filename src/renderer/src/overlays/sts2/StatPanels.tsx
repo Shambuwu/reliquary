@@ -35,7 +35,12 @@ export function StatPanels({
     <>
       {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
       {panels.map((panel, i) => (
-        panel.badge ? <ChoiceBadge key={`badge-${panel.header}-${i}`} panel={panel} /> : null
+        panel.badge ? (
+          <ChoiceBadge
+            key={`badge-${panel.header}-${i}-${panel.badge.score ?? 'none'}`}
+            panel={panel}
+          />
+        ) : null
       ))}
       {visible.map((panel, i) => (
         <Panel key={`${panel.header}-${i}`} panel={panel} obstacles={obstacles} />
@@ -496,6 +501,28 @@ const GoldValue = styled.span`
   font: 700 13px 'Cascadia Code', monospace;
 `
 
+const badgeEnter = keyframes`
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 8px) scale(1);
+  }
+`
+
+const firePulse = keyframes`
+  0%, 100% {
+    filter: brightness(1);
+    box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), 0 0 5px rgba(255, 232, 139, 0.48), 0 0 12px rgba(255, 75, 16, 0.48), 0 1px 5px #000;
+  }
+  50% {
+    filter: brightness(1.12);
+    box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), 0 0 8px rgba(255, 244, 180, 0.78), 0 0 19px rgba(255, 75, 16, 0.72), 0 1px 5px #000;
+  }
+`
+
 const BadgeAnchor = styled.div`
   position: absolute;
   z-index: 20;
@@ -503,6 +530,7 @@ const BadgeAnchor = styled.div`
   align-items: center;
   gap: 4px;
   transform: translate(-50%, 8px);
+  animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 55%));
@@ -518,6 +546,7 @@ const ScoreShield = styled.div<{ $heat: BadgeHeat }>`
   background: ${(p) => BADGE_HEAT[p.$heat].shield};
   border: 1px solid ${(p) => BADGE_HEAT[p.$heat].border};
   box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), ${(p) => BADGE_HEAT[p.$heat].glow};
+  animation: ${(p) => p.$heat === 'fire' ? `${firePulse} 2.8s ease-in-out infinite` : 'none'};
 `
 
 const ScoreNumber = styled.span`
