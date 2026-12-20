@@ -85,7 +85,9 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   // option and shifting it again. Keep the centre inside the viewport for edge
   // choices on Ancient/event layouts.
   const left = Math.max(8, Math.min(92, panel.x * 100))
-  const top = Math.min(90, (panel.y + panel.h / 2) * 100)
+  // Anchor the combined shield + metric strip on the card's lower edge. Its
+  // centre now overlaps the card frame instead of sitting entirely below it.
+  const top = Math.max(4, Math.min(96, (panel.y + panel.h / 2) * 100))
   const heat = heatFor(stats.score)
   return (
     <BadgeAnchor
@@ -526,11 +528,11 @@ const GoldValue = styled.span`
 const badgeEnter = keyframes`
   from {
     opacity: 0;
-    transform: translate(-50%, 14px) scale(0.94);
+    transform: translate(-50%, -35%) scale(0.94);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 8px) scale(1);
+    transform: translate(-50%, -50%) scale(1);
   }
 `
 
@@ -556,7 +558,7 @@ const BadgeAnchor = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
-  transform: translate(-50%, 8px);
+  transform: translate(-50%, -50%);
   animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   pointer-events: none;
   user-select: none;

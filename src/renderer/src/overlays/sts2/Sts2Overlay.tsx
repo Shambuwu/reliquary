@@ -50,11 +50,16 @@ export function Sts2Overlay(): JSX.Element {
   const isCombat = room?.type === 'combat'
 
   // Badges are part of the core choice UI, not the legacy full-hover-stat
-  // preference toggles. The reader already emits only items currently on a
-  // visible choice surface, so keep their badges alive whenever that surface is
-  // not covered by a full-screen menu. Full hover panels remain disabled below.
+  // preference toggles. Card reward overlays can remain on screen while the
+  // game's submenu stack changes during post-combat transitions. The reader
+  // only supplies these panels while it can still see the actual selectable
+  // cards, so do not let that transient submenu flag hide their badges.
+  const isCardSelectionSurface =
+    layout?.source === 'cardReward' || layout?.source === 'chooseACard'
   const panels =
-    !layout || hardObscured || (subMenuOpen && layout.source !== 'merchant')
+    !layout ||
+    hardObscured ||
+    (subMenuOpen && layout.source !== 'merchant' && !isCardSelectionSurface)
       ? []
       : layout.panels
 

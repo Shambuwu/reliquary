@@ -982,7 +982,7 @@ export class Sts2ScryProvider {
     }
   }
 
-  /** All currently draftable cards for this character plus colorless cards. */
+  /** All currently draftable cards for this character. Colorless cards are intentionally excluded. */
   private watchlistCandidateIds(): string[] {
     if (!this.cardDataBase || !this.character) return []
     const color = this.character.toLowerCase().replace(/^the_/, '')
@@ -994,7 +994,7 @@ export class Sts2ScryProvider {
         const rarity = info.rarity?.toLowerCase()
         const type = info.type?.toLowerCase()
         return (
-          (cardColor === color || cardColor === 'colorless') &&
+          cardColor === color &&
           !excludedRarities.has(rarity) &&
           !excludedTypes.has(type)
         )

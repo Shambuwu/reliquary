@@ -167,7 +167,7 @@ export function WatchlistPanel({
             <Category>
               <CategoryHeading>
                 <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
-                <CategoryNote>Measured positive deck interactions · final score 50+</CategoryNote>
+                <CategoryNote>Measured positive card/relic interactions · final score 50+</CategoryNote>
               </CategoryHeading>
               {synergies.length > 0 ? (
                 <List>
@@ -193,7 +193,7 @@ export function WatchlistPanel({
             <Category>
               <CategoryHeading>
                 <CategoryTitle>TOP CARDS</CategoryTitle>
-                <CategoryNote>Base card quality adjusted by measured deck interactions</CategoryNote>
+                <CategoryNote>Character-card quality adjusted by owned cards and relics</CategoryNote>
               </CategoryHeading>
               {topCards.length > 0 ? (
                 <List>
@@ -272,7 +272,7 @@ export function WatchlistPanel({
               <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
             )}
             <Footnote>
-              Base = Bayesian Codex Score (0–100). The deck adjustment is 12 × log₂ of the combined offer-conditioned pairwise lift, bounded to ±24 points. A neutral 1.00× lift changes nothing. CARD SYNERGIES additionally requires recorded positive pairwise evidence and a final score of 50+.
+              Base = Bayesian Codex Score (0–100). The deck adjustment is 12 × log₂ of the combined offer-conditioned pairwise lift from owned cards and relics, bounded to ±24 points. A neutral 1.00× lift changes nothing. CARD SYNERGIES additionally requires recorded positive pairwise evidence and a final score of 50+.
             </Footnote>
           </Detail>
 

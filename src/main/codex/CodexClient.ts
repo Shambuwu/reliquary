@@ -717,8 +717,10 @@ export class CodexClient {
     try {
       // The nearby-winner endpoint supplies an empirical support signal, but
       // caps the response at 20. Spiresmith presents a broader draft pool, so
-      // augment that shortlist with every draftable card of this character and
-      // colorless cards for which the current Codex snapshot has a base score.
+      // augment that shortlist with every draftable card of this character.
+      // candidateIds is the authoritative character-card whitelist: in
+      // particular, colorless cards from nearby winning decks must not leak
+      // into either the synergy list or the general card recommendations.
       let nearbyItems: any[] = []
       try {
         const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
@@ -732,11 +734,14 @@ export class CodexClient {
       }
 
       const owned = new Set(deck.map((id) => id.toUpperCase()))
+      const allowedCandidates = new Set(candidateIds.map((id) => id.toUpperCase()))
       const pool = new Map<string, WatchlistCandidate>()
       for (const item of nearbyItems) {
         if (item?.etype !== 'cards' || typeof item.id !== 'string') continue
         const id = item.id.toUpperCase()
-        if (owned.has(id)) continue
+        // The nearby-winner API can return colorless or otherwise out-of-pool
+        // cards. Apply the same active-character whitelist as the full pool.
+        if (owned.has(id) || !allowedCandidates.has(id)) continue
         pool.set(id, {
           id,
           name: typeof item.name === 'string' ? item.name : this.displayName(id) ?? prettify(id),
