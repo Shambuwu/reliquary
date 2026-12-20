@@ -1,10 +1,10 @@
 {
   "name": "reliquary",
-  "version": "0.10.5",
+  "version": "0.10.6",
   "description": "Reliquary ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â a transparent, click-through Slay the Spire 2 companion overlay: deck tracker, draft advice, and attack forecasts.",
   "productName": "Reliquary",
   "main": "./out/main/index.js",
-  "author": "Brandon Barker",
+  "author": "KZS",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -23,7 +23,7 @@
   "build": {
     "appId": "me.brandonbarker.reliquary",
     "productName": "Reliquary",
-    "copyright": "ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â© 2026 Brandon Barker",
+    "copyright": "© 2026 KZS",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -79,7 +79,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "ProjectBarks",
+        "owner": "Shambuwu",
         "repo": "reliquary"
       }
     ]
