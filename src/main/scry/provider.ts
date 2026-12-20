@@ -1275,15 +1275,15 @@ function applyRecommendationScore(panel: Sts2StatPanel, score: number): void {
 }
 
 /**
- * Deck-conditioned pick value (draft-advice score ×100) → letter grade. Strong
- * picks land ~40+, filler ~15, basic cards ~0. Aligned with the renderer's tier
- * colours so "For your deck" grades the same way the global Tier does.
+ * Final combined 0–100 card score → the same letter bands used by Spire Codex.
+ * The deck adjustment changes the score, not the meaning of the grade.
  */
 function deckScoreGrade(n: number): string {
-  if (n >= 40) return 'A'
-  if (n >= 25) return 'B'
-  if (n >= 15) return 'C'
-  if (n >= 5) return 'D'
+  if (n >= 90) return 'S'
+  if (n >= 78) return 'A'
+  if (n >= 65) return 'B'
+  if (n >= 50) return 'C'
+  if (n >= 35) return 'D'
   return 'F'
 }
 
