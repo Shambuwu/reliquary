@@ -484,7 +484,14 @@ export class NCardRewardSelectionScreen extends IOverlayScreen {
       const visit = (root: any, maxDepth: number): NCardRewardAlternativeButton | null => {
         const walk = (node: any, depth: number): NCardRewardAlternativeButton | null => {
           if (!node || depth > maxDepth) return null
-          for (const child of node.getChildren()) {
+          let children: any[]
+          try {
+            children = node.getChildren()
+          } catch {
+            // A freed or mid-transition subtree should not abort its siblings.
+            return null
+          }
+          for (const child of children) {
             try {
               const obj = child.getDotNetCoreObject()
               const className = String(obj?.getClassName?.() ?? '')
@@ -506,7 +513,12 @@ export class NCardRewardSelectionScreen extends IOverlayScreen {
       // Prefer the known subtree for speed. Game updates have moved this node in
       // the past, so fall back to the full reward overlay rather than silently
       // omitting the Skip badge when the path changes.
-      const row = screen.getNodeOrNull('UI/RewardAlternatives')
+      let row: any = null
+      try {
+        row = screen.getNodeOrNull('UI/RewardAlternatives')
+      } catch {
+        // The full-screen tree scan below is the compatibility fallback.
+      }
       return (row ? visit(row, 16) : null) ?? visit(screen, 24)
     } catch {
       return null
