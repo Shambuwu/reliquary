@@ -68,6 +68,7 @@ export function WatchlistPanel({
           </List>
           {active ? (
             <Detail>
+              <DetailArt $color={cardData?.[active.id]?.color ?? 'colorless'} $id={active.id} />
               <DetailTop>
                 <DetailName>{active.name}</DetailName>
                 <DetailScore>{active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}</DetailScore>
@@ -214,6 +215,17 @@ const Detail = styled.div`
   background: oklch(0 0 0 / 27%);
   border: 1px solid oklch(0.78 0.09 78 / 25%);
   border-radius: 7px;
+`
+const DetailArt = styled.div<{ $color: string; $id: string }>`
+  height: 92px;
+  margin: -2px -3px 8px;
+  border-radius: 5px;
+  background-color: #211b24;
+  background-image: linear-gradient(0deg, oklch(0.10 0.02 300 / 15%), transparent), url(${(p) => getCardArtUrl(p.$color, p.$id)});
+  background-size: cover;
+  background-position: center 24%;
+  border: 1px solid oklch(1 0 0 / 15%);
+  box-shadow: inset 0 0 18px oklch(0 0 0 / 28%);
 `
 const DetailTop = styled.div`
   display: flex;
