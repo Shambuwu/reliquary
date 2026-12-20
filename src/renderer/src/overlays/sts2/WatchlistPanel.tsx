@@ -73,7 +73,23 @@ export function WatchlistPanel({
                 <DetailScore>{active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}</DetailScore>
               </DetailTop>
               <Reason>{active.reason}</Reason>
-              <Footnote>{active.scoreType === 'synergy' ? 'Index from combined draft lift. 50 = neutral, 100 = 2× baseline pick rate.' : 'Share of the nearest winning decks carrying this card.'}</Footnote>
+              {active.contributions && active.contributions.length > 0 ? (
+                <ContributionList>
+                  <ContributionHeading>Owned synergy sources</ContributionHeading>
+                  {active.contributions.map((contribution, index) => (
+                    <ContributionRow key={`${contribution.name}-${index}`}>
+                      <ContributionName>{contribution.name}</ContributionName>
+                      <ContributionValue>
+                        {contribution.lift == null ? '—' : `${contribution.lift.toFixed(2)}×`}
+                      </ContributionValue>
+                      <ContributionWin>
+                        {contribution.winRate == null ? '' : `${Math.round(contribution.winRate * 100)}% WR`}
+                      </ContributionWin>
+                    </ContributionRow>
+                  ))}
+                </ContributionList>
+              ) : null}
+              <Footnote>{active.scoreType === 'synergy' ? 'Index from combined draft lift. 50 = neutral, 100 = 2× baseline pick rate. Source lift compares observed take rate with the card baseline.' : 'Share of the nearest winning decks carrying this card.'}</Footnote>
             </Detail>
           ) : (
             <Hint>Hover a card to see why it is recommended</Hint>
@@ -246,6 +262,45 @@ const Reason = styled.p`
   color: var(--sts-color-blue);
   font-size: 12px;
   line-height: 1.35;
+`
+const ContributionList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid oklch(1 0 0 / 10%);
+`
+const ContributionHeading = styled.div`
+  margin-bottom: 2px;
+  color: oklch(0.82 0.035 80);
+  font: 700 8px 'Montserrat', sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+`
+const ContributionRow = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 7px;
+  min-height: 17px;
+`
+const ContributionName = styled.span`
+  overflow: hidden;
+  color: #f0dfc0;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`
+const ContributionValue = styled.span`
+  color: var(--sts-color-green);
+  font: 600 10px 'Cascadia Code', monospace;
+`
+const ContributionWin = styled.span`
+  min-width: 42px;
+  color: oklch(0.72 0.025 80);
+  text-align: right;
+  font: 9px 'Cascadia Code', monospace;
 `
 const Footnote = styled.div`
   color: oklch(0.70 0.02 80);
