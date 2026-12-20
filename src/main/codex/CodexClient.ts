@@ -694,10 +694,11 @@ export class CodexClient {
       const advice = await this.advise(held, candidates.map((item: any) => item.id))
       return candidates.map((item: any) => {
         const a = advice?.[item.id]
-        // Only candidates with an actual recorded reason belong under
-        // CARD SYNERGIES. A baseline-only score is a general top-card signal,
-        // not evidence that the player's current deck specifically enables it.
-        if (a && a.base > 0 && a.score > a.base && a.reasons.length > 0) {
+        // The score ratio is the signal: 50 is neutral (1× baseline), and
+        // values above 50 mean the current deck improves this card's draft value.
+        // Do not require a separate prose reason: structured contribution data
+        // can be present even when the API omits its display string.
+        if (a && a.base > 0 && a.score / a.base >= 1) {
           const lift = a.score / a.base
           const score = Math.max(0, Math.min(100, Math.round(lift * 50)))
           return {
@@ -708,7 +709,7 @@ export class CodexClient {
             contributions: a.contributions,
             reason: a.reasons.length
               ? `Synergy from: ${a.reasons.join(', ')}.`
-              : 'No recorded pairwise lift; this card remains a useful baseline pick.'
+              : 'Deck-conditioned draft value is at or above the standalone baseline.'
           }
         }
         const support = typeof item.support === 'number' ? Math.round(item.support) : 0
@@ -768,13 +769,29 @@ export class CodexClient {
   }
 
   /** Keep structured source contributions for the in-game synergy hover panel. */
-  private formatReasonDetails(raw: any): Array<{ name: string; lift: number | null; winRate: number | null }> {
+  private formatReasonDetails(raw: any): Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }> {
     if (!Array.isArray(raw)) return []
-    const out: Array<{ name: string; lift: number | null; winRate: number | null }> = []
+    const out: Array<{
+      id: string
+      sourceType: 'card' | 'relic'
+      name: string
+      lift: number | null
+      winRate: number | null
+    }> = []
     for (const r of raw) {
       if (!r || typeof r !== 'object' || !r.from) continue
-      const id = String(r.from).replace(/^(cards|relics):/, '')
+      const from = String(r.from)
+      const sourceType = from.startsWith('relics:') ? 'relic' : 'card'
+      const id = from.replace(/^(cards|relics):/, '')
       out.push({
+        id,
+        sourceType,
         name: this.displayName(id) ?? prettify(id),
         lift: numOrNull(r.lift),
         winRate: numOrNull(r.winrate)
