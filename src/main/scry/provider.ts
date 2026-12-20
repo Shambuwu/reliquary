@@ -735,6 +735,9 @@ export class Sts2ScryProvider {
       }
 
       const deckAdvice = advice?.[item.id]
+      const recommendation = item.kind === 'card'
+        ? this.watchlistCache.find((candidate) => candidate.id === item.id)
+        : undefined
       const panel: Sts2StatPanel = {
         x: item.cx,
         y: item.cy,
@@ -754,6 +757,10 @@ export class Sts2ScryProvider {
         deckAdvicePending: advicePending && item.kind === 'card'
       }
       if (deckAdvice) applyDeckAdvice(panel, deckAdvice)
+      // The Run Intelligence score is the final card score everywhere it is
+      // available. This ensures a watchlist score (synergy ratio or support
+      // percentage) is exactly the same number shown on the in-game badge.
+      if (recommendation) applyRecommendationScore(panel, recommendation.score)
       panels.push(panel)
     }
     return {
@@ -1222,17 +1229,26 @@ function prettifyId(id: string): string {
 function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
   panel.deckScored = true
   panel.reasons = a.reasons
-  // The badge uses the deck-conditioned score when the API has ranked this
-  // exact offer set; global Codex score remains available in the hover table.
-  if (panel.badge) {
-    panel.badge = { ...panel.badge, score: Math.round(a.score * 100) }
-  }
-  // Keep the dynamic score explicit in the detail panel and preserve the
-  // separate global score/tier in the badge metadata.
-  const rows = panel.rows.filter(([label]) => label !== 'Score')
+  // Match the recommendation-list scale: 50 is neutral (1× standalone
+  // baseline); a higher or lower deck-conditioned ratio moves proportionally.
+  const score = scoreFromAdvice(a)
+  applyRecommendationScore(panel, score)
+}
+
+function scoreFromAdvice(a: DeckAdvice): number {
+  if (a.base <= 0) return Math.max(0, Math.min(100, Math.round(a.score * 100)))
+  return Math.max(0, Math.min(100, Math.round((a.score / a.base) * 50)))
+}
+
+function applyRecommendationScore(panel: Sts2StatPanel, score: number): void {
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)))
+  if (panel.badge) panel.badge = { ...panel.badge, score: finalScore }
+
+  // Keep every visible deck-score representation in agreement with the badge.
+  const rows = panel.rows.filter(([label]) => label !== 'For your deck' && label !== 'Deck score')
   panel.rows = [
-    ['For your deck', deckScoreGrade(a.score * 100)],
-    ['Deck score', String(Math.round(a.score * 100))],
+    ['For your deck', deckScoreGrade(finalScore)],
+    ['Deck score', String(finalScore)],
     ...rows
   ]
 }
