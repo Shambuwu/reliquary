@@ -363,6 +363,50 @@ export class CodexClient {
       matched: null
     } as const
 
+    // SKIP is a first-class card-reward option in Spire Codex's score
+    // table. It has a real skip frequency and denominator, but no score or
+    // win-rate outcome, so render only the measurements the API publishes.
+    if (source === 'cardReward' && id.toUpperCase() === 'SKIP' && snap.skip) {
+      const skip = snap.skip
+      const skipRate = skip.pick_rate ?? null
+      const skipped = skip.picked ?? skip.picks ?? null
+      const offered = skip.offered ?? null
+      const badge: Sts2ChoiceBadgeStats = {
+        score: null,
+        tier: null,
+        pickRate: skipRate,
+        actWinDelta: null,
+        runWinDelta: null,
+        winRate: null,
+        sample: offered,
+        pickLabel: 'Pick',
+        sampleLabel: 'Rewards offered'
+      }
+      const skipRows: Array<[string, string]> = [
+        ['Skip rate', skipRate == null ? '—' : `${skipRate.toFixed(1)}%`],
+        ['Rewards skipped', skipped == null ? '—' : fmtCount(skipped)],
+        ['Card reward offers', offered == null ? '—' : fmtCount(offered)],
+        ['Act win-rate impact', 'Not published by the Spire Codex API'],
+        ['Run win-rate impact', 'Not published by the Spire Codex API']
+      ]
+      if (Array.isArray(skip.pick_act)) {
+        const byAct = skip.pick_act
+          .map((value, index) => value == null ? null : `Act ${index + 1} ${Number(value).toFixed(1)}`)
+          .filter((value): value is string => value !== null)
+        if (byAct.length) skipRows.splice(1, 0, ['Skip count by act', byAct.join(' · ')])
+      }
+      return {
+        rows: skipRows,
+        badge,
+        tier: null,
+        score: null,
+        confidence: confidenceFor(offered ?? 0),
+        known: true,
+        trap: null,
+        matched: null
+      }
+    }
+
     const firstSee = !this.idsSeen.has(id)
     this.idsSeen.add(id)
 
