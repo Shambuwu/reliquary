@@ -1216,15 +1216,12 @@ function prettifyId(id: string): string {
 }
 
 /**
- * Merge deck-conditioned draft-advice into a panel: prepend a "For your deck"
- * value row and attach the synergy reasons.
+ * Merge deck-conditioned draft-advice into a panel.
  *
- * draft-advice `score` is the deck-conditioned pick value (0..1); `base` is the
- * same value ignoring your deck. They're equal unless the card has a recorded
- * pairwise synergy with a card you already own — so `score - base` is ~always 0
- * and is the WRONG thing to surface. We show `score` itself (×100), which ranks
- * the offer (strong picks ~40+, filler ~15, basics 0) and is the number the
- * renderer colours by strength. `base < score` still shows up via the reasons.
+ * Spire Codex's `score/base` ratio is a multiplicative combination of
+ * offer-conditioned pairwise lifts. It is not a standalone 0–100 card rating:
+ * 1.0× is neutral. Compose that signal with the Bayesian Codex Score so the
+ * global card baseline remains visible and the pair data moves it up or down.
  */
 function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
   panel.deckScored = true
