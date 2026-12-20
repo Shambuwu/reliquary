@@ -910,12 +910,17 @@ export class Sts2ScryProvider {
       const requestedHash = this.deckHash
       const character = this.character
       void this.codex.watchlist(character, ids, 12).then((items) => {
+        if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
-        if (requestedHash !== this.deckHash) return
+        if (requestedHash !== this.deckHash) {
+          this.lastLayout = ''
+          return
+        }
         this.watchlistCache = items ?? []
         this.lastLayout = ''
         this.dbg(`deck watchlist updated: ${this.watchlistCache.length} cards`)
       }).catch((err) => {
+        if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
         console.warn('[codex-provider] watchlist failed', err)
         this.lastLayout = ''
