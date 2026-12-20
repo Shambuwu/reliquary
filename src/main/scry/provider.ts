@@ -37,6 +37,7 @@ import type {
   Sts2NGameState,
   Sts2PileState,
   Sts2StatPanel,
+  Sts2WatchlistItem,
   WindowBounds
 } from '@shared/types'
 
@@ -198,6 +199,9 @@ export class Sts2ScryProvider {
   /** Last reported deck/pile sizes, so deck reads report on change only. */
   private lastDeckShape = ''
   private deckHash = ''
+  private watchlistCache: Sts2WatchlistItem[] = []
+  private watchlistInFlight = false
+  private watchlistRequestedHash = ''
   private character = ''
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
@@ -735,7 +739,14 @@ export class Sts2ScryProvider {
       if (deckAdvice) applyDeckAdvice(panel, deckAdvice)
       panels.push(panel)
     }
-    return { source: raw.source, panels }
+    return {
+      source: raw.source,
+      panels,
+      watchlist: {
+        items: this.watchlistCache,
+        pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== this.deckHash)
+      }
+    }
   }
 
   /**
@@ -893,6 +904,22 @@ export class Sts2ScryProvider {
     if (!ids.length) return
     this.deckSnapshot = ids
     this.deckHash = [...ids].sort().join(',')
+    if (this.deckHash !== this.watchlistRequestedHash && !this.watchlistInFlight) {
+      this.watchlistRequestedHash = this.deckHash
+      this.watchlistInFlight = true
+      const requestedHash = this.deckHash
+      const character = this.character
+      void this.codex.watchlist(character, ids, 12).then((items) => {
+        if (requestedHash !== this.deckHash) return
+        this.watchlistCache = items ?? []
+        this.watchlistInFlight = false
+        this.lastLayout = ''
+        this.dbg(`deck watchlist updated: ${this.watchlistCache.length} cards`)
+      }).catch((err) => {
+        this.watchlistInFlight = false
+        console.warn('[codex-provider] watchlist failed', err)
+      })
+    }
     if (this.deckHash !== this.lastLoggedDeckHash) {
       this.lastLoggedDeckHash = this.deckHash
       this.dbg(`deck snapshot: ${ids.length} cards (draw+hand+discard+exhaust, owned only)`)
@@ -907,6 +934,9 @@ export class Sts2ScryProvider {
     this.deckSnapshot = []
     this.deckHash = ''
     this.lastLoggedDeckHash = ''
+    this.watchlistCache = []
+    this.watchlistRequestedHash = ''
+    this.watchlistInFlight = false
     this.adviceCache.clear()
     this.adviceInFlight.clear()
     this.adviceBackoff.clear()
