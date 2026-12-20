@@ -480,23 +480,34 @@ export class NCardRewardSelectionScreen extends IOverlayScreen {
   /** The first visible reward alternative is the Skip control. */
   getSkipButton(): NCardRewardAlternativeButton | null {
     try {
-      const row = this.getNode().getNodeOrNull('UI/RewardAlternatives')
-      if (!row) return null
-      const visit = (node: any, depth: number): NCardRewardAlternativeButton | null => {
-        if (!node || depth > 12) return null
-        for (const child of node.getChildren()) {
-          const obj = child.getDotNetCoreObject()
-          const className = obj?.getClassName?.() ?? ''
-          if (String(className).endsWith('NCardRewardAlternativeButton')) {
-            const button = new NCardRewardAlternativeButton(obj)
-            if (button.getControl().isVisible()) return button
+      const screen = this.getNode()
+      const visit = (root: any, maxDepth: number): NCardRewardAlternativeButton | null => {
+        const walk = (node: any, depth: number): NCardRewardAlternativeButton | null => {
+          if (!node || depth > maxDepth) return null
+          for (const child of node.getChildren()) {
+            try {
+              const obj = child.getDotNetCoreObject()
+              const className = String(obj?.getClassName?.() ?? '')
+              if (className.endsWith('NCardRewardAlternativeButton')) {
+                const button = new NCardRewardAlternativeButton(obj)
+                if (button.getControl().isVisible()) return button
+              }
+            } catch {
+              // A child can be freed between enumeration and class inspection.
+            }
+            const nested = walk(child, depth + 1)
+            if (nested) return nested
           }
-          const nested = visit(child, depth + 1)
-          if (nested) return nested
+          return null
         }
-        return null
+        return walk(root, 0)
       }
-      return visit(row, 0)
+
+      // Prefer the known subtree for speed. Game updates have moved this node in
+      // the past, so fall back to the full reward overlay rather than silently
+      // omitting the Skip badge when the path changes.
+      const row = screen.getNodeOrNull('UI/RewardAlternatives')
+      return (row ? visit(row, 16) : null) ?? visit(screen, 24)
     } catch {
       return null
     }
