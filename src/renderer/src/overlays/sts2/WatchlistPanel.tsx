@@ -29,10 +29,11 @@ export function WatchlistPanel({
     if (a.name !== b.name) return a.name.localeCompare(b.name)
     return a.id.localeCompare(b.id)
   })
-  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy')
-  const topCards = sortedItems.filter((item) => item.scoreType === 'support')
-  const active = sortedItems.find((item) => item.id === hovered) ?? null
-  const layoutKey = sortedItems.map((item) => `${item.id}:${item.scoreType}:${item.score}`).join('|')
+  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score > 50)
+  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score > 0)
+  const visibleItems = [...synergies, ...topCards]
+  const active = visibleItems.find((item) => item.id === hovered) ?? null
+  const layoutKey = visibleItems.map((item) => `${item.id}:${item.scoreType}:${item.score}`).join('|')
 
   // FLIP animation: retain the previous row positions, measure the new layout,
   // then animate the delta back to zero. Existing cards slide into their new
@@ -94,7 +95,7 @@ export function WatchlistPanel({
     }
   }, [layoutKey, collapsed])
 
-  if (!pending && items.length === 0) return null
+  if (!pending && visibleItems.length === 0) return null
 
   return (
     <Shell
@@ -116,7 +117,7 @@ export function WatchlistPanel({
           <Title>Cards to look for</Title>
         </Heading>
         <HeaderRight>
-          <Count>{pending ? '…' : items.length}</Count>
+          <Count>{pending ? '…' : visibleItems.length}</Count>
           <Toggle
             type="button"
             onClick={() => setCollapsed((value) => !value)}
@@ -215,7 +216,7 @@ export function WatchlistPanel({
           ) : (
             <Hint>Hover a card to see why it is recommended</Hint>
           )}
-          {synergies.length === 0 && topCards.length === 0 && pending ? (
+          {visibleItems.length === 0 && pending ? (
             <Hint>Refreshing the run recommendations…</Hint>
           ) : null}
         </>
