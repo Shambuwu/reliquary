@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import type { Sts2StatPanel } from '@shared/types'
 import { ErrorBoundary } from '../../telemetry'
 import { useIpc, useSetting, useDiagnostics } from '../../hooks/useIpc'
 import { DeckTracker } from './DeckTracker'
