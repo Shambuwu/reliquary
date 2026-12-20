@@ -35,9 +35,9 @@ export function StatPanels({
     <>
       {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
       {panels.map((panel, i) => (
-        panel.badge ? (
+        panel.badge || panel.score != null ? (
           <ChoiceBadge
-            key={`badge-${panel.header}-${i}-${panel.badge.score ?? 'none'}`}
+            key={`badge-${panel.header}-${i}-${panel.badge?.score ?? panel.score ?? 'none'}`}
             panel={panel}
           />
         ) : null
