@@ -408,7 +408,8 @@ export class CodexClient {
   }
 
   hasCharacterSmithingMetrics(character: string): boolean {
-    return this.smithingByCharacter.has(character.trim().toUpperCase().replace(/^THE_/, ''))
+    const rows = this.smithingByCharacter.get(character.trim().toUpperCase().replace(/^THE_/, ''))
+    return !!rows && Object.keys(rows).length > 0
   }
 
   private smithingMetric(character: string, id: string): ChoiceMetricRow | undefined {
@@ -419,7 +420,12 @@ export class CodexClient {
 
   smithingRecommendations(character: string, deckIds: string[], limit = 8): import('@shared/types').Sts2SmithingRecommendation[] {
     const key = character.trim().toUpperCase().replace(/^THE_/, '')
-    const rows = this.smithingByCharacter.get(key) ?? this.snap?.sections.upgrades ?? {}
+    // Prefer character-specific Smith Elo, but fill cards with no character
+    // observations from the all-character table instead of dropping them.
+    const rows = {
+      ...(this.snap?.sections.upgrades ?? {}),
+      ...(this.smithingByCharacter.get(key) ?? {})
+    }
     const uniqueIds = [...new Set(deckIds.map((id) => id.toUpperCase()))]
     return uniqueIds
       .map((id) => {
