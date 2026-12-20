@@ -574,11 +574,21 @@ export class Sts2ScryProvider {
   private pollEnemies(raw: RawEnemiesState | null): void {
     const value: Sts2EnemiesState = raw
       ? {
-          enemies: raw.enemies.map((e) => ({ intents: e.intents })),
+          enemies: raw.enemies.map((enemy) => ({
+            id: enemy.id,
+            modelId: enemy.modelId,
+            name: enemy.name,
+            currentHp: enemy.currentHp,
+            maxHp: enemy.maxHp,
+            block: enemy.block,
+            powers: enemy.powers,
+            intents: enemy.intents
+          })),
+          player: raw.player,
           isCombatInProgress: raw.isCombatInProgress,
           currentSide: raw.currentSide
         }
-      : { enemies: [], isCombatInProgress: false, currentSide: 1 }
+      : { enemies: [], player: null, isCombatInProgress: false, currentSide: 1 }
     if (value.isCombatInProgress !== this.lastCombatInProgress) {
       this.dbg(
         `combat ${value.isCombatInProgress ? 'START' : 'END'} ` +
@@ -1036,6 +1046,7 @@ export class Sts2ScryProvider {
         id: c.id,
         upgradeLevel: c.upgradeLevel,
         enchantment: c.enchantment,
+        affliction: c.affliction,
         isPermanent: c.isPermanent,
         hasBeenCycled: this.cycledCardAddrs.has(String(c.baseAddress)),
         cost: c.cost,
