@@ -208,6 +208,13 @@ function Panel({
         <HoverTipBackground />
         <Content>
           <strong>{panel.header}</strong>
+          {panel.remainingGold != null ? (
+            <GoldAfter $affordable={panel.remainingGold >= 0}>
+              {panel.remainingGold >= 0
+                ? `Gold after purchase: ${panel.remainingGold.toLocaleString()}`
+                : `Not enough gold · short ${Math.abs(panel.remainingGold).toLocaleString()}`}
+            </GoldAfter>
+          ) : null}
           {panel.known === false ? (
             <NoData>No Codex data for this item</NoData>
           ) : (
@@ -564,6 +571,18 @@ const Content = styled.div`
     display: block;
     margin-bottom: 4px;
   }
+`
+
+const GoldAfter = styled.div<{ $affordable: boolean }>`
+  display: inline-block;
+  margin: 3px 0 7px;
+  padding: 3px 7px;
+  color: ${(p) => p.$affordable ? '#ffdf83' : '#ff987d'};
+  background: oklch(0 0 0 / 24%);
+  border: 1px solid oklch(0.82 0.06 80 / 26%);
+  border-radius: 4px;
+  font-size: 12px;
+  letter-spacing: 0.2px;
 `
 
 const NoData = styled.div`
