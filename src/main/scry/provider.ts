@@ -684,14 +684,19 @@ export class Sts2ScryProvider {
     const offerKey = this.ensureAdvise(raw.source, offerIds)
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
 
-    // Evaluate Skip only for genuine card rewards and only after the complete
-    // owned-deck snapshot is available. The score compares the strongest offer
-    // against skipping, using the same pairwise + archetype model as the list.
+    // Evaluate Skip on a stable, genuine card reward as soon as the complete
+    // owned-deck snapshot exists. The archetype coach can score independently;
+    // pairwise draft advice upgrades the result when it arrives, but must not
+    // block the entire Skip recommendation when that separate request is slow
+    // or unavailable.
     const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
-    const skipPairAdviceReady = !!advice || (!!offerKey && this.adviceNoData.has(offerKey))
-    const skipKey = skipOfferIds.length && this.deckSnapshotComplete && skipPairAdviceReady
-      ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
-      : ''
+    const skipKey =
+      skipOfferIds.length >= 2 &&
+      this.deckSnapshotComplete &&
+      !!offerKey &&
+      this.offerKeyStreak >= OFFER_STABLE_POLLS
+        ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
+        : ''
     if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
     const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
       ? this.skipRecommendationCache
