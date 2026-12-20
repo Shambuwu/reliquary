@@ -175,6 +175,10 @@ export interface Sts2ChoiceBadgeStats {
   sample: number | null
   pickLabel: 'Pick' | 'Buy' | 'Choose' | 'Use' | 'Upgrade'
   sampleLabel: string
+  /** Smith-specific community preference stats, separate from ordinary pick metrics. */
+  smithing?: boolean
+  smithElo?: number | null
+  smithPicks?: number | null
 }
 
 /** A single "hover tip" style stat panel positioned at a screen fraction. */
@@ -264,6 +268,18 @@ export interface Sts2WatchlistItem {
   reason: string
 }
 
+/** A real-card Smith recommendation, ranked from observed community Smith choices. */
+export interface Sts2SmithingRecommendation {
+  id: string
+  name: string
+  /** Upgrade Elo, a revealed-preference ranking from real Smith selections. */
+  elo: number | null
+  picks: number
+  wins: number | null
+  /** Percentage units, matching the rest of the Codex metrics UI. */
+  winRate: number | null
+}
+
 /** Reward/merchant/event/ancient overlays render from these panels. */
 export interface Sts2LayoutState {
   source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire' | 'none'
@@ -272,6 +288,12 @@ export interface Sts2LayoutState {
   shopGold?: number | null
   /** Optional deck-aware cards to watch for during the current run. */
   watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  /** Unupgraded cards ranked by historical Smith-choice data while at a Rest Site. */
+  smithing?: {
+    items: Sts2SmithingRecommendation[]
+    pending: boolean
+    characterSpecific: boolean
+  }
   /**
    * Where the GAME is drawing its own hover popups right now, read from the
    * live scene tree. Our stat panel steps around these instead of landing on

@@ -174,6 +174,10 @@ export class CodexClient {
   private priming = false
   private idsSeen = new Set<string>()
   private idsResolved = new Set<string>()
+  /** Character-specific Smith Elo tables, fetched only when a Smith screen is opened. */
+  private smithingByCharacter = new Map<string, Record<string, ChoiceMetricRow>>()
+  private smithingInFlight = new Map<string, Promise<boolean>>()
+  private smithingRetryAt = new Map<string, number>()
 
   private get file(): string {
     const dir = join(app.getPath('userData'), 'codex')
@@ -356,6 +360,89 @@ export class CodexClient {
     return this.snap?.names[id] ?? null
   }
 
+  /** Load one character's real Smith-choice ranking, sharing the Codex HTTP rate limit. */
+  loadSmithingMetrics(character: string): Promise<boolean> {
+    const key = character.trim().toUpperCase()
+    if (!key) return Promise.resolve(false)
+    if (this.smithingByCharacter.has(key)) return Promise.resolve(true)
+    const active = this.smithingInFlight.get(key)
+    if (active) return active
+    const retryAt = this.smithingRetryAt.get(key) ?? 0
+    if (Date.now() < retryAt) return Promise.resolve(false)
+
+    const request = this.get(
+      `/api/runs/metrics/upgrades?bracket=all&character=${encodeURIComponent(key)}`
+    )
+      .then((res) => {
+        const rows: Record<string, ChoiceMetricRow> = {}
+        for (const raw of res?.rows ?? []) {
+          if (!raw?.id) continue
+          const id = String(raw.id).toUpperCase()
+          rows[id] = {
+            ...raw,
+            id,
+            elo: numOrNull(raw.elo),
+            picks: Number.isFinite(raw.picks) ? Number(raw.picks) : 0,
+            wins: Number.isFinite(raw.wins) ? Number(raw.wins) : null,
+            win_rate: numOrNull(raw.win_rate)
+          } as ChoiceMetricRow
+        }
+        // An empty but valid response is cached too. It means this character has
+        // no ranked Smith observations in the requested cohort, not a network error.
+        this.smithingByCharacter.set(key, rows)
+        this.smithingRetryAt.delete(key)
+        this.log(`Smith metrics loaded for ${key}: ${Object.keys(rows).length} cards`)
+        return true
+      })
+      .catch((err) => {
+        this.smithingRetryAt.set(key, Date.now() + 60_000)
+        telemetry.issue('codex_smithing_metrics_failed', 'warn', { character: key }, err)
+        this.log(`Smith metrics failed for ${key}: ${err instanceof Error ? err.message : String(err)}`)
+        return false
+      })
+      .finally(() => {
+        this.smithingInFlight.delete(key)
+      })
+    this.smithingInFlight.set(key, request)
+    return request
+  }
+
+  hasCharacterSmithingMetrics(character: string): boolean {
+    return this.smithingByCharacter.has(character.trim().toUpperCase())
+  }
+
+  private smithingMetric(character: string, id: string): ChoiceMetricRow | undefined {
+    const key = id.toUpperCase()
+    return this.smithingByCharacter.get(character.trim().toUpperCase())?.[key] ??
+      this.snap?.sections.upgrades[key]
+  }
+
+  smithingRecommendations(character: string, deckIds: string[], limit = 8): import('@shared/types').Sts2SmithingRecommendation[] {
+    const key = character.trim().toUpperCase()
+    const rows = this.smithingByCharacter.get(key) ?? this.snap?.sections.upgrades ?? {}
+    const uniqueIds = [...new Set(deckIds.map((id) => id.toUpperCase()))]
+    return uniqueIds
+      .map((id) => {
+        const row = rows[id]
+        if (!row) return null
+        return {
+          id,
+          name: this.displayName(id) ?? prettify(id),
+          elo: numOrNull(row.elo),
+          picks: Number.isFinite(row.picks) ? Number(row.picks) : 0,
+          wins: Number.isFinite(row.wins) ? Number(row.wins) : null,
+          winRate: numOrNull(row.win_rate)
+        }
+      })
+      .filter((row): row is import('@shared/types').Sts2SmithingRecommendation => row !== null)
+      .sort((a, b) => {
+        const eloA = a.elo ?? Number.NEGATIVE_INFINITY
+        const eloB = b.elo ?? Number.NEGATIVE_INFINITY
+        return eloB - eloA || b.picks - a.picks || a.name.localeCompare(b.name)
+      })
+      .slice(0, Math.max(1, Math.min(20, limit)))
+  }
+
   /** Localized labels for event and Rest Site options from the section metrics. */
   displayChoiceName(source: string, id: string, contextId?: string): string | null {
     if (!this.snap) return null
@@ -377,7 +464,7 @@ export class CodexClient {
    * cards, relics and potions are all primed with metrics, and event/ancient
    * choices resolve through whichever table owns their id.
    */
-  contextStats(item: RawItem, source = '', roomType = ''): {
+  contextStats(item: RawItem, source = '', roomType = '', character = ''): {
     rows: Array<[string, string]>
     badge: Sts2ChoiceBadgeStats | null
     tier: string | null
@@ -610,7 +697,7 @@ export class CodexClient {
     const isSmith = source === 'grid' && roomType === 'restSite' && hitKind === 'cards'
     const isEventChoice = !!roomChoiceMetric
     const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
-    const smith = isSmith ? snap.sections.upgrades[hitId] : undefined
+    const smith = isSmith ? this.smithingMetric(character, hitId) : undefined
     // Untapped's compact "Pick" field is the overall choice rate.
     // Per-act pick splits are supplementary detail, not act win impact.
     const pickRate = isEventChoice
@@ -681,7 +768,12 @@ export class CodexClient {
       winRate: winRate ?? null,
       sample: sample ?? null,
       pickLabel,
-      sampleLabel
+      sampleLabel,
+      ...(isSmith ? {
+        smithing: true,
+        smithElo: numOrNull(smith?.elo),
+        smithPicks: Number.isFinite(smith?.picks) ? Number(smith?.picks) : null
+      } : {})
     }
 
     return {
