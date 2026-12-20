@@ -126,6 +126,7 @@ export interface DeckAdvice {
   score: number
   base: number
   reasons: string[]
+  contributions: Array<{ name: string; lift: number | null; winRate: number | null }>
 }
 
 export class CodexClient {
@@ -605,7 +606,8 @@ export class CodexClient {
         out[r.id] = {
           score: typeof r.score === 'number' ? r.score : 0,
           base: typeof r.base === 'number' ? r.base : 0,
-          reasons: this.formatReasons(r.reasons)
+          reasons: this.formatReasons(r.reasons),
+          contributions: this.formatReasonDetails(r.reasons)
         }
       }
       this.log(
@@ -619,6 +621,22 @@ export class CodexClient {
       this.log(`advise FAILED: ${e?.message ?? e}`)
       return null
     }
+  }
+
+  /** Keep structured source contributions for the in-game synergy hover panel. */
+  private formatReasonDetails(raw: any): Array<{ name: string; lift: number | null; winRate: number | null }> {
+    if (!Array.isArray(raw)) return []
+    const out: Array<{ name: string; lift: number | null; winRate: number | null }> = []
+    for (const r of raw) {
+      if (!r || typeof r !== 'object' || !r.from) continue
+      const id = String(r.from).replace(/^(cards|relics):/, '')
+      out.push({
+        name: this.displayName(id) ?? prettify(id),
+        lift: numOrNull(r.lift),
+        winRate: numOrNull(r.winrate)
+      })
+    }
+    return out.sort((a, b) => (b.lift ?? 0) - (a.lift ?? 0)).slice(0, 5)
   }
 
   /** Flatten draft-advice reason objects to readable "Name 80%" strings. */
