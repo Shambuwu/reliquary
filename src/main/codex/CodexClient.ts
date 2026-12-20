@@ -36,7 +36,7 @@ import type { RawItem } from '../scry/readers'
  * relic/potion tables would never be fetched. Bump this whenever `Snapshot`
  * changes so old caches are discarded rather than trusted.
  */
-const SNAPSHOT_SCHEMA = 2
+const SNAPSHOT_SCHEMA = 3
 
 /**
  * How long an unversioned snapshot stands before the next prime re-fetches it.
@@ -64,7 +64,37 @@ interface MetricRow {
   elo: number | null
   win_rate: number
   pick_rate: number | null
+  pick_rate_by_act: Array<number | null>
+  lift: number | null
+  lift_n: number
   picks: number
+}
+
+interface ChoiceMetricRow {
+  entity_type?: string
+  id?: string
+  event?: string
+  option?: string
+  choice?: string
+  name?: string
+  seen?: number
+  bought?: number
+  buy_rate?: number | null
+  chosen?: number
+  share?: number | null
+  win_rate?: number | null
+  lift?: number | null
+  lift_n?: number
+  elo?: number | null
+  picks?: number
+  wins?: number
+}
+
+interface SectionMetrics {
+  shops: Record<string, ChoiceMetricRow>
+  events: Record<string, ChoiceMetricRow>
+  campfires: Record<string, ChoiceMetricRow>
+  upgrades: Record<string, ChoiceMetricRow>
 }
 
 interface Snapshot {
@@ -79,6 +109,7 @@ interface Snapshot {
   names: Record<string, string>
   /** Non-upgraded metric rows, keyed by kind then id. */
   metrics: Record<MetricKind, Record<string, MetricRow>>
+  sections: SectionMetrics
   /** population mean/std of card elo & score, for the TRAP z-scores (phase 3). */
   eloMean: number
   eloStd: number
@@ -160,9 +191,15 @@ export class CodexClient {
       // metrics additionally carries `tier`), so the scores endpoints are not
       // fetched at all — they were costing a request per prime and being written
       // to the cache without ever being read back.
-      const [catalogs, tables] = await Promise.all([
+      const [catalogs, tables, sectionTables] = await Promise.all([
         Promise.all(METRIC_KINDS.map((k) => this.get(`/api/${k}`))),
-        Promise.all(METRIC_KINDS.map((k) => this.get(`/api/runs/metrics/${k}?bracket=all`)))
+        Promise.all(METRIC_KINDS.map((k) => this.get(`/api/runs/metrics/${k}?bracket=all`))),
+        Promise.all([
+          this.get('/api/runs/metrics/shops?bracket=all').catch(() => null),
+          this.get('/api/runs/metrics/events?bracket=all').catch(() => null),
+          this.get('/api/runs/metrics/campfires?bracket=all&lang=eng').catch(() => null),
+          this.get('/api/runs/metrics/upgrades?bracket=all').catch(() => null)
+        ])
       ])
 
       const names: Record<string, string> = {}
@@ -190,6 +227,11 @@ export class CodexClient {
             elo: numOrNull(row.elo),
             win_rate: row.win_rate,
             pick_rate: numOrNull(row.pick_rate),
+            pick_rate_by_act: Array.isArray(row.pick_rate_by_act)
+              ? row.pick_rate_by_act.map((v: unknown) => numOrNull(v))
+              : [null, null, null],
+            lift: numOrNull(row.lift),
+            lift_n: Number.isFinite(row.lift_n) ? row.lift_n : 0,
             picks: row.picks
           }
           // The TRAP z-scores compare an item against the population it was
@@ -200,6 +242,21 @@ export class CodexClient {
         }
         metrics[kind] = table
       })
+
+      const indexRows = (value: any, keyOf: (row: any) => string): Record<string, ChoiceMetricRow> => {
+        const out: Record<string, ChoiceMetricRow> = {}
+        for (const row of value?.rows ?? []) {
+          const key = keyOf(row)
+          if (key) out[key] = row as ChoiceMetricRow
+        }
+        return out
+      }
+      const sections: SectionMetrics = {
+        shops: indexRows(sectionTables[0], (row) => `${row.entity_type}:${row.id}`),
+        events: indexRows(sectionTables[1], (row) => `${row.event}:${row.option}`),
+        campfires: indexRows(sectionTables[2], (row) => String(row.choice ?? '').toUpperCase()),
+        upgrades: indexRows(sectionTables[3], (row) => String(row.id ?? '').toUpperCase())
+      }
 
       const eloM = moments(elos)
       const scoreM = moments(scores)
@@ -212,6 +269,7 @@ export class CodexClient {
         ids,
         names,
         metrics,
+        sections,
         eloMean: eloM.mean,
         eloStd: eloM.std,
         scoreMean: scoreM.mean,
