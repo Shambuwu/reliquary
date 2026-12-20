@@ -262,7 +262,7 @@ export class CodexClient {
       }
       const sections: SectionMetrics = {
         shops: indexRows(sectionTables[0], (row) => `${row.entity_type}:${row.id}`),
-        events: indexRows(sectionTables[1], (row) => `${row.event}:${row.option}`),
+        events: indexRows(sectionTables[1], (row) => `${String(row.event ?? '').toUpperCase()}:${String(row.option ?? '').toUpperCase()}`),
         campfires: indexRows(sectionTables[2], (row) => String(row.choice ?? '').toUpperCase()),
         upgrades: indexRows(sectionTables[3], (row) => String(row.id ?? '').toUpperCase())
       }
@@ -418,6 +418,48 @@ export class CodexClient {
       }
     }
 
+    const eventMetric = source === 'event' && item.contextId
+      ? snap.sections.events[`${item.contextId.toUpperCase()}:${id.toUpperCase()}`]
+      : undefined
+
+    // A normal event option is not necessarily a card/relic/potion id. It still
+    // has a meaningful event-choice data row and must not be discarded as an
+    // unknown Codex entity.
+    if (eventMetric && (!m || !hitKind)) {
+      const chosen = eventMetric.chosen ?? null
+      const share = eventMetric.share ?? null
+      const winRate = eventMetric.win_rate ?? null
+      const lift = eventMetric.lift ?? null
+      const eventRows: Array<[string, string]> = [
+        ['Choice share', share == null ? '—' : `${share.toFixed(1)}%`],
+        ['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`],
+        ['Run win-rate lift', lift == null ? '—' : `${lift > 0 ? '+' : ''}${lift.toFixed(1)} pp`],
+        ['Act win-rate impact', 'Not available in the Spire Codex API'],
+        ['Event choices', chosen == null ? '—' : fmtCount(chosen)]
+      ]
+      const badge: Sts2ChoiceBadgeStats = {
+        score: null,
+        tier: null,
+        pickRate: share,
+        actWinDelta: null,
+        runWinDelta: lift,
+        winRate,
+        sample: chosen,
+        pickLabel: 'Choose',
+        sampleLabel: 'Event choices'
+      }
+      return {
+        rows: eventRows,
+        badge,
+        tier: null,
+        score: null,
+        confidence: confidenceFor(chosen ?? 0),
+        known: true,
+        trap: null,
+        matched: null
+      }
+    }
+
     if (!m || !hitKind) {
       if (firstSee) {
         // Nearest-miss diagnostics: each of these is a different upstream bug,
@@ -460,36 +502,53 @@ export class CodexClient {
     // Never substitute general relic/card pick rate for a shop buy rate.
     const isShop = source === 'merchant'
     const isSmith = source === 'grid' && roomType === 'restSite' && hitKind === 'cards'
+    const isEventChoice = !!eventMetric
     const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
     const smith = isSmith ? snap.sections.upgrades[hitId] : undefined
     // Untapped's compact "Pick" field is the overall choice rate.
     // Per-act pick splits are supplementary detail, not act win impact.
-    const pickRate = isShop
-      ? shop?.buy_rate ?? null
-      : hitKind === 'potions'
-        ? m.use_rate
+    const pickRate = isEventChoice
+      ? eventMetric?.share ?? null
+      : isShop
+        ? shop?.buy_rate ?? null
+        : hitKind === 'potions'
+          ? m.use_rate
+          : isSmith
+            ? null
+            : m.pick_rate
+    const runWinDelta = isEventChoice
+      ? eventMetric?.lift ?? null
+      : isShop
+        ? shop?.lift ?? null
         : isSmith
           ? null
-          : m.pick_rate
-    const runWinDelta = isShop ? shop?.lift ?? null : isSmith ? null : m.lift
-    const winRate = isShop ? shop?.win_rate ?? null : isSmith ? smith?.win_rate ?? null : m.win_rate
-    const sample = isShop
-      ? shop?.seen ?? null
-      : isSmith
-        ? smith?.picks ?? null
-        : hitKind === 'cards'
-          ? m.offered
-          : hitKind === 'potions'
-            ? m.used
-            : m.picks
-    const pickLabel = isShop ? 'Buy' : isSmith ? 'Upgrade' : hitKind === 'potions' ? 'Use' : item.kind === 'choice' ? 'Choose' : 'Pick'
-    const sampleLabel = isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
+          : m.lift
+    const winRate = isEventChoice
+      ? eventMetric?.win_rate ?? null
+      : isShop
+        ? shop?.win_rate ?? null
+        : isSmith
+          ? smith?.win_rate ?? null
+          : m.win_rate
+    const sample = isEventChoice
+      ? eventMetric?.chosen ?? null
+      : isShop
+        ? shop?.seen ?? null
+        : isSmith
+          ? smith?.picks ?? null
+          : hitKind === 'cards'
+            ? m.offered
+            : hitKind === 'potions'
+              ? m.used
+              : m.picks
+    const pickLabel = isEventChoice ? 'Choose' : isShop ? 'Buy' : isSmith ? 'Upgrade' : hitKind === 'potions' ? 'Use' : item.kind === 'choice' ? 'Choose' : 'Pick'
+    const sampleLabel = isEventChoice ? 'Event choices' : isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
 
     // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
     if (m.elo != null) rows.push(['Elo', m.elo.toFixed(0)])
     rows.push(['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`])
-    if (pickRate != null) rows.push([source === 'merchant' ? 'Buy rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
+    if (pickRate != null) rows.push([isEventChoice ? 'Choice share' : isShop ? 'Buy rate' : hitKind === 'potions' ? 'Use rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
     if (hitKind === 'cards') {
       const byAct = m.pick_rate_by_act
         .map((value, index) => value == null ? null : `Act ${index + 1} ${value.toFixed(1)}%`)
@@ -524,7 +583,7 @@ export class CodexClient {
       badge,
       tier: m.tier,
       score: m.score,
-      confidence: confidenceFor(m.picks),
+      confidence: confidenceFor(sample ?? m.picks),
       known: true,
       trap: this.trapIndex(m),
       matched: hitKind
