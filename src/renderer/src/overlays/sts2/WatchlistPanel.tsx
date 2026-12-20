@@ -36,7 +36,7 @@ export function WatchlistPanel({
   // measured, net-positive pairwise interaction. A neutral 1× multiplier is
   // not a synergy; it simply leaves the underlying Codex Score unchanged.
   const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score >= 50)
-  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score > 0)
+  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score >= 0)
   const visibleItems = [...synergies, ...topCards]
   const active = visibleItems.find((item) => item.id === hoveredId) ?? null
   const activeInfo = active ? cardData?.[active.id] : undefined
