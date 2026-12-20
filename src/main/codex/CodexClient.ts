@@ -411,7 +411,7 @@ export class CodexClient {
    * Cards carried by nearby winning decks that this run does not own yet.
    * Uses the nightly run-vector index and is called only when the owned deck changes.
    */
-  async watchlist(character: string, deck: string[], limit = 12): Promise<Array<{ id: string; name: string; score: number; reason: string }> | null> {
+  async watchlist(character: string, deck: string[], limit = 12): Promise<Array<{ id: string; name: string; score: number; scoreType: 'synergy' | 'support'; reason: string }> | null> {
     if (!character || !deck.length) return []
     const params = new URLSearchParams({
       character: character.toUpperCase(),
@@ -421,15 +421,38 @@ export class CodexClient {
     try {
       const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
       if (res?.available !== true || !Array.isArray(res.items)) return null
-      return res.items
+      const candidates = res.items
         .filter((item: any) => item?.etype === 'cards' && typeof item.id === 'string')
-        .map((item: any) => ({
+        .slice(0, limit)
+      if (!candidates.length) return []
+      // Re-score these likely additions against the exact held deck. The
+      // draft-advice response exposes the combined pairwise lift and the cards
+      // responsible for it, so the watchlist can explain actual synergies.
+      const advice = await this.advise(deck, candidates.map((item: any) => item.id))
+      return candidates.map((item: any) => {
+        const a = advice?.[item.id]
+        if (a && a.base > 0) {
+          const lift = a.score / a.base
+          const score = Math.max(0, Math.min(100, Math.round(lift * 50)))
+          return {
+            id: item.id,
+            name: typeof item.name === 'string' ? item.name : prettify(item.id),
+            score,
+            scoreType: 'synergy' as const,
+            reason: a.reasons.length
+              ? `Synergy from: ${a.reasons.join(', ')}.`
+              : 'No recorded pairwise lift; this card remains a useful baseline pick.'
+          }
+        }
+        const support = typeof item.support === 'number' ? Math.round(item.support) : 0
+        return {
           id: item.id,
           name: typeof item.name === 'string' ? item.name : prettify(item.id),
-          score: typeof item.support === 'number' ? Math.round(item.support) : 0,
-          reason: 'Appears in nearby winning decks that share your current build.'
-        }))
-        .slice(0, limit)
+          score: support,
+          scoreType: 'support' as const,
+          reason: `Carried by ${support}% of the nearest winning decks for this build.`
+        }
+      })
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
