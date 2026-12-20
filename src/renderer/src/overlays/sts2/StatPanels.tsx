@@ -49,7 +49,7 @@ export function StatPanels({
       {panels.map((panel, i) => (
         panel.id?.toUpperCase() !== 'SKIP' && (panel.badge || panel.score != null) ? (
           <ChoiceBadge
-            key={`badge-${panel.header}-${i}-${panel.badge?.score ?? panel.score ?? 'none'}`}
+            key={`badge-${panel.id ?? panel.header}-${i}`}
             panel={panel}
           />
         ) : null
@@ -145,70 +145,101 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!stats) return null
   const hasData = stats.smithing || stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
-  // Card anchors are full-hitbox centres. The shield and metrics are placed
-  // just below the frame; Skip, event and Ancient choices remain centred.
+
   const cardLeft = (panel.x - panel.w / 2) * 100
-  const left = panel.isCard
-    ? Math.max(0.5, Math.min(98, cardLeft))
-    : Math.max(8, Math.min(92, panel.x * 100))
+  const cardTop = (panel.y - panel.h / 2) * 100
   const cardBottom = (panel.y + panel.h / 2) * 100
-  // Card badges sit completely below the card frame. Other choice badges
-  // remain centred on their button because they have no card frame.
-  const top = panel.isCard
-    ? `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
-    : `${Math.max(4, Math.min(90, cardBottom))}%`
+  // The shield is pinned to the card's upper-right area. Its size follows the
+  // live hitbox so large reward cards and compact grid cards get proportional
+  // marks without making the shield unreadably small.
+  const shieldLeft = (panel.x - panel.w / 2 + panel.w * 0.88) * 100
+  const shieldTop = (panel.y - panel.h / 2 + panel.h * 0.045) * 100
+  const shieldScale = Math.max(0.68, Math.min(1.08, panel.w / 0.13))
+  const left = Math.max(0.5, Math.min(98, cardLeft))
+  const top = `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
   const heat = heatFor(stats.score)
+  const label = stats.smithing
+    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
+    : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
+  const title = stats.smithing
+    ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
+    : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
+
+  const emblem = (
+    <BadgeEmblem>
+      <ShieldArtwork score={stats.score} />
+      {stats.score != null && Math.round(stats.score) > 0 ? (
+        <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
+      ) : null}
+      <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
+    </BadgeEmblem>
+  )
+  const metrics = (
+    <MetricStrip $heat={heat}>
+      {stats.smithing ? (
+        <>
+          <MetricCell>
+            <MetricLabel>Smith Elo</MetricLabel>
+            <MetricValue>{stats.smithElo == null ? '—' : Math.round(stats.smithElo).toString()}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Picks</MetricLabel>
+            <MetricValue>{stats.smithPicks == null ? '—' : stats.smithPicks.toLocaleString()}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Upgrade WR</MetricLabel>
+            <MetricValue $tone={toneFor(stats.winRate)}>{formatPercent(stats.winRate)}</MetricValue>
+          </MetricCell>
+        </>
+      ) : (
+        <>
+          <MetricCell>
+            <MetricLabel>{stats.pickLabel}</MetricLabel>
+            <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Act</MetricLabel>
+            <MetricValue $tone="muted">—</MetricValue>
+          </MetricCell>
+          <MetricCell>
+            <MetricLabel>Run</MetricLabel>
+            <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
+          </MetricCell>
+        </>
+      )}
+    </MetricStrip>
+  )
+
+  if (panel.isCard) {
+    return (
+      <>
+        <CardShieldAnchor
+          style={{
+            left: `${Math.max(0.5, Math.min(99, shieldLeft))}%`,
+            top: `${Math.max(1, Math.min(98, shieldTop))}%`,
+            transform: `translate(-50%, 0) scale(${shieldScale})`
+          }}
+          aria-label={label}
+          title={title}
+        >
+          {emblem}
+        </CardShieldAnchor>
+        <CardMetricsAnchor style={{ left: `${left}%`, top }}>
+          {metrics}
+        </CardMetricsAnchor>
+      </>
+    )
+  }
+
   return (
     <BadgeAnchor
-      $card={!!panel.isCard}
-      style={{ left: `${left}%`, top }}
-      aria-label={stats.smithing
-        ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
-        : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
-      title={stats.smithing
-        ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
-        : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
+      $card={false}
+      style={{ left: `${Math.max(8, Math.min(92, panel.x * 100))}%`, top: `${Math.max(4, Math.min(90, cardBottom))}%` }}
+      aria-label={label}
+      title={title}
     >
-      <BadgeEmblem>
-        <ShieldArtwork score={stats.score} />
-        {stats.score != null && Math.round(stats.score) > 0 ? (
-          <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
-        ) : null}
-        <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
-      </BadgeEmblem>
-      <MetricStrip $heat={heat}>
-        {stats.smithing ? (
-          <>
-            <MetricCell>
-              <MetricLabel>Smith Elo</MetricLabel>
-              <MetricValue>{stats.smithElo == null ? '—' : Math.round(stats.smithElo).toString()}</MetricValue>
-            </MetricCell>
-            <MetricCell>
-              <MetricLabel>Picks</MetricLabel>
-              <MetricValue>{stats.smithPicks == null ? '—' : stats.smithPicks.toLocaleString()}</MetricValue>
-            </MetricCell>
-            <MetricCell>
-              <MetricLabel>Upgrade WR</MetricLabel>
-              <MetricValue $tone={toneFor(stats.winRate)}>{formatPercent(stats.winRate)}</MetricValue>
-            </MetricCell>
-          </>
-        ) : (
-          <>
-            <MetricCell>
-              <MetricLabel>{stats.pickLabel}</MetricLabel>
-              <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
-            </MetricCell>
-            <MetricCell>
-              <MetricLabel>Act</MetricLabel>
-              <MetricValue $tone="muted">—</MetricValue>
-            </MetricCell>
-            <MetricCell>
-              <MetricLabel>Run</MetricLabel>
-              <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
-            </MetricCell>
-          </>
-        )}
-      </MetricStrip>
+      {emblem}
+      {metrics}
     </BadgeAnchor>
   )
 }
@@ -863,6 +894,43 @@ const BadgeAnchor = styled.div<{ $card: boolean }>`
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+`
+
+// Two independently positioned layers let the shield sit on the card face while
+// the detailed metric strip stays below the frame. Both ease between live memory
+// samples instead of visibly snapping at the reader's 250 ms cadence.
+const CardShieldAnchor = styled.div`
+  position: absolute;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: top center;
+  transition: left 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+`
+
+const CardMetricsAnchor = styled.div`
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  transition: left 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
 `
 
 const BadgeEmblem = styled.span`
