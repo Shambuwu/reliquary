@@ -698,7 +698,7 @@ export class Sts2ScryProvider {
     for (const item of raw.items) {
       if (!item.id) continue
       const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '')
-      const header = this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
+      const header = this.codex.displayChoiceName(raw.source, item.id, item.contextId) ?? this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
       if (item.kind !== 'card') {
         const dedupe = `${item.kind}|${item.id}`
