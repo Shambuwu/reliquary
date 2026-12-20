@@ -119,7 +119,7 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      {layout?.watchlist && !isObscured && isCombat ? (
+      {layout?.watchlist && !isObscured && room ? (
         <ErrorBoundary name="WatchlistPanel">
           <WatchlistPanel
             items={layout.watchlist.items}
