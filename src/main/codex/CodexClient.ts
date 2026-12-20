@@ -449,17 +449,18 @@ export class CodexClient {
 
     // Shop shelves have their own offered/bought denominator and buyer outcomes.
     // Never substitute general relic/card pick rate for a shop buy rate.
-    const shop = source === 'merchant' ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
-    const pickRate = shop
-      ? shop.buy_rate ?? null
+    const isShop = source === 'merchant'
+    const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
+    const pickRate = isShop
+      ? shop?.buy_rate ?? null
       : hitKind === 'cards'
         ? (m.pick_rate_by_act[actIndex] ?? m.pick_rate)
         : m.pick_rate
-    const runWinDelta = shop ? shop.lift ?? null : m.lift
-    const winRate = shop ? shop.win_rate ?? null : m.win_rate
-    const sample = shop ? shop.seen ?? null : m.picks
-    const pickLabel = source === 'merchant' ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
-    const sampleLabel = source === 'merchant' ? 'Shelf appearances' : 'Picks'
+    const runWinDelta = isShop ? shop?.lift ?? null : m.lift
+    const winRate = isShop ? shop?.win_rate ?? null : m.win_rate
+    const sample = isShop ? shop?.seen ?? null : m.picks
+    const pickLabel = isShop ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
+    const sampleLabel = isShop ? 'Shelf appearances' : 'Picks'
 
     // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
