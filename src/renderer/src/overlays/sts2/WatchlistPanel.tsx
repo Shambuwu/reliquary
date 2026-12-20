@@ -231,12 +231,12 @@ export function WatchlistPanel({
               </DetailIdentity>
             </DetailHeader>
             {activeInfo?.description ? (
-              <CardDescription>{activeInfo.description}</CardDescription>
+              <CardDescription>{plainCardText(activeInfo.description)}</CardDescription>
             ) : (
               <MutedText>Card rules text is not available in the current catalog.</MutedText>
             )}
             {activeInfo?.upgradeDescription ? (
-              <UpgradeText>Upgrade: {activeInfo.upgradeDescription}</UpgradeText>
+              <UpgradeText>Upgrade: {plainCardText(activeInfo.upgradeDescription)}</UpgradeText>
             ) : null}
             {active.contributions && active.contributions.length > 0 ? (
               <ContributionList>
@@ -275,7 +275,7 @@ export function WatchlistPanel({
               ) : null}
               <SourceNameLarge>{activeSource.name}</SourceNameLarge>
               {sourceInfo?.description ? (
-                <CardDescription>{sourceInfo.description}</CardDescription>
+                <CardDescription>{plainCardText(sourceInfo.description)}</CardDescription>
               ) : (
                 <MutedText>
                   {activeSource.sourceType === 'card'
@@ -284,7 +284,7 @@ export function WatchlistPanel({
                 </MutedText>
               )}
               {sourceInfo?.upgradeDescription ? (
-                <UpgradeText>Upgrade: {sourceInfo.upgradeDescription}</UpgradeText>
+                <UpgradeText>Upgrade: {plainCardText(sourceInfo.upgradeDescription)}</UpgradeText>
               ) : null}
               {activeSource.lift != null || activeSource.winRate != null ? (
                 <SourceStats>
@@ -298,6 +298,10 @@ export function WatchlistPanel({
       ) : null}
     </Stage>
   )
+}
+
+function plainCardText(text: string): string {
+  return text.replace(/\[\/?[a-z]+\]/gi, '')
 }
 
 function RecommendationRow({
