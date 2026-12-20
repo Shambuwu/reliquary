@@ -48,7 +48,15 @@ export function Sts2Overlay(): JSX.Element {
     nGameState.isGameOver
   const subMenuOpen = nGameState?.isSubMenuOpen ?? false
   const isObscured = hardObscured || subMenuOpen
-  const isHidden = !room || isObscured
+  // Run Intelligence is a persistent planning aid, so the map and map-travel
+  // states must not hide it. Keep genuinely blocking screens suppressed.
+  const watchlistObscured =
+    !nGameState ||
+    nGameState.capstoneScreen ||
+    nGameState.isPreviewContainerOpen ||
+    nGameState.isInspectCardScreenOpen ||
+    nGameState.isInspectRelicScreenOpen ||
+    nGameState.isGameOver
 
   const isCombat = room?.type === 'combat'
 
@@ -118,7 +126,7 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      {layout?.watchlist && !hardObscured ? (
+      {layout?.watchlist && !watchlistObscured ? (
         <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" onRetry={retryOverlayPanels} />}>
           <WatchlistPanel
             items={layout.watchlist.items}
