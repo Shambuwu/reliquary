@@ -663,9 +663,30 @@ export class CodexClient {
       // Schema first: a cache written by an older build can carry a current
       // apiVersion, which would satisfy the freshness check and pin the app to
       // a shape that no longer has the tables it now reads.
-      if (raw?.schema !== SNAPSHOT_SCHEMA) return null
-      if (Array.isArray(raw.ids?.cards) && raw.metrics?.cards) return raw as Snapshot
-      return null
+      if (
+        (raw?.schema !== 2 && raw?.schema !== SNAPSHOT_SCHEMA) ||
+        !Array.isArray(raw.ids?.cards) ||
+        !raw.metrics?.cards
+      ) {
+        return null
+      }
+      // Preserve the last known global stats from schema 2 when offline. The
+      // new section endpoints simply remain empty until a successful re-prime.
+      for (const kind of METRIC_KINDS) {
+        const table = raw.metrics?.[kind] ?? {}
+        for (const row of Object.values(table) as any[]) {
+          row.pick_rate_by_act ??= [null, null, null]
+          row.lift ??= null
+          row.lift_n ??= 0
+          row.offered ??= 0
+          row.picked ??= 0
+          row.used ??= null
+          row.use_rate ??= null
+        }
+      }
+      raw.sections ??= { shops: {}, events: {}, campfires: {}, upgrades: {} }
+      raw.schema = SNAPSHOT_SCHEMA
+      return raw as Snapshot
     } catch {
       return null
     }
