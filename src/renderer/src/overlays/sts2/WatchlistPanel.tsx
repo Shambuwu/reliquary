@@ -20,7 +20,7 @@ export function WatchlistPanel({
 
   const active = items.find((item) => item.id === hovered) ?? null
   return (
-    <Shell className="interactive" $collapsed={collapsed}>
+    <Shell className="interactive" $collapsed={collapsed} onMouseLeave={() => setHovered(null)}>
       <Header>
         <Heading>
           <Overline>RUN INTELLIGENCE</Overline>
@@ -50,7 +50,6 @@ export function WatchlistPanel({
                   type="button"
                   $active={hovered === item.id}
                   onMouseEnter={() => setHovered(item.id)}
-                  onMouseLeave={() => setHovered(null)}
                   onFocus={() => setHovered(item.id)}
                   onBlur={() => setHovered(null)}
                 >
