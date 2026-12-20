@@ -1,9 +1,10 @@
-﻿import { Fragment, useMemo, useState } from 'react'
+﻿import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2Card, Sts2CardData, Sts2PileState } from '@shared/types'
 import { CardTile } from './CardTile'
 import { useDraggableNav } from '../../hooks/useDraggableNav'
 import { BG, resolveCost } from './theme'
+import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /**
  * Draw-pile odds tracker, grouped by card type (Attack/Skill/Power/Other) with
@@ -22,15 +23,28 @@ interface TypeGroup {
 export function DeckTracker({
   pileState,
   cardData,
-  isPeekButtonVisible
+  isPeekButtonVisible,
+  onBoundsChange
 }: {
   pileState: Sts2PileState
   cardData: Sts2CardData | null
   isPeekButtonVisible: boolean
+  onBoundsChange?: (bottom: number) => void
 }): JSX.Element {
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
   const nav = useDraggableNav('sts2.deckTracker.topPct', 15)
+
+  useLayoutEffect(() => {
+    const element = containerRef.current
+    if (!element || !onBoundsChange) return
+    const report = (): void => onBoundsChange(element.getBoundingClientRect().bottom)
+    report()
+    const observer = new ResizeObserver(report)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [hidden, nav.topPct, onBoundsChange])
 
   const cardsNotInDraw = useMemo(
     () => [
@@ -47,16 +61,19 @@ export function DeckTracker({
 
   return (
     <Container
+      ref={containerRef}
       className="interactive"
       $hidden={hidden}
       style={{ top: `${nav.topPct}%` }}
       onMouseEnter={() => {
+        activateOverlayInput()
         setHovered(true)
         nav.onEnter()
       }}
       onMouseLeave={() => {
         setHovered(false)
         nav.onLeave()
+        releaseOverlayInput()
       }}
     >
       <Panel $peek={!!isPeekButtonVisible} $hidden={hidden}>
