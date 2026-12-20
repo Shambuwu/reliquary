@@ -719,12 +719,21 @@ export class CodexClient {
       // caps the response at 20. Spiresmith presents a broader draft pool, so
       // augment that shortlist with every draftable card of this character and
       // colorless cards for which the current Codex snapshot has a base score.
-      const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
-      if (res?.available !== true || !Array.isArray(res.items)) return null
+      let nearbyItems: any[] = []
+      try {
+        const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
+        if (res?.available === true && Array.isArray(res.items)) {
+          nearbyItems = res.items
+        } else {
+          this.log('deck-advisor unavailable; using Codex card baselines without winner-support context')
+        }
+      } catch (e: any) {
+        this.log(`deck-advisor FAILED; using Codex card baselines: ${e?.message ?? e}`)
+      }
 
       const owned = new Set(deck.map((id) => id.toUpperCase()))
       const pool = new Map<string, WatchlistCandidate>()
-      for (const item of res.items) {
+      for (const item of nearbyItems) {
         if (item?.etype !== 'cards' || typeof item.id !== 'string') continue
         const id = item.id.toUpperCase()
         if (owned.has(id)) continue
