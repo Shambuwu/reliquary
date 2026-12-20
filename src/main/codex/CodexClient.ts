@@ -450,14 +450,14 @@ export class CodexClient {
     // Shop shelves have their own offered/bought denominator and buyer outcomes.
     // Never substitute general relic/card pick rate for a shop buy rate.
     const shop = source === 'merchant' ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
-    const pickRate = shop?.buy_rate ?? (
-      hitKind === 'cards'
+    const pickRate = shop
+      ? shop.buy_rate ?? null
+      : hitKind === 'cards'
         ? (m.pick_rate_by_act[actIndex] ?? m.pick_rate)
         : m.pick_rate
-    )
     const runWinDelta = shop ? shop.lift ?? null : m.lift
-    const winRate = shop?.win_rate ?? m.win_rate
-    const sample = shop?.seen ?? m.picks
+    const winRate = shop ? shop.win_rate ?? null : m.win_rate
+    const sample = shop ? shop.seen ?? null : m.picks
     const pickLabel = source === 'merchant' ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
     const sampleLabel = source === 'merchant' ? 'Shelf appearances' : 'Picks'
 
