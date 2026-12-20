@@ -237,6 +237,8 @@ export interface Sts2WatchlistItem {
   /** Share of nearby winning decks carrying this card, 0..100. */
   score: number
   scoreType: 'synergy' | 'support'
+  /** Individual card/relic contributions returned by deck-conditioned draft advice. */
+  contributions?: Array<{ name: string; lift: number | null; winRate: number | null }>
   /** Human-readable explanation of the recommendation source. */
   reason: string
 }
