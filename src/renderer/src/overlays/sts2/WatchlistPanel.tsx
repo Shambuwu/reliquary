@@ -151,7 +151,7 @@ export function WatchlistPanel({
               aria-label={collapsed ? 'Expand card watchlist' : 'Collapse card watchlist'}
               title={collapsed ? 'Expand' : 'Collapse'}
             >
-              {collapsed ? '›' : '⌄'}
+              <ToggleChevron $collapsed={collapsed} aria-hidden="true" />
             </Toggle>
           </HeaderRight>
         </Header>
@@ -160,7 +160,7 @@ export function WatchlistPanel({
             <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
             <Category>
               <CategoryHeading>
-                <CategoryTitle>CARD SYNERGIES</CategoryTitle>
+                <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
                 <CategoryNote>Measured positive deck interactions · final score 50+</CategoryNote>
               </CategoryHeading>
               {synergies.length > 0 ? (
@@ -221,7 +221,7 @@ export function WatchlistPanel({
               <DetailArt $color={activeInfo?.color ?? 'colorless'} $id={active.id} />
               <DetailIdentity>
                 <DetailName>{active.name}</DetailName>
-                <DetailScore $synergy={active.scoreType === 'synergy'}>
+                <DetailScore $score={active.score}>
                   {active.scoreType === 'synergy' ? `${active.score} SYNERGY SCORE` : `${active.score} CARD SCORE`}
                 </DetailScore>
                 <ScoreBreakdown>
@@ -303,6 +303,15 @@ export function WatchlistPanel({
   )
 }
 
+function scoreTone(score: number): string {
+  if (score >= 90) return '#ff514f'
+  if (score >= 80) return '#f08c56'
+  if (score >= 65) return '#52d879'
+  if (score >= 50) return '#8fcf83'
+  if (score >= 35) return '#a5a4ad'
+  return '#777782'
+}
+
 function plainCardText(text: string): string {
   return text.replace(/\[\/?[a-z]+\]/gi, '')
 }
@@ -327,13 +336,17 @@ function RecommendationRow({
       ref={register}
       type="button"
       $active={active}
+      $score={item.score}
+      $art={getCardArtUrl(info?.color ?? 'colorless', item.id)}
       onMouseEnter={onHover}
       onFocus={onHover}
     >
       <Rank>{String(rank).padStart(2, '0')}</Rank>
-      <Portrait $color={info?.color ?? 'colorless'} $id={item.id} aria-hidden="true" />
       <Name>{item.name}</Name>
-      <Score $synergy={item.scoreType === 'synergy'}>{item.score}</Score>
+      <Score $score={item.score}>
+        {item.score}
+        {item.synergyLift > 1.05 ? ' ↑' : item.synergyLift < 0.95 ? ' ↓' : ''}
+      </Score>
     </Item>
   )
 }
@@ -354,10 +367,12 @@ const Shell = styled.aside<{ $collapsed: boolean }>`
   position: relative;
   flex: 0 0 252px;
   width: 252px;
-  max-height: 62vh;
+  max-height: 68vh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: #9c7a43 #1c1720;
   color: var(--sts-color-cream);
   background: linear-gradient(155deg, oklch(0.20 0.025 300 / 97%), oklch(0.12 0.018 295 / 98%));
   border: 1px solid oklch(0.78 0.09 78 / 36%);
@@ -366,8 +381,24 @@ const Shell = styled.aside<{ $collapsed: boolean }>`
   font-family: 'Kreon', Georgia, serif;
   transition: width 0.18s ease;
   ${(p) => p.$collapsed && 'flex-basis: 210px; width: 210px;'}
-  &::-webkit-scrollbar { width: 5px; }
-  &::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 23%); border-radius: 5px; }
+  &::-webkit-scrollbar { width: 8px; background: transparent; }
+  &::-webkit-scrollbar-track {
+    margin: 5px 2px;
+    background: linear-gradient(90deg, #17131b, #211a23);
+    border: 1px solid rgba(220, 187, 124, 0.10);
+    border-radius: 8px;
+  }
+  &::-webkit-scrollbar-thumb {
+    min-height: 34px;
+    background: linear-gradient(180deg, #c2a16a, #795a32 58%, #493624);
+    border: 2px solid #211a23;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 1px rgba(255, 232, 179, 0.22);
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, #e1c184, #a27b45 58%, #65482d);
+  }
+  &::-webkit-scrollbar-corner { background: transparent; }
 `
 
 const Header = styled.div`
@@ -401,11 +432,24 @@ const Count = styled.span`
   font: 600 11px 'Cascadia Code', monospace;
 `
 const Toggle = styled.button`
-  width: 25px; height: 25px; display: grid; place-items: center; padding: 0;
-  color: #fff3d4; background: oklch(1 0 0 / 7%);
-  border: 1px solid oklch(1 0 0 / 14%); border-radius: 6px;
-  cursor: pointer; font-size: 18px;
-  &:hover { background: oklch(1 0 0 / 15%); }
+  width: 27px; height: 27px; flex: 0 0 27px;
+  display: grid; place-items: center; padding: 0;
+  color: #fff3d4; background: linear-gradient(155deg, #3b303e, #1d1922);
+  border: 1px solid rgba(213, 177, 115, 0.36); border-radius: 7px;
+  box-shadow: inset 0 1px rgba(255, 239, 202, 0.10), 0 2px 4px rgba(0,0,0,0.42);
+  cursor: pointer;
+  &:hover { background: linear-gradient(155deg, #564451, #27202b); border-color: rgba(232, 194, 128, 0.72); }
+  &:focus-visible { outline: 1px solid #e6c27d; outline-offset: 2px; }
+`
+const ToggleChevron = styled.span<{ $collapsed: boolean }>`
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin-top: ${(p) => p.$collapsed ? '0' : '-3px'};
+  border-right: 2px solid #f4dfb2;
+  border-bottom: 2px solid #f4dfb2;
+  transform: rotate(${(p) => p.$collapsed ? '-45deg' : '45deg'});
+  transition: transform 160ms ease, margin 160ms ease;
 `
 const ListBody = styled.div`padding-bottom: 5px;`
 const Subhead = styled.div`
@@ -438,42 +482,67 @@ const EmptyState = styled.div`
   color: oklch(0.67 0.02 80);
   font: 9px/1.35 'Montserrat', sans-serif;
 `
-const Item = styled.button<{ $active: boolean }>`
-  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px;
-  padding: 3px 7px; color: #fff2d6; text-align: left;
-  background: ${(p) => p.$active ? 'oklch(0.66 0.12 300 / 20%)' : 'oklch(1 0 0 / 3%)'};
-  border: 1px solid ${(p) => p.$active ? 'oklch(0.78 0.12 300 / 48%)' : 'transparent'};
-  border-radius: 5px; cursor: help; will-change: transform, opacity;
-  &:hover, &:focus-visible { background: oklch(0.66 0.12 300 / 19%); outline: none; }
+const Item = styled.button<{ $active: boolean; $score: number; $art: string }>`
+  position: relative;
+  isolation: isolate;
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px;
+  padding: 4px 7px; color: #fff2d6; text-align: left;
+  background-color: #211a24;
+  background-image:
+    linear-gradient(90deg, rgba(13, 12, 17, 0.36) 0%, rgba(16, 14, 19, 0.67) 44%, rgba(15, 13, 18, 0.92) 100%),
+    url(${(p) => p.$art});
+  background-size: cover;
+  background-position: center 28%;
+  border: 1px solid ${(p) => p.$active ? 'rgba(230, 194, 125, 0.82)' : 'rgba(220, 200, 166, 0.16)'};
+  border-left: 2px solid ${(p) => scoreTone(p.$score)};
+  border-radius: 6px;
+  box-shadow: inset 0 1px rgba(255,255,255,0.07), 0 1px 3px rgba(0,0,0,0.4);
+  cursor: help; will-change: transform, opacity;
+  &:hover, &:focus-visible {
+    background-image:
+      linear-gradient(90deg, rgba(13, 12, 17, 0.22) 0%, rgba(16, 14, 19, 0.58) 44%, rgba(15, 13, 18, 0.88) 100%),
+      url(${(p) => p.$art});
+    outline: none;
+    border-color: rgba(230, 194, 125, 0.62);
+  }
 `
-const Rank = styled.span`width: 16px; color: oklch(0.70 0.025 80); font: 9px 'Cascadia Code', monospace;`
-const Portrait = styled.span<{ $color: string; $id: string }>`
-  flex: 0 0 23px; width: 23px; height: 23px; border-radius: 3px;
-  background-color: #29232b; background-image: url(${(p) => getCardArtUrl(p.$color, p.$id)});
-  background-size: cover; background-position: center 22%;
-  border: 1px solid oklch(1 0 0 / 22%); box-shadow: 0 1px 3px #000;
-`
+const Rank = styled.span`flex: 0 0 17px; color: rgba(244, 224, 185, 0.78); font: 9px 'Cascadia Code', monospace; text-shadow: 0 1px 3px #000;`
 const Name = styled.span`
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 13px;
+  font-size: 13px; font-weight: 600;
+  text-shadow: 0 1px 3px #000, 0 1px 6px rgba(0,0,0,0.95);
 `
 const ScoreBreakdown = styled.div`
   color: oklch(0.73 0.025 80);
   font: 8px/1.35 'Montserrat', sans-serif;
 `
-const Score = styled.span<{ $synergy: boolean }>`
-  color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
-  font: 600 11px 'Cascadia Code', monospace;
+const Score = styled.span<{ $score: number }>`
+  flex: 0 0 auto;
+  min-width: 28px;
+  padding: 3px 5px;
+  color: ${(p) => scoreTone(p.$score)};
+  background: rgba(8, 8, 12, 0.80);
+  border: 1px solid ${(p) => scoreTone(p.$score)}66;
+  border-radius: 5px;
+  text-align: center;
+  font: 700 11px 'Cascadia Code', monospace;
+  text-shadow: 0 1px 2px #000;
+`
+const DetailScore = styled.span<{ $score: number }>`
+  color: ${(p) => scoreTone(p.$score)};
+  font: 700 10px 'Cascadia Code', monospace;
 `
 
 const DetailRail = styled.div`
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  max-height: 62vh;
+  max-height: 68vh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: #9c7a43 #1c1720;
   animation: detailSlide 180ms ease-out both;
   @keyframes detailSlide {
     from { opacity: 0; transform: translateX(-6px); }
