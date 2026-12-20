@@ -564,4 +564,4 @@ const SourceStats = styled.div`
   border-top: 1px solid oklch(1 0 0 / 10%);
   color: var(--sts-color-green); font: 9px 'Cascadia Code', monospace;
 `
-const FootnoteDummy = styled.div``
+
