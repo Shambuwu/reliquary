@@ -36,7 +36,7 @@ import type { RawItem } from '../scry/readers'
  * relic/potion tables would never be fetched. Bump this whenever `Snapshot`
  * changes so old caches are discarded rather than trusted.
  */
-const SNAPSHOT_SCHEMA = 3
+const SNAPSHOT_SCHEMA = 4
 
 /**
  * How long an unversioned snapshot stands before the next prime re-fetches it.
@@ -92,6 +92,12 @@ interface ChoiceMetricRow {
   elo?: number | null
   picks?: number
   wins?: number
+  offered?: number
+  picked?: number
+  pick_rate?: number | null
+  pick_act?: Array<number | null> | null
+  off_act?: Array<number | null> | null
+  score?: number | null
 }
 
 interface SectionMetrics {
@@ -114,6 +120,7 @@ interface Snapshot {
   /** Non-upgraded metric rows, keyed by kind then id. */
   metrics: Record<MetricKind, Record<string, MetricRow>>
   sections: SectionMetrics
+  skip: ChoiceMetricRow | null
   /** population mean/std of card elo & score, for the TRAP z-scores (phase 3). */
   eloMean: number
   eloStd: number
@@ -196,7 +203,7 @@ export class CodexClient {
       // metrics additionally carries `tier`), so the scores endpoints are not
       // fetched at all — they were costing a request per prime and being written
       // to the cache without ever being read back.
-      const [catalogs, tables, sectionTables] = await Promise.all([
+      const [catalogs, tables, sectionTables, cardScores] = await Promise.all([
         Promise.all(METRIC_KINDS.map((k) => this.get(`/api/${k}`))),
         Promise.all(METRIC_KINDS.map((k) => this.get(`/api/runs/metrics/${k}?bracket=all`))),
         Promise.all([
@@ -204,7 +211,8 @@ export class CodexClient {
           this.get('/api/runs/metrics/events?bracket=all').catch(() => null),
           this.get('/api/runs/metrics/campfires?bracket=all&lang=eng').catch(() => null),
           this.get('/api/runs/metrics/upgrades?bracket=all').catch(() => null)
-        ])
+        ]),
+        this.get('/api/runs/scores/cards?include_skip=true').catch(() => null)
       ])
 
       const names: Record<string, string> = {}
@@ -279,6 +287,7 @@ export class CodexClient {
         names,
         metrics,
         sections,
+        skip: cardScores?.SKIP ?? null,
         eloMean: eloM.mean,
         eloStd: eloM.std,
         scoreMean: scoreM.mean,
@@ -743,7 +752,7 @@ export class CodexClient {
       // apiVersion, which would satisfy the freshness check and pin the app to
       // a shape that no longer has the tables it now reads.
       if (
-        (raw?.schema !== 2 && raw?.schema !== SNAPSHOT_SCHEMA) ||
+        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== SNAPSHOT_SCHEMA) ||
         !Array.isArray(raw.ids?.cards) ||
         !raw.metrics?.cards
       ) {
@@ -765,6 +774,7 @@ export class CodexClient {
         }
       }
       raw.sections ??= { shops: {}, events: {}, campfires: {}, upgrades: {} }
+      raw.skip ??= null
       if (migrated) raw.primedAt = 0
       raw.schema = SNAPSHOT_SCHEMA
       return raw as Snapshot
