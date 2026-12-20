@@ -313,7 +313,7 @@ export function WatchlistPanel({
               <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
             )}
             <Footnote>
-              Score starts from the Bayesian Codex Score, scales by the combined offer-conditioned pairwise lift, then blends 65% of that result with 35% of the pick-coach archetype score when available. CARD SYNERGIES requires a measured positive held-card/relic pair and a net lift above 1.00×, with no minimum final score. Already-owned cards are hidden unless another copy meets that synergy test.
+              Score starts from the Bayesian Codex Score, scales by the combined offer-conditioned pairwise lift, then blends 65% of that result with 35% of the pick-coach archetype score when available. CARD SYNERGIES includes every card with at least one measured positive held-card/relic pair, regardless of final score. Already-owned cards are hidden unless another copy has positive pair evidence and the combined lift remains above 1.00×.
             </Footnote>
           </Detail>
 

@@ -910,11 +910,12 @@ export class CodexClient {
         const hasPositivePair = (a?.contributions ?? []).some(
           (entry) => entry.lift != null && entry.lift > 1
         )
-        const isSynergy = hasPositivePair && synergyLift > 1
+        const isSynergy = hasPositivePair
 
         // Already-owned cards are not general "look for" suggestions. Keep an
-        // owned card only when another copy has measured positive net synergy.
-        if (ownedCopies > 0 && !isSynergy) return null
+        // owned card only when another copy has positive pair evidence AND the
+        // combined effect across the rest of the run remains net-positive.
+        if (ownedCopies > 0 && (!isSynergy || synergyLift <= 1)) return null
 
         const winnerSupport = build?.winnerSupport ?? item.support
         const adjustment = Math.round(pairwiseScore - baseScore)
