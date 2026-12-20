@@ -552,7 +552,12 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           const local = safe(() => control.getPosition() as [number, number], [0, 0])
           if (local[0] === 0 && local[1] === 0) continue
         }
-        const { cx, cy, w, h } = itemFraction(screenSize, control, control)
+        // The holder Control is sized to the visible card-art region, not the
+        // full card. Anchoring badges to it puts them across the artwork. The
+        // holder's dedicated hitbox follows the complete selectable card frame,
+        // so use its own global position AND size as the badge/card rectangle.
+        const cardHitbox = holder._hitbox.getControl()
+        const { cx, cy, w, h } = itemFraction(screenSize, cardHitbox, cardHitbox)
         items.push({
           kind: 'card',
           id: safe(() => holder._baseCard.Id.Entry, null),
