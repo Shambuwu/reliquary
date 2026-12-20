@@ -583,7 +583,7 @@ export class Sts2ScryProvider {
           panels: [],
           watchlist: {
             items: this.watchlistCache,
-            pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== this.deckHash)
+            pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}`)
           }
         }
     // Carried through untouched, and only when a panel could actually be shown:
@@ -911,15 +911,16 @@ export class Sts2ScryProvider {
     if (!ids.length) return
     this.deckSnapshot = ids
     this.deckHash = [...ids].sort().join(',')
-    if (this.deckHash !== this.watchlistRequestedHash && !this.watchlistInFlight) {
-      this.watchlistRequestedHash = this.deckHash
+    const watchlistKey = `${this.character}|${this.deckHash}`
+    if (watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight) {
+      this.watchlistRequestedHash = watchlistKey
       this.watchlistInFlight = true
-      const requestedHash = this.deckHash
+      const requestedHash = watchlistKey
       const character = this.character
       void this.codex.watchlist(character, ids, 12).then((items) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
-        if (requestedHash !== this.deckHash) {
+        if (requestedHash !== `${this.character}|${this.deckHash}`) {
           this.lastLayout = ''
           return
         }
