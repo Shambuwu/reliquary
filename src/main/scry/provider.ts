@@ -587,7 +587,7 @@ export class Sts2ScryProvider {
           panels: [],
           watchlist: {
             items: this.watchlistCache,
-            pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`)
+            pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
           }
         }
     // Carried through untouched, and only when a panel could actually be shown:
@@ -697,7 +697,7 @@ export class Sts2ScryProvider {
     }
 
     const panels: Sts2StatPanel[] = []
-    const currentWatchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
+    const currentWatchlistKey = this.watchlistKey(this.watchlistCandidateIds())
     const watchlistIsCurrent = this.watchlistCacheHash === currentWatchlistKey
     for (const item of raw.items) {
       if (!item.id) continue
@@ -778,7 +778,7 @@ export class Sts2ScryProvider {
       shopGold: raw.source === 'merchant' ? raw.gold ?? null : null,
       watchlist: {
         items: this.watchlistCache,
-        pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`)
+        pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
       }
     }
   }
@@ -947,23 +947,26 @@ export class Sts2ScryProvider {
       this.relicHash = [...this.relicSnapshot].sort().join(',')
     }
     if (!this.deckSnapshot.length && !this.relicSnapshot.length) return
-    const watchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
+    const candidateIds = this.watchlistCandidateIds()
+    const watchlistKey = this.watchlistKey(candidateIds)
     if (watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight && this.codex.isReady()) {
       this.watchlistRequestedHash = watchlistKey
       this.watchlistInFlight = true
+      this.watchlistCache = []
+      this.watchlistCacheHash = ''
       const requestedHash = watchlistKey
       const character = this.character
-      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 20).then((items) => {
+      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 20, candidateIds).then((items) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
-        if (requestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`) {
+        if (requestedHash !== this.watchlistKey(this.watchlistCandidateIds())) {
           this.lastLayout = ''
           return
         }
         this.watchlistCache = items ?? []
         this.watchlistCacheHash = requestedHash
         this.lastLayout = ''
-        this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} cards`)
+        this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} draftable cards`)
       }).catch((err) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
@@ -977,6 +980,31 @@ export class Sts2ScryProvider {
       this.lastLoggedDeckHash = this.deckHash
       this.dbg(`deck snapshot: ${ids.length} cards (draw+hand+discard+exhaust, owned only)`)
     }
+  }
+
+  /** All currently draftable cards for this character plus colorless cards. */
+  private watchlistCandidateIds(): string[] {
+    if (!this.cardDataBase || !this.character) return []
+    const color = this.character.toLowerCase().replace(/^the_/, '')
+    const excludedRarities = new Set(['basic', 'event', 'status', 'quest', 'curse', 'ancient'])
+    const excludedTypes = new Set(['status', 'quest', 'curse'])
+    return Object.entries(this.cardDataBase)
+      .filter(([, info]) => {
+        const cardColor = info.color?.toLowerCase()
+        const rarity = info.rarity?.toLowerCase()
+        const type = info.type?.toLowerCase()
+        return (
+          (cardColor === color || cardColor === 'colorless') &&
+          !excludedRarities.has(rarity) &&
+          !excludedTypes.has(type)
+        )
+      })
+      .map(([id]) => id.toUpperCase())
+      .sort()
+  }
+
+  private watchlistKey(candidateIds = this.watchlistCandidateIds()): string {
+    return `${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
   }
 
   /**
