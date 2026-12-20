@@ -10,9 +10,9 @@ import { TIER_COLORS } from '../../codex/tiers'
  *
  * These "hover tips" are anchored to the card/relic/potion/choice slots the scry
  * provider locates in live game memory: each panel's x/y is a fractional screen
- * position computed from the item's on-screen control (layoutState). Only the
- * stat rows themselves are placeholder analytics. Uses the original HoverTip
- * styling (border-image webp frame, Kreon, gold headers).
+ * position computed from the item's on-screen control (layoutState). Community
+ * metrics and deck-conditioned advice are rendered from the Codex snapshot.
+ * Uses the original HoverTip styling (border-image webp frame, Kreon, gold headers).
  */
 
 export function StatPanels({
