@@ -362,7 +362,7 @@ export class CodexClient {
 
   /** Load one character's real Smith-choice ranking, sharing the Codex HTTP rate limit. */
   loadSmithingMetrics(character: string): Promise<boolean> {
-    const key = character.trim().toUpperCase()
+    const key = character.trim().toUpperCase().replace(/^THE_/, '')
     if (!key) return Promise.resolve(false)
     if (this.smithingByCharacter.has(key)) return Promise.resolve(true)
     const active = this.smithingInFlight.get(key)
@@ -408,17 +408,17 @@ export class CodexClient {
   }
 
   hasCharacterSmithingMetrics(character: string): boolean {
-    return this.smithingByCharacter.has(character.trim().toUpperCase())
+    return this.smithingByCharacter.has(character.trim().toUpperCase().replace(/^THE_/, ''))
   }
 
   private smithingMetric(character: string, id: string): ChoiceMetricRow | undefined {
     const key = id.toUpperCase()
-    return this.smithingByCharacter.get(character.trim().toUpperCase())?.[key] ??
+    return this.smithingByCharacter.get(character.trim().toUpperCase().replace(/^THE_/, ''))?.[key] ??
       this.snap?.sections.upgrades[key]
   }
 
   smithingRecommendations(character: string, deckIds: string[], limit = 8): import('@shared/types').Sts2SmithingRecommendation[] {
-    const key = character.trim().toUpperCase()
+    const key = character.trim().toUpperCase().replace(/^THE_/, '')
     const rows = this.smithingByCharacter.get(key) ?? this.snap?.sections.upgrades ?? {}
     const uniqueIds = [...new Set(deckIds.map((id) => id.toUpperCase()))]
     return uniqueIds
