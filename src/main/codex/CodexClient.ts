@@ -143,6 +143,24 @@ export interface DeckAdvice {
   }>
 }
 
+type WatchlistRecommendation = {
+  id: string
+  name: string
+  score: number
+  baseScore: number
+  synergyLift: number
+  winnerSupport: number | null
+  scoreType: 'synergy' | 'support'
+  contributions: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
+  reason: string
+}
+
 export class CodexClient {
   private snap: Snapshot | null = null
   private state: CodexStatus['state'] = 'idle'
@@ -676,23 +694,12 @@ export class CodexClient {
    * Cards carried by nearby winning decks that this run does not own yet.
    * Uses the nightly run-vector index and is called only when the owned deck changes.
    */
-  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 20): Promise<Array<{
-    id: string
-    name: string
-    score: number
-    baseScore: number
-    synergyLift: number
-    winnerSupport: number | null
-    scoreType: 'synergy' | 'support'
-    contributions: Array<{
-      id: string
-      sourceType: 'card' | 'relic'
-      name: string
-      lift: number | null
-      winRate: number | null
-    }>
-    reason: string
-  }> | null> {
+  async watchlist(
+    character: string,
+    deck: string[],
+    relics: string[] = [],
+    limit = 20
+  ): Promise<WatchlistRecommendation[] | null> {
     if (!character || (!deck.length && !relics.length)) return []
     const params = new URLSearchParams({
       character: character.toUpperCase(),
@@ -720,7 +727,7 @@ export class CodexClient {
       ]
       const advice = await this.advise(held, candidates.map((item: any) => item.id))
 
-      return candidates.map((item: any) => {
+      const recommendations: WatchlistRecommendation[] = candidates.map((item: any) => {
         const a = advice?.[item.id]
         const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
         const winnerSupport = typeof item.support === 'number' ? item.support : null
@@ -767,7 +774,8 @@ export class CodexClient {
           contributions: a?.contributions ?? [],
           reason
         }
-      }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      })
+      return recommendations.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
