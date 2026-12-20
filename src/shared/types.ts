@@ -148,7 +148,7 @@ export interface Sts2CombatPlayerState {
 export interface Sts2Enemy {
   id?: string
   /** Stable game model ID, e.g. the enemy model entry. */
-  modelId?: string
+  modelId?: string | null
   name?: string
   currentHp?: number | null
   maxHp?: number | null
