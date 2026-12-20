@@ -142,7 +142,7 @@ every score shown.
 
 Grab the installer from the
 [latest release](https://github.com/ProjectBarks/reliquary/releases/latest) —
-`Reliquary-<version>-setup.exe` — and run it. It installs for the current user with no prompts
+`Reliquary-<version>-KZS-Edition-setup.exe` — and run it. It installs for the current user with no prompts
 and no elevation, which is also what lets updates apply silently later. Everything it needs is
 bundled; there are no extra steps. Launch Reliquary, then start Slay the Spire 2 (either order works).
 
