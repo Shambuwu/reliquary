@@ -39,7 +39,7 @@ export function StatPanels({
   return (
     <>
       {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
-      {skipPanel && (skipRecommendation || skipRecommendationPending) ? (
+      {skipPanel ? (
         <SkipRecommendationBadge
           panel={skipPanel}
           recommendation={skipRecommendation ?? null}
@@ -83,9 +83,12 @@ function SkipRecommendationBadge({
   const left = Math.max(12, Math.min(88, panel.x * 100))
   const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
   const skipFavoured = recommendation?.decision === 'SKIP'
+  const communitySkipRate = recommendation?.communitySkipRate ?? panel.badge?.pickRate ?? null
   const title = recommendation
-    ? `Skip score ${recommendation.skipScore}%. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
-    : 'Comparing the offered cards against the current deck and relics.'
+    ? `Relative skip score ${recommendation.skipScore}/100. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} This is a relative comparison score, not a probability. Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
+    : pending
+      ? 'Comparing the offered cards against the current deck and relics.'
+      : 'No deck-specific Skip estimate is available for this reward. The community skip rate is shown as context only.'
   return (
     <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
       <SkipDecisionButton
@@ -96,30 +99,33 @@ function SkipRecommendationBadge({
         aria-label={title}
       >
         <SkipDecisionHeading>
-          {pending ? 'COMPARING OFFER' : skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD'}
+          {pending ? 'COMPARING OFFER' : recommendation ? (skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD') : 'DECK SIGNAL UNAVAILABLE'}
         </SkipDecisionHeading>
         <SkipDecisionMetrics>
           <SkipDecisionMetric>
-            <SkipDecisionLabel>SKIP SCORE</SkipDecisionLabel>
-            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}%` : '…'}</SkipDecisionValue>
+            <SkipDecisionLabel>RELATIVE SCORE</SkipDecisionLabel>
+            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}/100` : pending ? '…' : '—'}</SkipDecisionValue>
           </SkipDecisionMetric>
           <SkipDecisionDivider />
           <SkipDecisionMetric>
-            <SkipDecisionLabel>RUN WR</SkipDecisionLabel>
+            <SkipDecisionLabel>ARCHETYPE RUN WR</SkipDecisionLabel>
             <SkipDecisionValue>{recommendation?.runWinRate == null ? '—' : `${recommendation.runWinRate.toFixed(1)}%`}</SkipDecisionValue>
           </SkipDecisionMetric>
         </SkipDecisionMetrics>
         {recommendation ? (
           <SkipDecisionBest>
             Best offer: {recommendation.bestCardName} · {recommendation.bestCardScore}
-            {recommendation.communitySkipRate == null ? '' : ` · Community skip ${recommendation.communitySkipRate.toFixed(1)}%`}
+            {communitySkipRate == null ? '' : ` · Community skip ${communitySkipRate.toFixed(1)}%`}
           </SkipDecisionBest>
-        ) : null}
+        ) : (
+          <SkipDecisionBest>
+            {communitySkipRate == null ? 'Deck-specific estimate unavailable' : `Community skip ${communitySkipRate.toFixed(1)}% · historical frequency, not advice`}
+          </SkipDecisionBest>
+        )}
       </SkipDecisionButton>
     </SkipDecisionAnchor>
   )
 }
-
 function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   // Normally the provider supplies the full Codex badge payload. Keep a safe
   // fallback so a known panel with a score cannot silently lose its shield if
