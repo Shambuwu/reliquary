@@ -684,11 +684,15 @@ export class NEventRoom extends ScryObject {
   }
   /** A regular or Ancient event-choice layout, identified by its options container. */
   getEventLayout(): NEventLayout | null {
-    const scene = this._eventContainer._currentScene
-    if (!scene) return null
-    const sceneObj = new ScryObject(scene)
-    const options = sceneObj.object('_optionsContainer', true)
-    return options ? sceneObj.cast(NEventLayout) : null
+    try {
+      const scene = this._eventContainer._currentScene
+      if (!scene) return null
+      const sceneObj = new ScryObject(scene)
+      const options = sceneObj.object('_optionsContainer', true)
+      return options ? sceneObj.cast(NEventLayout) : null
+    } catch {
+      return null
+    }
   }
 }
 
