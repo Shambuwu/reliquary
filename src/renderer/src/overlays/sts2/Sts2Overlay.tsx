@@ -7,6 +7,7 @@ import { AttackSummary } from './AttackSummary'
 import { StatPanels } from './StatPanels'
 import { ModeBadge } from './ModeBadge'
 import { WatchlistPanel } from './WatchlistPanel'
+import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 /**
  * Root of the transparent StS2 overlay window (#/overlay/sts2).
@@ -24,6 +25,8 @@ export function Sts2Overlay(): JSX.Element {
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
   const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
+  const [overlayRetryVersion, setOverlayRetryVersion] = useState(0)
+  const retryOverlayPanels = (): void => setOverlayRetryVersion((value) => value + 1)
 
   const enableDeckTracker = useSetting('enableDeckTracker')
   const enableFreeTrackerLayout = useSetting('enableFreeTrackerLayout')
@@ -60,19 +63,19 @@ export function Sts2Overlay(): JSX.Element {
       ? []
       : layout.panels
 
-  const statResetKey = `${layout?.source ?? 'none'}|${(layout?.panels ?? []).map((p) =>
+  const statResetKey = `${overlayRetryVersion}|${layout?.source ?? 'none'}|${(layout?.panels ?? []).map((p) =>
     `${p.header}:${p.score ?? ''}:${p.badge?.score ?? ''}:${p.badge?.smithElo ?? ''}`
   ).join('|')}`
-  const watchlistResetKey = [
+  const watchlistResetKey = `${overlayRetryVersion}|` + [
     ...(layout?.watchlist?.items ?? []).map((item) => `${item.id}:${item.score}:${item.scoreType}`),
     ...(layout?.smithing?.items ?? []).map((item) => `${item.id}:${item.elo ?? ''}:${item.picks}`)
   ].join('|')
-  const pileResetKey = [
+  const pileResetKey = `${overlayRetryVersion}|` + [
     ...(pileState?.draw ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
     ...(pileState?.hand ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
     ...(pileState?.discard ?? []).map((card) => `${card.id}:${card.upgradeLevel}`)
   ].join('|')
-  const enemyResetKey = (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.join(',') ?? '').join('|')
+  const enemyResetKey = `${overlayRetryVersion}|` + (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.join(',') ?? '').join('|')
 
   return (
     <div className="sts2-overlay">
@@ -82,7 +85,7 @@ export function Sts2Overlay(): JSX.Element {
           an unhandled render error would silently blank the whole surface with
           nothing on screen to indicate anything went wrong. */}
       {enableAttackSummary && isCombat ? (
-        <ErrorBoundary name="AttackSummary" resetKey={enemyResetKey} fallback={<OverlayPanelFailure label="Attack summary" />}>
+        <ErrorBoundary name="AttackSummary" resetKey={enemyResetKey} fallback={<OverlayPanelFailure label="Attack summary" onRetry={retryOverlayPanels} />}>
           <AttackSummary
             enemies={enemiesState?.enemies ?? null}
             isCombatInProgress={enemiesState?.isCombatInProgress ?? false}
@@ -97,7 +100,7 @@ export function Sts2Overlay(): JSX.Element {
       !isObscured &&
       isCombat &&
       enemiesState?.isCombatInProgress ? (
-        <ErrorBoundary name="DeckTracker" resetKey={pileResetKey} fallback={<OverlayPanelFailure label="Deck tracker" />}>
+        <ErrorBoundary name="DeckTracker" resetKey={pileResetKey} fallback={<OverlayPanelFailure label="Deck tracker" onRetry={retryOverlayPanels} />}>
           {enableFreeTrackerLayout ? (
             <FreeDeckTracker
               pileState={pileState}
@@ -116,7 +119,7 @@ export function Sts2Overlay(): JSX.Element {
       ) : null}
 
       {layout?.watchlist && !hardObscured ? (
-        <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" />}>
+        <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" onRetry={retryOverlayPanels} />}>
           <WatchlistPanel
             items={layout.watchlist.items}
             pending={layout.watchlist.pending}
@@ -131,7 +134,7 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      <ErrorBoundary name="StatPanels" resetKey={statResetKey} fallback={<OverlayPanelFailure label="Choice badges" />}>
+      <ErrorBoundary name="StatPanels" resetKey={statResetKey} fallback={<OverlayPanelFailure label="Choice badges" onRetry={retryOverlayPanels} />}>
         {/* The game's own tooltip rects, so a panel steps aside instead of
             covering the explanation the player hovered for. */}
         <StatPanels
@@ -145,26 +148,47 @@ export function Sts2Overlay(): JSX.Element {
   )
 }
 
-function OverlayPanelFailure({ label }: { label: string }): JSX.Element {
+function OverlayPanelFailure({ label, onRetry }: { label: string; onRetry: () => void }): JSX.Element {
   return (
     <div
+      className="interactive"
       role="status"
-      title={`${label} hit a rendering error. It will retry when the game data changes.`}
+      title={`${label} hit a rendering error. It will retry when the game data changes or when Retry is pressed.`}
+      onMouseEnter={activateOverlayInput}
+      onMouseLeave={releaseOverlayInput}
       style={{
         position: 'absolute',
         top: 8,
         left: 12,
         zIndex: 100,
-        padding: '4px 7px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        padding: '4px 6px 4px 8px',
         color: '#ffe5ae',
-        background: 'rgba(42, 22, 18, 0.92)',
-        border: '1px solid rgba(226, 151, 92, 0.65)',
+        background: 'rgba(42, 22, 18, 0.94)',
+        border: '1px solid rgba(226, 151, 92, 0.72)',
         borderRadius: 5,
         font: '700 9px Montserrat, sans-serif',
-        pointerEvents: 'none'
+        pointerEvents: 'auto'
       }}
     >
-      {label} paused
+      <span>{label} paused</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        style={{
+          padding: '3px 6px',
+          color: '#2c1d12',
+          background: 'linear-gradient(180deg, #f1d59a, #c99d5c)',
+          border: '1px solid #f3d9a1',
+          borderRadius: 4,
+          font: '800 8px Montserrat, sans-serif',
+          cursor: 'pointer'
+        }}
+      >
+        Retry
+      </button>
     </div>
   )
 }
