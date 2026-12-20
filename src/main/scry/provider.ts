@@ -37,6 +37,7 @@ import type {
   Sts2NGameState,
   Sts2PileState,
   Sts2StatPanel,
+  Sts2SkipRecommendation,
   Sts2WatchlistItem,
   WindowBounds
 } from '@shared/types'
@@ -214,6 +215,10 @@ export class Sts2ScryProvider {
   private smithingRequestedFor = ''
   private smithingPending = false
   private smithingRetryAt = 0
+  private skipRecommendationCache: Sts2SkipRecommendation | null = null
+  private skipRecommendationRequestedFor = ''
+  private skipRecommendationResultFor = ''
+  private skipRecommendationInFlight = ''
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
   private adviceInFlight = new Set<string>()
@@ -678,6 +683,19 @@ export class Sts2ScryProvider {
       .map((i) => i.id as string)
     const offerKey = this.ensureAdvise(raw.source, offerIds)
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
+
+    // Evaluate Skip only for genuine card rewards and only after the complete
+    // owned-deck snapshot is available. The score compares the strongest offer
+    // against skipping, using the same pairwise + archetype model as the list.
+    const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
+    const skipKey = skipOfferIds.length && this.deckSnapshotComplete
+      ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
+      : ''
+    if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds)
+    const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
+      ? this.skipRecommendationCache
+      : null
+    const skipRecommendationPending = !!skipKey && this.skipRecommendationInFlight === skipKey
     // Deck advice is expected (additive offer, key assigned) but hasn't arrived and
     // isn't known-empty → the renderer shows an animated placeholder meanwhile.
     const advicePending = !!offerKey && !advice && !this.adviceNoData.has(offerKey)
@@ -743,6 +761,7 @@ export class Sts2ScryProvider {
         // Unresolved metric id: keep the no-data detail rows, but use the live
         // run recommendation when available so the choice still gets its score.
         const panel: Sts2StatPanel = {
+          id: item.id,
           x: item.cx,
           y: item.cy,
           w: item.w,
@@ -763,6 +782,7 @@ export class Sts2ScryProvider {
 
       const deckAdvice = advice?.[item.id]
       const panel: Sts2StatPanel = {
+        id: item.id,
         x: item.cx,
         y: item.cy,
         w: item.w,
@@ -796,6 +816,10 @@ export class Sts2ScryProvider {
         items: this.watchlistCache,
         pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
       },
+      ...(raw.source === 'cardReward' ? {
+        skipRecommendation,
+        skipRecommendationPending
+      } : {}),
       ...(isSmithingSurface ? {
         smithing: {
           items: this.codex.smithingRecommendations(this.character, this.upgradeableDeckSnapshot, 8),
@@ -804,6 +828,46 @@ export class Sts2ScryProvider {
         }
       } : {})
     }
+  }
+
+  private requestSkipRecommendation(key: string, offered: string[]): void {
+    if (
+      !this.deckSnapshotComplete ||
+      !this.character ||
+      this.skipRecommendationRequestedFor === key ||
+      this.skipRecommendationInFlight === key
+    ) return
+
+    this.skipRecommendationRequestedFor = key
+    this.skipRecommendationInFlight = key
+    this.skipRecommendationCache = null
+    const character = this.character
+    const deck = [...this.deckSnapshot]
+    const relics = [...this.relicSnapshot]
+    void this.codex.skipRecommendation(character, deck, relics, offered).then((result) => {
+      if (this.skipRecommendationInFlight !== key) return
+      this.skipRecommendationInFlight = ''
+      this.skipRecommendationResultFor = key
+      this.skipRecommendationCache = result
+      this.lastLayout = ''
+      if (result) {
+        this.dbg(
+          `skip advice: ${result.decision} (${result.skipScore}% skip score), ` +
+          `best offer=${result.bestCardName} ${result.bestCardScore}, ` +
+          `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`}`
+        )
+      } else {
+        this.dbg('skip advice unavailable for the current card reward')
+      }
+    }).catch((err) => {
+      if (this.skipRecommendationInFlight !== key) return
+      this.skipRecommendationInFlight = ''
+      this.skipRecommendationResultFor = key
+      this.skipRecommendationCache = null
+      this.lastLayout = ''
+      console.warn('[codex-provider] skip recommendation failed', err)
+      telemetry.issue('skip_recommendation_failed', 'warn', { character }, err)
+    })
   }
 
   private requestSmithingMetrics(character: string): void {
@@ -1091,6 +1155,10 @@ export class Sts2ScryProvider {
     this.smithingRequestedFor = ''
     this.smithingPending = false
     this.smithingRetryAt = 0
+    this.skipRecommendationCache = null
+    this.skipRecommendationRequestedFor = ''
+    this.skipRecommendationResultFor = ''
+    this.skipRecommendationInFlight = ''
     this.adviceCache.clear()
     this.adviceInFlight.clear()
     this.adviceBackoff.clear()
