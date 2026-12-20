@@ -165,7 +165,7 @@ export interface RawPileState {
    */
   deck: RawCard[]
   /** IDs of the local player's currently owned relics, read outside combat too. */
-  relics: string[]
+  relics: string[] | null
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -208,7 +208,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
-  let relics: string[] = []
+  let relics: string[] | null = null
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
@@ -219,7 +219,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
     } catch {
       // Relics are optional context. A transient relic-list read must not
       // invalidate the owned-deck snapshot used by draft recommendations.
-      relics = []
+      relics = null
     }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
