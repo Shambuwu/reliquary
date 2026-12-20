@@ -1,0 +1,80 @@
+# Combat Advisor
+
+## Scope of this PR
+
+This is the first implementation layer for the Combat Advisor. It adds a collapsible right-side overlay, a deterministic bounded search engine, a live combat snapshot extension, and explicit registries for verified card and power behavior.
+
+The implementation does not claim that every StS2 card or enemy ability is modeled. The production registries contain a deliberately small, source-checked first batch: the five characters' basic Strikes and Defends, Bash, Iron Wave and Twin Strike, plus Strength, Weak and Vulnerable. Every other card or power is considered unsupported until its full behavior is verified. The stub mode uses separate illustrative rules and state only to exercise the UI and search engine.
+
+## Architecture
+
+- **Live reader:** captures player energy, HP, max HP, block and power IDs and current amounts/counters; captures each enemy's model ID, name, current/max HP, block, power IDs and current amounts/counters and existing intent labels.
+- **Shared contract:** transports those values through the existing `sts2.enemiesState` keyed snapshot.
+- **Rule registries:** `combatRules.ts` separates verified production card/power rules from stub-only sample card rules.
+- **Planner:** `combatPlanner.ts` is a pure TypeScript beam search. It evaluates supported card order and target choices, simulates damage, block, energy gains, card-applied statuses and known incoming attack intents.
+- **Overlay:** `CombatAdvisor.tsx` displays the ordered route and outcome estimate. It is foldable, remembers its collapsed state, and recalculates when the live hand or combat snapshot changes.
+- **Settings:** `enableCombatAdvisor` is independent and defaults to off while live rules are being verified.
+
+## Data correctness
+
+The Scry reader reads the current game model fields for energy and creature combat data. Optional fields are read independently. A failed read is represented as unavailable rather than replaced with zero. Power IDs and amounts are observations only. Their mechanical behavior is applied only through `VERIFIED_COMBAT_POWER_RULES`.
+
+The first production card and power entries were cross-checked against a public source mirror. The game model field names were also checked there:
+- [PlayerCombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Entities/Players/PlayerCombatState.cs)
+- [Creature.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Entities/Creatures/Creature.cs)
+- [PowerModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/PowerModel.cs)
+- [Bash.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Cards/Bash.cs)
+- [IronWave.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Cards/IronWave.cs)
+- [TwinStrike.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Cards/TwinStrike.cs)
+- [StrengthPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/StrengthPower.cs)
+- [WeakPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/WeakPower.cs)
+- [VulnerablePower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/VulnerablePower.cs)
+- [AttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/AttackIntent.cs)
+
+That mirror is not an official compatibility guarantee. The fields must still be validated against each supported game build. Reader failures degrade to unavailable data.
+
+## Planner behavior
+
+The planner uses bounded beam search (default width 48, maximum depth 8) over supported hand cards and selected enemy targets. It ranks candidate states using damage dealt, enemy kills, useful block against known incoming attacks, expected damage to the player, and explicitly modeled status effects.
+
+Currently supported effect primitives:
+- Direct damage, including multiple hits and all-enemy targeting.
+- Block.
+- Energy gain.
+- Applying a known status modifier to the player or enemies.
+
+The incoming-intent parser currently understands numeric labels for single attacks, multi-attacks (`NxM`), and death-blow intents. The game itself calculates attack intent damage using its local-player damage hooks; Reliquary trusts the displayed number instead of applying Strength, Weak or Vulnerable a second time. Unknown attack intent formats create a coverage warning.
+
+The planner does not control the game or play cards automatically. It returns a suggested sequence only.
+
+## Deliberate limitations
+
+The initial source-checked card rules cover the five character Strike variants (6 damage, +3 when upgraded), the five Defend variants (5 Block, +3 when upgraded), Bash (8 damage and 2 Vulnerable, with its source-defined upgrades), Iron Wave (5 Block then 5 damage, with source-defined upgrades), and Twin Strike (two 5-damage hits, with source-defined upgrades). The initial power rules cover Strength, Weak and Vulnerable. This is a starter ruleset, not complete character coverage.
+
+The following are not yet modeled completely and must not be inferred from card names or display text:
+- Most production card definitions, including cards with draw, exhaust, generated cards, retain, X-cost, conditional, relic-triggered and enchantment/affliction interactions. Cards with enchantments or afflictions are excluded even when their base card has a verified rule.
+- The mechanical behavior of powers other than the verified Strength, Weak and Vulnerable effects. Unknown observed powers are reported by ID.
+- Star costs, X-cost scaling, draw/discard/exhaust effects, card creation, retain, random effects, conditional effects, relic triggers, or multiplayer resource rules.
+- Enemy move logic beyond the damage represented by recognized current intents.
+- Action-dependent enemy behavior, reactions, or state changes not represented by the registered effect primitives.
+
+Cards without verified complete effect rules are excluded from the route and counted in the coverage warning. Unknown powers are shown as unmodeled. Enemy model IDs are included for future enemy-specific rules. Missing energy or enemy HP prevents a recommendation; missing block or powers is reported as a partial model rather than silently treated as a verified zero.
+
+## Validation checklist
+
+Before enabling live recommendations by default:
+1. Run `npm run typecheck` and `npm run build`.
+2. Verify player energy, HP and block reads during a live player turn.
+3. Verify enemy HP, block and power IDs and current amounts/counters across ordinary and multi-enemy encounters.
+4. Expand the card rules one at a time, checking base and upgraded values, target rules and all side effects against the game.
+5. Add power rules one at a time, checking whether stack amount means magnitude, duration or another counter.
+6. Compare planner predictions to actual outcomes, especially lethal attacks, multi-hit attacks, enemy block, retaliation, Strength/Weak/Vulnerable interactions, and status order.
+7. Keep the setting default-off until live-game testing has covered supported game versions.
+
+## Follow-up phases
+
+1. Expand the verified card catalog to additional effects, including card draw, exhaust, generated cards, card-specific costs and conditions.
+2. Expand power/passive rules with enemy-specific mechanics, and expose more of their interpretation in the panel.
+3. Model stars, draw effects, exhaust, generated cards, relic triggers and conditional effects.
+4. Add alternative route objectives such as safest play versus maximum damage.
+5. Add combat fixtures and regression cases from observed game states.
