@@ -101,6 +101,7 @@ export function HomeScene({ scene, line, sub, gems, children }: HomeSceneProps):
     <Stage ref={wrapRef} data-scene={scene}>
       <Canvas ref={canvasRef} />
       <TitleBlock>
+        <Edition>KZS EDITION</Edition>
         <Word>Reliquary</Word>
         <Flourish aria-hidden>
           <i />
@@ -1344,6 +1345,17 @@ const TitleBlock = styled.div`
   @media (prefers-reduced-motion: reduce) {
     animation: none;
   }
+`
+
+const Edition = styled.div`
+  margin: 0 0 -12px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  color: var(--sts-color-gold);
+  text-shadow: 0 0 18px color-mix(in oklch, var(--sts-color-gold) 42%, transparent);
 `
 
 const Word = styled.h1`
