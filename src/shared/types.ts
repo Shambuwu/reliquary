@@ -221,6 +221,7 @@ export interface Sts2WatchlistItem {
   name: string
   /** Share of nearby winning decks carrying this card, 0..100. */
   score: number
+  scoreType: 'synergy' | 'support'
   /** Human-readable explanation of the recommendation source. */
   reason: string
 }
