@@ -697,7 +697,7 @@ export class CodexClient {
         // Only candidates with an actual recorded reason belong under
         // CARD SYNERGIES. A baseline-only score is a general top-card signal,
         // not evidence that the player's current deck specifically enables it.
-        if (a && a.base > 0 && a.reasons.length > 0) {
+        if (a && a.base > 0 && a.score > a.base && a.reasons.length > 0) {
           const lift = a.score / a.base
           const score = Math.max(0, Math.min(100, Math.round(lift * 50)))
           return {
