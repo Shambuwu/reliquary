@@ -257,6 +257,6 @@ Reliquary is only possible thanks to the data behind it:
 
 ## License
 
-[MIT](LICENSE) © Brandon Barker — for the application code in this repository. The vendored
-native module and any third-party assets or APIs are not covered and remain the property of
-their respective owners.
+[MIT](LICENSE) © KZS for this fork's modifications. The upstream copyright notice is retained
+in [LICENSE](LICENSE). The vendored native module and third-party assets or APIs remain the
+property of their respective owners.
