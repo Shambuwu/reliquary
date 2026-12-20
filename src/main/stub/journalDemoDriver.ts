@@ -646,9 +646,23 @@ export class JournalDemoDriver {
     // `readEnemiesState` returns null outside a combat room — not an empty row.
     const enemies: RawEnemiesState | null = this.combatRoom
       ? {
-          enemies: Array.from({ length: this.enemyCount }, () => ({
+          enemies: Array.from({ length: this.enemyCount }, (_, index) => ({
+            id: 'journal-demo-enemy-' + (index + 1),
+            modelId: null,
+            name: 'Demo enemy ' + (index + 1),
+            currentHp: 40,
+            maxHp: 40,
+            block: 0,
+            powers: [],
             intents: INTENTS[this.intentPhase % INTENTS.length]!
           })),
+          player: {
+            energy: 3,
+            currentHp: 70,
+            maxHp: 70,
+            block: 0,
+            powers: []
+          },
           isCombatInProgress: this.inCombat,
           currentSide: this.side
         }
