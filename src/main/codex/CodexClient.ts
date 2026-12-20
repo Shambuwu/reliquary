@@ -134,7 +134,13 @@ export interface DeckAdvice {
   score: number
   base: number
   reasons: string[]
-  contributions: Array<{ name: string; lift: number | null; winRate: number | null }>
+  contributions: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
 }
 
 export class CodexClient {
@@ -670,7 +676,20 @@ export class CodexClient {
    * Cards carried by nearby winning decks that this run does not own yet.
    * Uses the nightly run-vector index and is called only when the owned deck changes.
    */
-  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 12): Promise<Array<{ id: string; name: string; score: number; scoreType: 'synergy' | 'support'; contributions: Array<{ name: string; lift: number | null; winRate: number | null }>; reason: string }> | null> {
+  async watchlist(character: string, deck: string[], relics: string[] = [], limit = 12): Promise<Array<{
+    id: string
+    name: string
+    score: number
+    scoreType: 'synergy' | 'support'
+    contributions: Array<{
+      id: string
+      sourceType: 'card' | 'relic'
+      name: string
+      lift: number | null
+      winRate: number | null
+    }>
+    reason: string
+  }> | null> {
     if (!character || (!deck.length && !relics.length)) return []
     const params = new URLSearchParams({
       character: character.toUpperCase(),
