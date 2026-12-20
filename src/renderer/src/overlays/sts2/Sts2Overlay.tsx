@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Sts2StatPanel } from '@shared/types'
 import { ErrorBoundary } from '../../telemetry'
 import { useIpc, useSetting, useDiagnostics } from '../../hooks/useIpc'
@@ -23,6 +24,7 @@ export function Sts2Overlay(): JSX.Element {
   const enemiesState = useIpc('sts2.enemiesState')
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
+  const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
 
   const enableDeckTracker = useSetting('enableDeckTracker')
   const enableFreeTrackerLayout = useSetting('enableFreeTrackerLayout')
@@ -115,6 +117,7 @@ export function Sts2Overlay(): JSX.Element {
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
+              onBoundsChange={setDeckTrackerBottom}
             />
           )}
         </ErrorBoundary>
@@ -126,6 +129,11 @@ export function Sts2Overlay(): JSX.Element {
             items={layout.watchlist.items}
             pending={layout.watchlist.pending}
             cardData={cardData}
+            topPx={
+              enableDeckTracker && isCombat && pileState && !isObscured
+                ? deckTrackerBottom
+                : null
+            }
           />
         </ErrorBoundary>
       ) : null}
@@ -133,7 +141,12 @@ export function Sts2Overlay(): JSX.Element {
       <ErrorBoundary name="StatPanels">
         {/* The game's own tooltip rects, so a panel steps aside instead of
             covering the explanation the player hovered for. */}
-        <StatPanels panels={panels} gameTips={layout?.gameTips} shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null} />
+        <StatPanels
+          panels={panels}
+          gameTips={layout?.gameTips}
+          showHoverPanels={layout?.source !== 'grid' && layout?.source !== 'ancient' && layout?.source !== 'event'}
+          shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
+        />
       </ErrorBoundary>
     </div>
   )
