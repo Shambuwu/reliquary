@@ -790,7 +790,7 @@ export class Sts2ScryProvider {
         ? `offers:${offerIds.length}`
         : !this.codex.isReady()
           ? `advisor:${this.codex.status().state}`
-          : this.deckSnapshot.length === 0
+          : this.deckSnapshot.length === 0 && this.relicSnapshot.length === 0
             ? 'deck:empty'
             : null
     if (skip && skip !== this.lastAdviceSkip) {
@@ -807,7 +807,7 @@ export class Sts2ScryProvider {
     // Key includes the API snapshot version so advice computed under an old
     // aggregate is invalidated when the API rebuilds.
     const apiVersion = this.codex.status().apiVersion ?? 0
-    const key = `${apiVersion}|${this.character}|${this.deckHash}|${[...offerIds].sort().join(',')}`
+    const key = `${apiVersion}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
 
     // Debounce: require the same offer set on OFFER_STABLE_POLLS consecutive reads
     // before spending an API call (memory can flicker mid-transition).
@@ -825,10 +825,13 @@ export class Sts2ScryProvider {
     if (backoffUntil && Date.now() < backoffUntil) return key
 
     this.adviceInFlight.add(key)
-    const deck = this.deckSnapshot
+    const deck = [
+      ...this.deckSnapshot.map((id) => `cards:${id}`),
+      ...this.relicSnapshot.map((id) => `relics:${id}`)
+    ]
     this.dbg(
-      `firing draft-advice: char=${this.character || '?'} deck=${deck.length} cards, ` +
-        `offer=[${offerIds.join(', ')}]`
+      `firing draft-advice: char=${this.character || '?'} deck=${this.deckSnapshot.length} cards, ` +
+        `relics=${this.relicSnapshot.length}, offer=[${offerIds.join(', ')}]`
     )
     void this.codex
       .advise(deck, offerIds)
