@@ -1229,26 +1229,47 @@ function prettifyId(id: string): string {
 function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
   panel.deckScored = true
   panel.reasons = a.reasons
-  // Match the recommendation-list scale: 50 is neutral (1× standalone
-  // baseline); a higher or lower deck-conditioned ratio moves proportionally.
-  const score = scoreFromAdvice(a)
-  applyRecommendationScore(panel, score)
+  // When the global Codex Score exists, adjust that same baseline with the
+  // offer-conditioned pairwise multiplier used by the Run Intelligence list.
+  // Never turn a neutral 1× multiplier into a score of 50.
+  if (panel.score != null) {
+    applyRecommendationScore(panel, composeDeckScore(panel.score, a))
+  }
 }
 
-function scoreFromAdvice(a: DeckAdvice): number {
-  if (a.base <= 0) return Math.max(0, Math.min(100, Math.round(a.score * 100)))
-  return Math.max(0, Math.min(100, Math.round((a.score / a.base) * 50)))
+function composeDeckScore(baseScore: number, a: DeckAdvice): number {
+  const lift = a.base > 0 ? a.score / a.base : 1
+  const boundedLift = Math.max(0.25, Math.min(4, lift))
+  const adjustment = 12 * Math.log2(boundedLift)
+  return Math.max(0, Math.min(100, Math.round(baseScore + adjustment)))
 }
 
 function applyRecommendationScore(panel: Sts2StatPanel, score: number): void {
   const finalScore = Math.max(0, Math.min(100, Math.round(score)))
-  if (panel.badge) panel.badge = { ...panel.badge, score: finalScore }
+  const previous = panel.badge
+  // Some card surfaces can have a deck recommendation before the metric badge
+  // is resolved. Still create the visible shield and fill unavailable fields
+  // honestly rather than silently dropping the badge.
+  panel.badge = {
+    score: finalScore,
+    tier: previous?.tier ?? panel.tier ?? null,
+    pickRate: previous?.pickRate ?? null,
+    actWinDelta: previous?.actWinDelta ?? null,
+    runWinDelta: previous?.runWinDelta ?? null,
+    winRate: previous?.winRate ?? null,
+    sample: previous?.sample ?? null,
+    pickLabel: previous?.pickLabel ?? 'Pick',
+    sampleLabel: previous?.sampleLabel ?? 'Offers'
+  }
 
   // Keep every visible deck-score representation in agreement with the badge.
-  const rows = panel.rows.filter(([label]) => label !== 'For your deck' && label !== 'Deck score')
+  const rows = panel.rows.filter(
+    ([label]) => label !== 'For your deck' && label !== 'Deck score' && label !== 'Final deck score'
+  )
   panel.rows = [
     ['For your deck', deckScoreGrade(finalScore)],
-    ['Deck score', String(finalScore)],
+    ['Base score', String(panel.score ?? '—')],
+    ['Final deck score', String(finalScore)],
     ...rows
   ]
 }
