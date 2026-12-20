@@ -187,6 +187,7 @@ export class Sts2ScryProvider {
   // recent non-empty pile read. Used to deck-condition draft-advice without a
   // full-deck memory reader (piles are the only owned-card surface we read).
   private deckSnapshot: string[] = []
+  private deckSnapshotComplete = false
   /** Complete owned-deck snapshot of cards that have not been upgraded yet. */
   private upgradeableDeckSnapshot: string[] = []
   private relicSnapshot: string[] = []
@@ -597,7 +598,7 @@ export class Sts2ScryProvider {
           panels: [],
           watchlist: {
             items: this.watchlistCache,
-            pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
+            pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
           }
         }
     // Carried through untouched, and only when a panel could actually be shown:
@@ -793,7 +794,7 @@ export class Sts2ScryProvider {
       shopGold: raw.source === 'merchant' ? raw.gold ?? null : null,
       watchlist: {
         items: this.watchlistCache,
-        pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
+        pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
       },
       ...(isSmithingSurface ? {
         smithing: {
@@ -968,7 +969,7 @@ export class Sts2ScryProvider {
     // (Shivs, statuses) out of the PILES. Everything in the owned deck is owned
     // by definition, and its cards carry no _deckVersion — so applying the
     // filter there discarded every card and left advice with an empty deck.
-    const fromOwned = raw.deck.length > 0
+    const fromOwned = raw.deckSize !== null && !raw.deckPartial
     const source = fromOwned ? raw.deck : [...raw.draw, ...raw.hand, ...raw.discard, ...raw.exhaust]
     // Report over telemetry rather than the console: stdout from the reader is
     // block-buffered through the host, so a console line can sit unwritten for
@@ -994,7 +995,14 @@ export class Sts2ScryProvider {
     for (const c of source) {
       if (c.id && (fromOwned || c.isPermanent)) ids.push(c.id)
     }
-    if (ids.length) {
+    if (fromOwned) {
+      // A successful empty deck is still authoritative and clears a previous run snapshot.
+      this.deckSnapshot = ids
+      this.deckHash = [...ids].sort().join(',')
+      this.deckSnapshotComplete = true
+    } else if (!this.deckSnapshotComplete && ids.length) {
+      // Combat piles are a useful warm-up fallback, but can omit cards in play.
+      // Never let them replace a complete owned-deck snapshot.
       this.deckSnapshot = ids
       this.deckHash = [...ids].sort().join(',')
     }
@@ -1005,7 +1013,7 @@ export class Sts2ScryProvider {
     if (!this.deckSnapshot.length && !this.relicSnapshot.length) return
     const candidateIds = this.watchlistCandidateIds()
     const watchlistKey = this.watchlistKey(candidateIds)
-    if (watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight && this.codex.isReady()) {
+    if (this.deckSnapshotComplete && watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight && this.codex.isReady()) {
       this.watchlistRequestedHash = watchlistKey
       this.watchlistInFlight = true
       this.watchlistCache = []
@@ -1069,6 +1077,7 @@ export class Sts2ScryProvider {
    */
   private resetRunState(): void {
     this.deckSnapshot = []
+    this.deckSnapshotComplete = false
     this.upgradeableDeckSnapshot = []
     this.relicSnapshot = []
     this.relicHash = ''

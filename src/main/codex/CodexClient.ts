@@ -816,7 +816,7 @@ export class CodexClient {
   ): Promise<WatchlistRecommendation[] | null> {
     if (!character || (!deck.length && !relics.length)) return []
     const params = new URLSearchParams({
-      character: character.toUpperCase(),
+      character: character.trim().toUpperCase().replace(/^THE_/, ''),
       limit: String(Math.max(1, Math.min(20, limit)))
     })
     if (deck.length) params.set('cards', [...new Set(deck)].join(','))
@@ -965,7 +965,8 @@ export class CodexClient {
     const char = character.trim().toUpperCase().replace(/^THE_/, '')
     if (!char || !offered.length || (!deck.length && !relics.length)) return null
 
-    const cards = [...new Set(deck.map((id) => id.toUpperCase()))]
+    // Preserve repeated cards: duplicate counts change the deck vector and its archetype fit.
+    const cards = deck.map((id) => id.toUpperCase())
     const heldRelics = [...new Set(relics.map((id) => id.toUpperCase()))]
     const chunks: string[][] = []
     for (let i = 0; i < offered.length; i += 5) chunks.push(offered.slice(i, i + 5))
