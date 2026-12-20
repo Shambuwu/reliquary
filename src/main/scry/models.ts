@@ -673,7 +673,10 @@ export class NRestSiteRoom extends ScryObject {
   getOptionButtons(): NRestSiteButton[] {
     const buttons: NRestSiteButton[] = []
     const root = new ScryGodotObject(this.obj).getNode()
-    const liveOptions = new Set([...this.Options].map((option) => option.OptionId))
+    const liveOptions = new Set<string>()
+    for (const option of this.Options) {
+      if (option) liveOptions.add(option.OptionId)
+    }
     const visit = (node: any, depth: number): void => {
       if (!node || depth > 24) return
       for (const child of node.getChildren()) {
