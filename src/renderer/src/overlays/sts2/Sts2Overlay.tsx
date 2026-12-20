@@ -115,7 +115,7 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      {layout?.watchlist && !!room && !hardObscured ? (
+      {layout?.watchlist && !hardObscured ? (
         <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" />}>
           <WatchlistPanel
             items={layout.watchlist.items}
