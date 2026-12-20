@@ -241,8 +241,14 @@ export interface Sts2Rect {
 export interface Sts2WatchlistItem {
   id: string
   name: string
-  /** Share of nearby winning decks carrying this card, 0..100. */
+  /** Final 0–100 score: baseline Codex card score plus a bounded log2 pairwise-lift adjustment. */
   score: number
+  /** Unadjusted Bayesian Codex Score, falling back to nearby winning-deck support when unavailable. */
+  baseScore: number
+  /** Product of the offer-conditioned pairwise lifts; 1.0 is neutral. */
+  synergyLift: number
+  /** Share of the nearest winning decks carrying this card, when available. */
+  winnerSupport: number | null
   scoreType: 'synergy' | 'support'
   /** Individual card/relic contributions returned by deck-conditioned draft advice. */
   contributions?: Array<{
@@ -252,7 +258,7 @@ export interface Sts2WatchlistItem {
     lift: number | null
     winRate: number | null
   }>
-  /** Human-readable explanation of the recommendation source. */
+  /** Human-readable explanation of the baseline and deck adjustment. */
   reason: string
 }
 
