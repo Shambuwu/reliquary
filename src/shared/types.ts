@@ -215,10 +215,22 @@ export interface Sts2Rect {
   h: number
 }
 
+/** A deck-advisor suggestion backed by nearby winning runs. */
+export interface Sts2WatchlistItem {
+  id: string
+  name: string
+  /** Share of nearby winning decks carrying this card, 0..100. */
+  score: number
+  /** Human-readable explanation of the recommendation source. */
+  reason: string
+}
+
 /** Reward/merchant/event/ancient overlays render from these panels. */
 export interface Sts2LayoutState {
   source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'none'
   panels: Sts2StatPanel[]
+  /** Optional deck-aware cards to watch for during the current run. */
+  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
   /**
    * Where the GAME is drawing its own hover popups right now, read from the
    * live scene tree. Our stat panel steps around these instead of landing on
