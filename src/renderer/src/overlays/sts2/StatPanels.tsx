@@ -147,7 +147,6 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!hasData) return null
 
   const cardLeft = (panel.x - panel.w / 2) * 100
-  const cardTop = (panel.y - panel.h / 2) * 100
   const cardBottom = (panel.y + panel.h / 2) * 100
   // The shield is pinned to the card's upper-right area. Its size follows the
   // live hitbox so large reward cards and compact grid cards get proportional
