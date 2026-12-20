@@ -159,6 +159,19 @@ export interface Sts2NGameState {
   localPlayer: { characterId: string } | null
 }
 
+/** Compact Untapped-style in-game choice metrics. Missing values stay null. */
+export interface Sts2ChoiceBadgeStats {
+  score: number | null
+  tier: string | null
+  pickRate: number | null
+  actWinDelta: number | null
+  runWinDelta: number | null
+  winRate: number | null
+  sample: number | null
+  pickLabel: 'Pick' | 'Buy' | 'Choose' | 'Upgrade'
+  sampleLabel: string
+}
+
 /** A single "hover tip" style stat panel positioned at a screen fraction. */
 export interface Sts2StatPanel {
   /**
@@ -179,6 +192,8 @@ export interface Sts2StatPanel {
   isHovered: boolean
   header: string
   rows: Array<[string, string]>
+  /** Always-visible compact score / pick / act / run badge for this option. */
+  badge?: Sts2ChoiceBadgeStats | null
   // ── Spire Codex enrichment (all optional; absent on stub/no-data paths) ──
   /** metrics tier (A/B/C/…) for the item, from the primed snapshot. */
   tier?: string | null
