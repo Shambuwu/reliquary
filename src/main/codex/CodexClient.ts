@@ -325,6 +325,18 @@ export class CodexClient {
     return this.snap?.names[id] ?? null
   }
 
+  /** Localized labels for event and Rest Site options from the section metrics. */
+  displayChoiceName(source: string, id: string, contextId?: string): string | null {
+    if (!this.snap) return null
+    if (source === 'event' && contextId) {
+      return this.snap.sections.events[`${contextId.toUpperCase()}:${id.toUpperCase()}`]?.name ?? null
+    }
+    if (source === 'campfire') {
+      return this.snap.sections.campfires[id.toUpperCase()]?.name ?? null
+    }
+    return null
+  }
+
   /**
    * Synchronous global context stats for one offered item (phase 1). Returns the
    * stat rows plus tier/score/confidence, or a known:false marker when the id is
@@ -605,7 +617,7 @@ export class CodexClient {
               ? m.used
               : m.picks
     const pickLabel = isEventChoice ? 'Choose' : isShop ? 'Buy' : isSmith ? 'Upgrade' : hitKind === 'potions' ? 'Use' : item.kind === 'choice' ? 'Choose' : 'Pick'
-    const sampleLabel = isEventChoice ? 'Event choices' : isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
+    const sampleLabel = isEventChoice ? (campfireMetric ? 'Rest Site choices' : 'Event choices') : isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
 
     // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
