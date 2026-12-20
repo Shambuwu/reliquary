@@ -6,6 +6,7 @@ import { FreeDeckTracker } from './FreeDeckTracker'
 import { AttackSummary } from './AttackSummary'
 import { StatPanels } from './StatPanels'
 import { ModeBadge } from './ModeBadge'
+import { WatchlistPanel } from './WatchlistPanel'
 
 /**
  * Root of the transparent StS2 overlay window (#/overlay/sts2).
@@ -115,6 +116,16 @@ export function Sts2Overlay(): JSX.Element {
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
             />
           )}
+        </ErrorBoundary>
+      ) : null}
+
+      {layout?.watchlist && !isObscured && isCombat ? (
+        <ErrorBoundary name="WatchlistPanel">
+          <WatchlistPanel
+            items={layout.watchlist.items}
+            pending={layout.watchlist.pending}
+            cardData={cardData}
+          />
         </ErrorBoundary>
       ) : null}
 
