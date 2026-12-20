@@ -760,7 +760,7 @@ export class CodexClient {
       }
       // Preserve the last known global stats from schema 2 when offline. The
       // new section endpoints simply remain empty until a successful re-prime.
-      const migrated = raw.schema === 2
+      const migrated = raw.schema !== SNAPSHOT_SCHEMA
       for (const kind of METRIC_KINDS) {
         const table = raw.metrics?.[kind] ?? {}
         for (const row of Object.values(table) as any[]) {
