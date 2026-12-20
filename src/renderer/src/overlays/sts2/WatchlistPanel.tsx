@@ -32,8 +32,9 @@ export function WatchlistPanel({
     if (a.name !== b.name) return a.name.localeCompare(b.name)
     return a.id.localeCompare(b.id)
   })
-  // 50 is the neutral 1× draft-value baseline. Untapped's CARD SYNERGIES
-  // grouping starts at that score, so keep the threshold inclusive.
+  // A 50+ item only belongs in CARD SYNERGIES when its score includes a
+  // measured, net-positive pairwise interaction. A neutral 1× multiplier is
+  // not a synergy; it simply leaves the underlying Codex Score unchanged.
   const synergies = sortedItems.filter((item) => item.scoreType === 'synergy' && item.score >= 50)
   const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.score > 0)
   const visibleItems = [...synergies, ...topCards]
@@ -160,7 +161,7 @@ export function WatchlistPanel({
             <Category>
               <CategoryHeading>
                 <CategoryTitle>CARD SYNERGIES</CategoryTitle>
-                <CategoryNote>Deck-conditioned picks · score 50+</CategoryNote>
+                <CategoryNote>Measured positive deck interactions · final score 50+</CategoryNote>
               </CategoryHeading>
               {synergies.length > 0 ? (
                 <List>
@@ -180,13 +181,13 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Checking deck synergies…' : 'No cards scored 50+ for this deck yet.'}</EmptyState>
+                <EmptyState>{pending ? 'Checking deck synergies…' : 'No measured positive synergies with a final score of 50+ yet.'}</EmptyState>
               )}
             </Category>
             <Category>
               <CategoryHeading>
                 <CategoryTitle>TOP CARDS</CategoryTitle>
-                <CategoryNote>Strong performers across winning runs</CategoryNote>
+                <CategoryNote>Base card quality adjusted by measured deck interactions</CategoryNote>
               </CategoryHeading>
               {topCards.length > 0 ? (
                 <List>
@@ -206,7 +207,7 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Loading top cards…' : 'No general support data available.'}</EmptyState>
+                <EmptyState>{pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
               )}
             </Category>
           </ListBody>
@@ -221,8 +222,12 @@ export function WatchlistPanel({
               <DetailIdentity>
                 <DetailName>{active.name}</DetailName>
                 <DetailScore $synergy={active.scoreType === 'synergy'}>
-                  {active.scoreType === 'synergy' ? `${active.score} SYNERGY` : `${active.score}% SUPPORT`}
+                  {active.scoreType === 'synergy' ? `${active.score} SYNERGY SCORE` : `${active.score} CARD SCORE`}
                 </DetailScore>
+                <ScoreBreakdown>
+                  Base {active.baseScore} · Pairwise lift {active.synergyLift.toFixed(2)}×
+                  {active.winnerSupport == null ? '' : ` · Winner support ${Math.round(active.winnerSupport)}%`}
+                </ScoreBreakdown>
                 <Meta>
                   {[activeInfo?.type, activeInfo?.rarity, activeInfo?.cost != null ? `${activeInfo.cost} energy` : null]
                     .filter(Boolean)
@@ -240,7 +245,7 @@ export function WatchlistPanel({
             ) : null}
             {active.contributions && active.contributions.length > 0 ? (
               <ContributionList>
-                <ContributionHeading>Synergy sources</ContributionHeading>
+                <ContributionHeading>Measured card / relic interactions</ContributionHeading>
                 {active.contributions.map((source) => (
                   <ContributionButton
                     key={`${source.sourceType}:${source.id}`}
@@ -261,9 +266,7 @@ export function WatchlistPanel({
               <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
             )}
             <Footnote>
-              {active.scoreType === 'synergy'
-                ? '50 is neutral. Higher scores indicate increased deck-conditioned draft value.'
-                : 'Support is the share of nearby winning decks that carry this card.'}
+              Base = Bayesian Codex Score (0–100). The deck adjustment is 12 × log₂ of the combined offer-conditioned pairwise lift, bounded to ±24 points. A neutral 1.00× lift changes nothing. CARD SYNERGIES additionally requires recorded positive pairwise evidence and a final score of 50+.
             </Footnote>
           </Detail>
 
@@ -330,9 +333,7 @@ function RecommendationRow({
       <Rank>{String(rank).padStart(2, '0')}</Rank>
       <Portrait $color={info?.color ?? 'colorless'} $id={item.id} aria-hidden="true" />
       <Name>{item.name}</Name>
-      <Score $synergy={item.scoreType === 'synergy'}>
-        {item.scoreType === 'synergy' ? item.score : `${item.score}%`}
-      </Score>
+      <Score $synergy={item.scoreType === 'synergy'}>{item.score}</Score>
     </Item>
   )
 }
@@ -455,6 +456,10 @@ const Portrait = styled.span<{ $color: string; $id: string }>`
 const Name = styled.span`
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13px;
+`
+const ScoreBreakdown = styled.div`
+  color: oklch(0.73 0.025 80);
+  font: 8px/1.35 'Montserrat', sans-serif;
 `
 const Score = styled.span<{ $synergy: boolean }>`
   color: ${(p) => p.$synergy ? '#ffd078' : 'var(--sts-color-green)'};
