@@ -113,7 +113,22 @@ function combatEnemies(phase = 0): Sts2EnemiesState {
     [{ type: 'SingleAttackIntent', valueLabel: '20' }, { type: 'DefendIntent', valueLabel: '' }]
   ]
   return {
-    enemies: [{ name: 'Cultist', intents: cycle[phase % cycle.length] }],
+    enemies: [{
+      id: 'stub-enemy-1',
+      name: 'Demo Cultist',
+      currentHp: 30,
+      maxHp: 30,
+      block: 0,
+      powers: [],
+      intents: cycle[phase % cycle.length]
+    }],
+    player: {
+      energy: 3,
+      currentHp: 45,
+      maxHp: 45,
+      block: 0,
+      powers: []
+    },
     isCombatInProgress: true,
     currentSide: 1
   }
