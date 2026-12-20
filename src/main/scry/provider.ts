@@ -187,7 +187,9 @@ export class Sts2ScryProvider {
   // recent non-empty pile read. Used to deck-condition draft-advice without a
   // full-deck memory reader (piles are the only owned-card surface we read).
   private deckSnapshot: string[] = []
-  private relicSnapshot: string[] = []
+  /** Complete owned-deck snapshot of cards that have not been upgraded yet. */
+  private upgradeableDeckSnapshot: string[] = []
+  private relicSnapshot: string[] =
   private relicHash = ''
   /** Last reported reason advice was skipped, so it reports on change only. */
   private lastAdviceSkip = ''
@@ -207,6 +209,10 @@ export class Sts2ScryProvider {
   private watchlistInFlight = false
   private watchlistRequestedHash = ''
   private character = ''
+  private smithingReadyFor = ''
+  private smithingRequestedFor = ''
+  private smithingPending = false
+  private smithingRetryAt = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, DeckAdvice>>()
   private adviceInFlight = new Set<string>()
@@ -360,7 +366,8 @@ export class Sts2ScryProvider {
                   nGame: msg.nGame,
                   pile: msg.pile,
                   enemies: msg.enemies,
-                  items: msg.items
+                  items: msg.items,
+                  readFailures: msg.readFailures
                 },
                 ctx
               ),
@@ -384,12 +391,14 @@ export class Sts2ScryProvider {
           errorStreak: msg.errorStreak,
           transient: msg.transient
         })
+        console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
         telemetry.issue(
           msg.transient ? 'poll_read_transient' : 'poll_read_failed',
           msg.transient ? 'warn' : 'error',
           {
             error_streak: msg.errorStreak,
             transient_total: msg.transientTotal,
+            failed_fields: msg.fields,
             error_message: msg.message,
             error_stack: msg.stack
           }
@@ -457,6 +466,7 @@ export class Sts2ScryProvider {
       const key = `${kind}:${cls}`
       if (this.reportedScreens.has(key)) return
       this.reportedScreens.add(key)
+      console.warn(`[reader] screen not recognized: ${kind} ${short(cls)} (${cls})`)
       this.dbg(`screen not recognized: ${kind} ${cls}`)
       telemetry.issue('screen_unrecognized', 'info', {
         kind,
@@ -696,6 +706,9 @@ export class Sts2ScryProvider {
       )
     }
 
+    const isSmithingSurface = raw.source === 'grid' && this.lastRoomType === 'restSite'
+    if (isSmithingSurface) this.requestSmithingMetrics(this.character)
+
     const panels: Sts2StatPanel[] = []
     const currentWatchlistKey = this.watchlistKey(this.watchlistCandidateIds())
     const watchlistIsCurrent = this.watchlistCacheHash === currentWatchlistKey
@@ -705,7 +718,7 @@ export class Sts2ScryProvider {
         raw.source === 'merchant' && raw.gold != null && item.cost != null
           ? raw.gold - item.cost
           : null
-      const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '')
+      const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '', this.character)
       const header = this.codex.displayChoiceName(raw.source, item.id, item.contextId) ?? this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
       if (item.kind !== 'card') {
@@ -781,8 +794,41 @@ export class Sts2ScryProvider {
       watchlist: {
         items: this.watchlistCache,
         pending: this.watchlistInFlight || (!!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
-      }
+      },
+      ...(isSmithingSurface ? {
+        smithing: {
+          items: this.codex.smithingRecommendations(this.character, this.upgradeableDeckSnapshot, 8),
+          pending: this.smithingPending || this.smithingRequestedFor === this.character,
+          characterSpecific: this.codex.hasCharacterSmithingMetrics(this.character)
+        }
+      } : {})
     }
+  }
+
+  private requestSmithingMetrics(character: string): void {
+    const key = character.trim().toUpperCase()
+    if (!key || this.smithingReadyFor === key || this.smithingRequestedFor === key || Date.now() < this.smithingRetryAt) return
+    this.smithingRequestedFor = key
+    this.smithingPending = true
+    void this.codex.loadSmithingMetrics(key).then((loaded) => {
+      if (this.smithingRequestedFor !== key) return
+      this.smithingRequestedFor = ''
+      this.smithingPending = false
+      if (loaded) {
+        this.smithingReadyFor = key
+        this.smithingRetryAt = 0
+      } else {
+        this.smithingRetryAt = Date.now() + 60_000
+      }
+      this.lastLayout = ''
+    }).catch((err) => {
+      if (this.smithingRequestedFor !== key) return
+      this.smithingRequestedFor = ''
+      this.smithingPending = false
+      this.smithingRetryAt = Date.now() + 60_000
+      telemetry.issue('smithing_metrics_load_failed', 'warn', { character: key }, err)
+      this.lastLayout = ''
+    })
   }
 
   /**
@@ -936,6 +982,14 @@ export class Sts2ScryProvider {
         using: raw.deck.length ? 'owned' : 'piles'
       })
     }
+    // Smith suggestions need the actual unupgraded cards, not inferred IDs from
+    // combat piles. Only replace this snapshot when the owned deck read is complete.
+    if (raw.deckSize !== null && !raw.deckPartial) {
+      this.upgradeableDeckSnapshot = [...new Set(
+        raw.deck.filter((card) => card.id && card.upgradeLevel === 0).map((card) => card.id.toUpperCase())
+      )]
+    }
+
     const ids: string[] = []
     for (const c of source) {
       if (c.id && (fromOwned || c.isPermanent)) ids.push(c.id)
@@ -1015,6 +1069,7 @@ export class Sts2ScryProvider {
    */
   private resetRunState(): void {
     this.deckSnapshot = []
+    this.upgradeableDeckSnapshot = []
     this.relicSnapshot = []
     this.relicHash = ''
     this.deckHash = ''
@@ -1023,6 +1078,10 @@ export class Sts2ScryProvider {
     this.watchlistCacheHash = ''
     this.watchlistRequestedHash = ''
     this.watchlistInFlight = false
+    this.smithingReadyFor = ''
+    this.smithingRequestedFor = ''
+    this.smithingPending = false
+    this.smithingRetryAt = 0
     this.adviceCache.clear()
     this.adviceInFlight.clear()
     this.adviceBackoff.clear()

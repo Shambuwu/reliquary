@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2CardData, Sts2WatchlistItem } from '@shared/types'
+import type { Sts2CardData, Sts2SmithingRecommendation, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
@@ -9,12 +9,14 @@ export function WatchlistPanel({
   items,
   pending,
   cardData,
-  topPx
+  topPx,
+  smithing
 }: {
   items: Sts2WatchlistItem[]
   pending: boolean
   cardData: Sts2CardData | null
   topPx?: number | null
+  smithing?: { items: Sts2SmithingRecommendation[]; pending: boolean; characterSpecific: boolean }
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
@@ -26,7 +28,16 @@ export function WatchlistPanel({
   const animationFrame = useRef<number | null>(null)
   const cleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const sortedItems = [...items].sort((a, b) => {
+  const safeItems = (Array.isArray(items) ? items : []).filter((item) =>
+    !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
+    Number.isFinite(item.score) && Number.isFinite(item.baseScore) && Number.isFinite(item.synergyLift)
+  )
+  const smithingItems = (Array.isArray(smithing?.items) ? smithing.items : []).filter((item) =>
+    !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
+    Number.isFinite(item.picks) && (item.elo == null || Number.isFinite(item.elo)) &&
+    (item.winRate == null || Number.isFinite(item.winRate))
+  )
+  const sortedItems = [...safeItems].sort((a, b) => {
     const scoreOrder = b.score - a.score
     if (scoreOrder !== 0) return scoreOrder
     if (a.name !== b.name) return a.name.localeCompare(b.name)
@@ -120,7 +131,7 @@ export function WatchlistPanel({
     }
   }, [layoutKey, collapsed])
 
-  if (!pending && visibleItems.length === 0) return null
+  if (!pending && visibleItems.length === 0 && !smithing) return null
 
   return (
     <Stage
@@ -140,7 +151,7 @@ export function WatchlistPanel({
             <Title>Cards to look for</Title>
           </Heading>
           <HeaderRight>
-            <Count>{pending ? '…' : visibleItems.length}</Count>
+            <Count>{pending || smithing?.pending ? '…' : visibleItems.length + smithingItems.length}</Count>
             <Toggle
               type="button"
               onClick={() => {
@@ -216,6 +227,31 @@ export function WatchlistPanel({
                 <EmptyState>{pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
               )}
             </Category>
+            {smithing ? (
+              <Category>
+                <CategoryHeading>
+                  <CategoryTitle>SMITH PRIORITY</CategoryTitle>
+                  <CategoryNote>
+                    {smithing.characterSpecific
+                      ? 'Upgrade Elo from real Smith choices for this character.'
+                      : 'Using the all-character Smith ranking until character data loads.'}
+                  </CategoryNote>
+                </CategoryHeading>
+                {smithingItems.length > 0 ? (
+                  <SmithList>
+                    {smithingItems.map((item, index) => (
+                      <SmithRecommendationRow key={item.id} item={item} rank={index + 1} />
+                    ))}
+                  </SmithList>
+                ) : (
+                  <EmptyState>
+                    {smithing.pending
+                      ? 'Loading Smith rankings…'
+                      : 'No unupgraded cards in this deck have enough recorded Smith data.'}
+                  </EmptyState>
+                )}
+              </Category>
+            ) : null}
           </ListBody>
         ) : null}
       </Shell>
@@ -306,6 +342,21 @@ export function WatchlistPanel({
         </DetailRail>
       ) : null}
     </Stage>
+  )
+}
+
+function SmithRecommendationRow({ item, rank }: { item: Sts2SmithingRecommendation; rank: number }): JSX.Element {
+  return (
+    <SmithRow title={`${item.name}: Upgrade Elo ${item.elo == null ? 'unavailable' : item.elo.toFixed(0)}`}>
+      <Rank>{String(rank).padStart(2, '0')}</Rank>
+      <SmithIdentity>
+        <SmithName>{item.name}</SmithName>
+        <SmithMeta>
+          {item.picks.toLocaleString()} Smith picks · {item.winRate == null ? '—' : `${item.winRate.toFixed(1)}% upgrade WR`}
+        </SmithMeta>
+      </SmithIdentity>
+      <SmithElo>{item.elo == null ? '—' : Math.round(item.elo).toString()}</SmithElo>
+    </SmithRow>
   )
 }
 
@@ -485,6 +536,35 @@ const CategoryTitle = styled.div`
 const CategoryNote = styled.div`
   color: oklch(0.70 0.025 80);
   font: 400 8px/1.3 'Montserrat', sans-serif;
+`
+const SmithList = styled.div`
+  display: flex; flex-direction: column; gap: 3px; padding: 0 0 4px;
+`
+const SmithRow = styled.div`
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 36px;
+  padding: 4px 7px; color: #fff2d6; text-align: left;
+  background: linear-gradient(90deg, rgba(33, 47, 42, 0.9), rgba(17, 22, 23, 0.92));
+  border: 1px solid rgba(145, 193, 145, 0.22);
+  border-left: 2px solid #82c78b;
+  border-radius: 6px;
+  box-shadow: inset 0 1px rgba(255,255,255,0.06), 0 1px 3px rgba(0,0,0,0.4);
+`
+const SmithIdentity = styled.div`
+  display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px;
+`
+const SmithName = styled.span`
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px #000;
+`
+const SmithMeta = styled.span`
+  color: oklch(0.72 0.025 80); font: 7px/1.2 'Montserrat', sans-serif;
+  white-space: nowrap;
+`
+const SmithElo = styled.span`
+  flex: 0 0 auto; min-width: 30px; padding: 3px 4px;
+  color: #9cdda5; background: rgba(5, 12, 9, 0.78);
+  border: 1px solid rgba(135, 205, 143, 0.36); border-radius: 5px;
+  text-align: center; font: 700 10px 'Cascadia Code', monospace;
 `
 const List = styled.div`
   display: flex; flex-direction: column; gap: 2px;

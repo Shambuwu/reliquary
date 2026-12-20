@@ -79,7 +79,7 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
         }
   )
   if (!stats) return null
-  const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
+  const hasData = stats.smithing || stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
   // Card badges are anchored to the visible card's lower-left corner. Other
   // selectable buttons (Skip, event and Ancient choices) keep their centered
@@ -97,8 +97,12 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
     <BadgeAnchor
       $card={!!panel.isCard}
       style={{ left: `${left}%`, top }}
-      aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
-      title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
+      aria-label={stats.smithing
+        ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
+        : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
+      title={stats.smithing
+        ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
+        : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
       <BadgeEmblem $heat={heat}>
         {heat === 'hot' || heat === 'fire' ? <ShieldFlame $heat={heat} /> : null}
@@ -109,18 +113,37 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
         </ScoreShield>
       </BadgeEmblem>
       <MetricStrip $heat={heat}>
-        <MetricCell>
-          <MetricLabel>{stats.pickLabel}</MetricLabel>
-          <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
-        </MetricCell>
-        <MetricCell>
-          <MetricLabel>Act</MetricLabel>
-          <MetricValue $tone="muted">—</MetricValue>
-        </MetricCell>
-        <MetricCell>
-          <MetricLabel>Run</MetricLabel>
-          <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
-        </MetricCell>
+        {stats.smithing ? (
+          <>
+            <MetricCell>
+              <MetricLabel>Smith Elo</MetricLabel>
+              <MetricValue>{stats.smithElo == null ? '—' : Math.round(stats.smithElo).toString()}</MetricValue>
+            </MetricCell>
+            <MetricCell>
+              <MetricLabel>Picks</MetricLabel>
+              <MetricValue>{stats.smithPicks == null ? '—' : stats.smithPicks.toLocaleString()}</MetricValue>
+            </MetricCell>
+            <MetricCell>
+              <MetricLabel>Upgrade WR</MetricLabel>
+              <MetricValue $tone={toneFor(stats.winRate)}>{formatPercent(stats.winRate)}</MetricValue>
+            </MetricCell>
+          </>
+        ) : (
+          <>
+            <MetricCell>
+              <MetricLabel>{stats.pickLabel}</MetricLabel>
+              <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
+            </MetricCell>
+            <MetricCell>
+              <MetricLabel>Act</MetricLabel>
+              <MetricValue $tone="muted">—</MetricValue>
+            </MetricCell>
+            <MetricCell>
+              <MetricLabel>Run</MetricLabel>
+              <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
+            </MetricCell>
+          </>
+        )}
       </MetricStrip>
     </BadgeAnchor>
   )

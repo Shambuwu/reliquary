@@ -49,19 +49,30 @@ export function Sts2Overlay(): JSX.Element {
 
   const isCombat = room?.type === 'combat'
 
-  // Badges are part of the core choice UI, not the legacy full-hover-stat
-  // preference toggles. Card reward overlays can remain on screen while the
-  // game's submenu stack changes during post-combat transitions. The reader
-  // only supplies these panels while it can still see the actual selectable
-  // cards, so do not let that transient submenu flag hide their badges.
+  // Card badges belong to detected card surfaces, including card-grid Smithing.
+  // A submenu flag alone must not hide an otherwise readable choice surface.
   const isCardSelectionSurface =
-    layout?.source === 'cardReward' || layout?.source === 'chooseACard'
+    layout?.source === 'cardReward' || layout?.source === 'chooseACard' || layout?.source === 'grid'
   const panels =
     !layout ||
     hardObscured ||
     (subMenuOpen && layout.source !== 'merchant' && !isCardSelectionSurface)
       ? []
       : layout.panels
+
+  const statResetKey = `${layout?.source ?? 'none'}|${(layout?.panels ?? []).map((p) =>
+    `${p.header}:${p.score ?? ''}:${p.badge?.score ?? ''}:${p.badge?.smithElo ?? ''}`
+  ).join('|')}`
+  const watchlistResetKey = [
+    ...(layout?.watchlist?.items ?? []).map((item) => `${item.id}:${item.score}:${item.scoreType}`),
+    ...(layout?.smithing?.items ?? []).map((item) => `${item.id}:${item.elo ?? ''}:${item.picks}`)
+  ].join('|')
+  const pileResetKey = [
+    ...(pileState?.draw ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
+    ...(pileState?.hand ?? []).map((card) => `${card.id}:${card.upgradeLevel}`),
+    ...(pileState?.discard ?? []).map((card) => `${card.id}:${card.upgradeLevel}`)
+  ].join('|')
+  const enemyResetKey = (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.join(',') ?? '').join('|')
 
   return (
     <div className="sts2-overlay">
@@ -71,7 +82,7 @@ export function Sts2Overlay(): JSX.Element {
           an unhandled render error would silently blank the whole surface with
           nothing on screen to indicate anything went wrong. */}
       {enableAttackSummary && isCombat ? (
-        <ErrorBoundary name="AttackSummary">
+        <ErrorBoundary name="AttackSummary" resetKey={enemyResetKey} fallback={<OverlayPanelFailure label="Attack summary" />}>
           <AttackSummary
             enemies={enemiesState?.enemies ?? null}
             isCombatInProgress={enemiesState?.isCombatInProgress ?? false}
@@ -86,7 +97,7 @@ export function Sts2Overlay(): JSX.Element {
       !isObscured &&
       isCombat &&
       enemiesState?.isCombatInProgress ? (
-        <ErrorBoundary name="DeckTracker">
+        <ErrorBoundary name="DeckTracker" resetKey={pileResetKey} fallback={<OverlayPanelFailure label="Deck tracker" />}>
           {enableFreeTrackerLayout ? (
             <FreeDeckTracker
               pileState={pileState}
@@ -104,11 +115,12 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      {layout?.watchlist && !isObscured ? (
-        <ErrorBoundary name="WatchlistPanel">
+      {layout?.watchlist && !!room && !hardObscured ? (
+        <ErrorBoundary name="WatchlistPanel" resetKey={watchlistResetKey} fallback={<OverlayPanelFailure label="Run Intelligence" />}>
           <WatchlistPanel
             items={layout.watchlist.items}
             pending={layout.watchlist.pending}
+            smithing={layout.smithing}
             cardData={cardData}
             topPx={
               enableDeckTracker && isCombat && enemiesState?.isCombatInProgress && pileState && !isObscured
@@ -119,7 +131,7 @@ export function Sts2Overlay(): JSX.Element {
         </ErrorBoundary>
       ) : null}
 
-      <ErrorBoundary name="StatPanels">
+      <ErrorBoundary name="StatPanels" resetKey={statResetKey} fallback={<OverlayPanelFailure label="Choice badges" />}>
         {/* The game's own tooltip rects, so a panel steps aside instead of
             covering the explanation the player hovered for. */}
         <StatPanels
@@ -129,6 +141,30 @@ export function Sts2Overlay(): JSX.Element {
           shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
         />
       </ErrorBoundary>
+    </div>
+  )
+}
+
+function OverlayPanelFailure({ label }: { label: string }): JSX.Element {
+  return (
+    <div
+      role="status"
+      title={`${label} hit a rendering error. It will retry when the game data changes.`}
+      style={{
+        position: 'absolute',
+        top: 8,
+        left: 12,
+        zIndex: 100,
+        padding: '4px 7px',
+        color: '#ffe5ae',
+        background: 'rgba(42, 22, 18, 0.92)',
+        border: '1px solid rgba(226, 151, 92, 0.65)',
+        borderRadius: 5,
+        font: '700 9px Montserrat, sans-serif',
+        pointerEvents: 'none'
+      }}
+    >
+      {label} paused
     </div>
   )
 }
