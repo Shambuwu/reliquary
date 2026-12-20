@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shambuwu/reliquary/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ProjectBarks/reliquary?color=b47bff&label=latest" /></a>
+  <a href="https://github.com/Shambuwu/reliquary/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Shambuwu/reliquary?color=b47bff&label=latest" /></a>
   <img alt="Electron" src="https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" />
