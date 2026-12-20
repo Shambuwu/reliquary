@@ -563,6 +563,7 @@ export class CodexClient {
             name: typeof item.name === 'string' ? item.name : prettify(item.id),
             score,
             scoreType: 'synergy' as const,
+            contributions: a.contributions,
             reason: a.reasons.length
               ? `Synergy from: ${a.reasons.join(', ')}.`
               : 'No recorded pairwise lift; this card remains a useful baseline pick.'
