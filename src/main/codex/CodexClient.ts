@@ -574,6 +574,7 @@ export class CodexClient {
           name: typeof item.name === 'string' ? item.name : prettify(item.id),
           score: support,
           scoreType: 'support' as const,
+          contributions: [],
           reason: `Carried by ${support}% of the nearest winning decks for this build.`
         }
       })
