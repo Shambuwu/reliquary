@@ -697,6 +697,10 @@ export class Sts2ScryProvider {
     const panels: Sts2StatPanel[] = []
     for (const item of raw.items) {
       if (!item.id) continue
+      const remainingGold =
+        raw.source === 'merchant' && raw.gold != null && item.cost != null
+          ? raw.gold - item.cost
+          : null
       const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '')
       const header = this.codex.displayChoiceName(raw.source, item.id, item.contextId) ?? this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
@@ -724,6 +728,7 @@ export class Sts2ScryProvider {
           header,
           rows: ctx?.rows ?? [],
           badge: ctx?.badge ?? null,
+          remainingGold,
           known: false
         })
         continue
@@ -739,6 +744,7 @@ export class Sts2ScryProvider {
         header,
         rows: ctx.rows,
         badge: ctx.badge,
+        remainingGold,
         tier: ctx.tier,
         score: ctx.score,
         confidence: ctx.confidence,
