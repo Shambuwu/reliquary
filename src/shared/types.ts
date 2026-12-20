@@ -245,7 +245,7 @@ export interface Sts2WatchlistItem {
 
 /** Reward/merchant/event/ancient overlays render from these panels. */
 export interface Sts2LayoutState {
-  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'none'
+  source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire' | 'none'
   panels: Sts2StatPanel[]
   /** Optional deck-aware cards to watch for during the current run. */
   watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
