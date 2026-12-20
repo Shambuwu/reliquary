@@ -2,7 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join, sep } from 'path'
 import { existsSync } from 'fs'
 import { telemetry } from '../telemetry/Telemetry'
-import type { HostToReader, RawSnapshot, ReaderToHost } from './readerProtocol'
+import type { HostToReader, RawReadField, RawSnapshot, ReaderToHost } from './readerProtocol'
 
 /**
  * Supervises the forked memory reader.
@@ -24,6 +24,9 @@ import type { HostToReader, RawSnapshot, ReaderToHost } from './readerProtocol'
 const RESTART_DELAYS_MS = [500, 1000, 2000, 5000, 10_000, 30_000]
 /** Uptime past which a run counts as healthy, resetting the backoff. */
 const HEALTHY_AFTER_MS = 60_000
+/** Briefly preserve a last-good value when a native read fails transiently. */
+const FIELD_HOLD_MS = 2_000
+const RAW_READ_FIELDS: RawReadField[] = ['nGame', 'pile', 'enemies', 'items']
 
 export class ReaderHost {
   private child: UtilityProcess | null = null
@@ -38,6 +41,7 @@ export class ReaderHost {
    */
   private cache: RawSnapshot | null = null
   private cachedAt = 0
+  private fieldReadAt: Partial<Record<RawReadField, number>> = {}
   private moduleLoaded: boolean | null = null
   private moduleError: string | null = null
   private restarts = 0
@@ -152,14 +156,36 @@ export class ReaderHost {
       child.on('message', (msg: ReaderToHost) => {
         try {
           if (msg.type === 'snapshot') {
-            this.cache = {
+            const now = Date.now()
+            const merged: RawSnapshot = {
               nGame: msg.nGame,
               pile: msg.pile,
               enemies: msg.enemies,
               items: msg.items,
-              hoverTips: msg.hoverTips ?? null
+              hoverTips: msg.hoverTips ?? null,
+              readFailures: msg.readFailures
             }
-            this.cachedAt = Date.now()
+            for (const field of RAW_READ_FIELDS) {
+              if (msg.readFailures?.[field]) {
+                const lastGoodAt = this.fieldReadAt[field] ?? 0
+                const ageMs = now - lastGoodAt
+                if (this.cache && lastGoodAt > 0 && ageMs <= FIELD_HOLD_MS) {
+                  ;(merged as any)[field] = this.cache[field]
+                  telemetry.capture('reader_snapshot_field_held', { field, age_ms: ageMs })
+                }
+              } else {
+                // A successful null is a real answer and replaces the cache too.
+                this.fieldReadAt[field] = now
+              }
+            }
+            this.cache = merged
+            this.cachedAt = now
+            this.onMessage({ ...msg, ...merged })
+            return
+          } else if (msg.type === 'processGone') {
+            this.cache = null
+            this.cachedAt = 0
+            this.fieldReadAt = {}
           } else if (msg.type === 'moduleStatus') {
             this.moduleLoaded = msg.loaded
             this.moduleError = msg.error
