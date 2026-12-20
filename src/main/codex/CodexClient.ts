@@ -455,11 +455,9 @@ export class CodexClient {
     // Never substitute general relic/card pick rate for a shop buy rate.
     const isShop = source === 'merchant'
     const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
-    const pickRate = isShop
-      ? shop?.buy_rate ?? null
-      : hitKind === 'cards'
-        ? (m.pick_rate_by_act[actIndex] ?? m.pick_rate)
-        : m.pick_rate
+    // Untapped's compact "Pick" field is the overall choice rate.
+    // Per-act pick splits are supplementary detail, not act win impact.
+    const pickRate = isShop ? shop?.buy_rate ?? null : m.pick_rate
     const runWinDelta = isShop ? shop?.lift ?? null : m.lift
     const winRate = isShop ? shop?.win_rate ?? null : m.win_rate
     const sample = isShop ? shop?.seen ?? null : hitKind === 'cards' ? m.offered : m.picks
@@ -471,8 +469,14 @@ export class CodexClient {
     if (m.elo != null) rows.push(['Elo', m.elo.toFixed(0)])
     rows.push(['Win rate', winRate == null ? '—' : `${winRate.toFixed(1)}%`])
     if (pickRate != null) rows.push([source === 'merchant' ? 'Buy rate' : 'Pick rate', `${pickRate.toFixed(1)}%`])
+    if (hitKind === 'cards') {
+      const byAct = m.pick_rate_by_act
+        .map((value, index) => value == null ? null : `Act ${index + 1} ${value.toFixed(1)}%`)
+        .filter((value): value is string => value !== null)
+      if (byAct.length) rows.push(['Pick rate by act', byAct.join(' · ')])
+    }
     if (runWinDelta != null) rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
-    rows.push(['Act win-rate lift', 'Not published in the available community metrics'])
+    rows.push(['Act win-rate impact', 'Not available in the Spire Codex API'])
     rows.push([sampleLabel, fmtCount(sample)])
 
     const badge: Sts2ChoiceBadgeStats = {
