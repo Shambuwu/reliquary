@@ -187,6 +187,8 @@ export class Sts2ScryProvider {
   // recent non-empty pile read. Used to deck-condition draft-advice without a
   // full-deck memory reader (piles are the only owned-card surface we read).
   private deckSnapshot: string[] = []
+  private relicSnapshot: string[] = []
+  private relicHash = ''
   /** Last reported reason advice was skipped, so it reports on change only. */
   private lastAdviceSkip = ''
   /**
@@ -583,7 +585,7 @@ export class Sts2ScryProvider {
           panels: [],
           watchlist: {
             items: this.watchlistCache,
-            pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}`)
+            pending: this.watchlistInFlight || (!!this.deckSnapshot.length && this.watchlistRequestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`)
           }
         }
     // Carried through untouched, and only when a panel could actually be shown:
@@ -910,25 +912,31 @@ export class Sts2ScryProvider {
     for (const c of source) {
       if (c.id && (fromOwned || c.isPermanent)) ids.push(c.id)
     }
-    if (!ids.length) return
-    this.deckSnapshot = ids
-    this.deckHash = [...ids].sort().join(',')
-    const watchlistKey = `${this.character}|${this.deckHash}`
+    if (ids.length) {
+      this.deckSnapshot = ids
+      this.deckHash = [...ids].sort().join(',')
+    }
+    if (raw.relics !== null) {
+      this.relicSnapshot = [...new Set(raw.relics)]
+      this.relicHash = [...this.relicSnapshot].sort().join(',')
+    }
+    if (!this.deckSnapshot.length && !this.relicSnapshot.length) return
+    const watchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
     if (watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight) {
       this.watchlistRequestedHash = watchlistKey
       this.watchlistInFlight = true
       const requestedHash = watchlistKey
       const character = this.character
-      void this.codex.watchlist(character, ids, 12).then((items) => {
+      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 12).then((items) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
-        if (requestedHash !== `${this.character}|${this.deckHash}`) {
+        if (requestedHash !== `${this.character}|${this.deckHash}|${this.relicHash}`) {
           this.lastLayout = ''
           return
         }
         this.watchlistCache = items ?? []
         this.lastLayout = ''
-        this.dbg(`deck watchlist updated: ${this.watchlistCache.length} cards`)
+        this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} cards`)
       }).catch((err) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
@@ -948,6 +956,8 @@ export class Sts2ScryProvider {
    */
   private resetRunState(): void {
     this.deckSnapshot = []
+    this.relicSnapshot = []
+    this.relicHash = ''
     this.deckHash = ''
     this.lastLoggedDeckHash = ''
     this.watchlistCache = []
