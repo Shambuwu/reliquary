@@ -75,7 +75,10 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
           winRate: null,
           sample: null,
           pickLabel: 'Pick' as const,
-          sampleLabel: 'Offers'
+          sampleLabel: 'Offers',
+          smithing: false,
+          smithElo: null,
+          smithPicks: null
         }
   )
   if (!stats) return null
