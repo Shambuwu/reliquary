@@ -151,7 +151,13 @@ export function WatchlistPanel({
               aria-label={collapsed ? 'Expand card watchlist' : 'Collapse card watchlist'}
               title={collapsed ? 'Expand' : 'Collapse'}
             >
-              <ToggleChevron $collapsed={collapsed} aria-hidden="true" />
+              <ToggleChevron
+                $collapsed={collapsed}
+                viewBox="0 0 18 18"
+                aria-hidden="true"
+              >
+                <path d="M4 6.5 9 11.5 14 6.5" />
+              </ToggleChevron>
             </Toggle>
           </HeaderRight>
         </Header>
@@ -441,15 +447,22 @@ const Toggle = styled.button`
   &:hover { background: linear-gradient(155deg, #564451, #27202b); border-color: rgba(232, 194, 128, 0.72); }
   &:focus-visible { outline: 1px solid #e6c27d; outline-offset: 2px; }
 `
-const ToggleChevron = styled.span<{ $collapsed: boolean }>`
+const ToggleChevron = styled.svg<{ $collapsed: boolean }>`
   display: block;
-  width: 8px;
-  height: 8px;
-  margin-top: ${(p) => p.$collapsed ? '0' : '-3px'};
-  border-right: 2px solid #f4dfb2;
-  border-bottom: 2px solid #f4dfb2;
-  transform: rotate(${(p) => p.$collapsed ? '-45deg' : '45deg'});
-  transition: transform 160ms ease, margin 160ms ease;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  overflow: visible;
+  transform: rotate(${(p) => p.$collapsed ? '-90deg' : '0deg'});
+  transform-origin: 50% 50%;
+  transition: transform 160ms ease;
+  path {
+    fill: none;
+    stroke: #f4dfb2;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
 `
 const ListBody = styled.div`padding-bottom: 5px;`
 const Subhead = styled.div`
