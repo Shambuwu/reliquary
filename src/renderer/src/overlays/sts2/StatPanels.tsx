@@ -29,11 +29,63 @@ export function StatPanels({
   const obstacles = gameTips ? [...gameTips.text, ...gameTips.card] : []
   return (
     <>
+      {panels.map((panel, i) => (
+        panel.badge ? <ChoiceBadge key={`badge-${panel.header}-${i}`} panel={panel} /> : null
+      ))}
       {visible.map((panel, i) => (
         <Panel key={`${panel.header}-${i}`} panel={panel} obstacles={obstacles} />
       ))}
     </>
   )
+}
+
+function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
+  const stats = panel.badge
+  if (!stats) return null
+  const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
+  if (!hasData) return null
+  const top = Math.min(99, (panel.y + panel.h / 2) * 100)
+  return (
+    <BadgeAnchor
+      className="interactive"
+      style={{ left: `${panel.x * 100}%`, top: `${top}%` }}
+      aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
+      title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
+    >
+      <ScoreShield>
+        <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
+      </ScoreShield>
+      <MetricStrip>
+        <MetricCell>
+          <MetricLabel>{stats.pickLabel}</MetricLabel>
+          <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
+        </MetricCell>
+        <MetricCell>
+          <MetricLabel>Act</MetricLabel>
+          <MetricValue $tone="muted">—</MetricValue>
+        </MetricCell>
+        <MetricCell>
+          <MetricLabel>Run</MetricLabel>
+          <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
+        </MetricCell>
+      </MetricStrip>
+    </BadgeAnchor>
+  )
+}
+
+function formatPercent(value: number | null): string {
+  return value == null ? '—' : `${Math.round(value)}%`
+}
+
+function formatDelta(value: number | null): string {
+  if (value == null) return '—'
+  const rounded = Math.round(value)
+  return `${rounded > 0 ? '+' : ''}${rounded}%`
+}
+
+function toneFor(value: number | null): 'good' | 'bad' | 'muted' {
+  if (value == null || value === 0) return 'muted'
+  return value > 0 ? 'good' : 'bad'
 }
 
 function Panel({
@@ -328,6 +380,70 @@ function placePanel(
   }
   return { left: best.left, top: best.top }
 }
+
+const BadgeAnchor = styled.div`
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transform: translate(-50%, 0);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 55%));
+`
+
+const ScoreShield = styled.div`
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  clip-path: polygon(50% 0, 93% 18%, 88% 73%, 50% 100%, 12% 73%, 7% 18%);
+  background: linear-gradient(145deg, #f8d77b 0%, #a87927 45%, #50340e 100%);
+  border: 1px solid #f9e3a1;
+  box-shadow: inset 0 0 0 2px #4e3918, 0 1px 5px #000;
+`
+
+const ScoreNumber = styled.span`
+  color: #fff;
+  font: 800 14px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 2px 2px #000, 0 0 3px #000;
+`
+
+const MetricStrip = styled.div`
+  display: flex;
+  align-items: stretch;
+  min-height: 28px;
+  overflow: hidden;
+  border: 1px solid oklch(0.82 0.04 80 / 34%);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #364750 0%, #202d35 100%);
+  box-shadow: inset 0 1px oklch(1 0 0 / 13%), 0 1px 2px #000;
+`
+
+const MetricCell = styled.div`
+  display: flex;
+  min-width: 39px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px 3px;
+  & + & { border-left: 1px solid oklch(1 0 0 / 15%); }
+`
+
+const MetricLabel = styled.span`
+  color: #c1c9ca;
+  font: 700 8px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 1px 1px #000;
+`
+
+const MetricValue = styled.span<{ $tone?: 'good' | 'bad' | 'muted' }>`
+  margin-top: 2px;
+  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ff9b72' : '#f0d47a'};
+  font: 700 11px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 1px 1px #000;
+`
 
 const Anchor = styled.div`
   position: absolute;
