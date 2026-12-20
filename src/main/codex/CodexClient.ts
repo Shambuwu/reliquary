@@ -408,6 +408,37 @@ export class CodexClient {
   }
 
   /**
+   * Cards carried by nearby winning decks that this run does not own yet.
+   * Uses the nightly run-vector index and is called only when the owned deck changes.
+   */
+  async watchlist(character: string, deck: string[], limit = 12): Promise<Array<{ id: string; name: string; score: number; reason: string }> | null> {
+    if (!character || !deck.length) return []
+    const params = new URLSearchParams({
+      character: character.toUpperCase(),
+      cards: [...new Set(deck)].join(','),
+      limit: String(Math.max(1, Math.min(20, limit)))
+    })
+    try {
+      const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
+      if (res?.available !== true || !Array.isArray(res.items)) return null
+      return res.items
+        .filter((item: any) => item?.etype === 'cards' && typeof item.id === 'string')
+        .map((item: any) => ({
+          id: item.id,
+          name: typeof item.name === 'string' ? item.name : prettify(item.id),
+          score: typeof item.share === 'number' ? Math.round(item.share * 100) :
+            typeof item.support === 'number' ? Math.round(item.support * 100) :
+            typeof item.frequency === 'number' ? Math.round(item.frequency * 100) : 0,
+          reason: 'Appears in nearby winning decks that share your current build.'
+        }))
+        .slice(0, limit)
+    } catch (e: any) {
+      this.log(`watchlist FAILED: ${e?.message ?? e}`)
+      return null
+    }
+  }
+
+  /**
    * Deck-conditioned advice for an offer set (phase 2). One POST to
    * /api/draft-advice; the model is deck-aware and not subject to the pairings
    * top-12 cap. Returns a per-offered-id map, or null on failure.
