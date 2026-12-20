@@ -29,9 +29,6 @@ export function Sts2Overlay(): JSX.Element {
   const enableDeckTracker = useSetting('enableDeckTracker')
   const enableFreeTrackerLayout = useSetting('enableFreeTrackerLayout')
   const enableAttackSummary = useSetting('enableAttackSummary')
-  const enableCardRewardStats = useSetting('enableCardRewardStats')
-  const enableShopStats = useSetting('enableShopStats')
-  const enableAncientChoiceStats = useSetting('enableAncientChoiceStats')
 
   const room = nGameState?.room ?? null
   // "Hard" obscurers always suppress every overlay (full-screen UI that genuinely
@@ -53,34 +50,14 @@ export function Sts2Overlay(): JSX.Element {
 
   const isCombat = room?.type === 'combat'
 
-  function gatedPanels(): Sts2StatPanel[] {
-    // Panels are already gated to live-visible items in the provider's reader, so
-    // only suppress them for full-screen obscuring UI — not for a missing room
-    // (a card reward can sit over a null/transitioning room and must still show).
-    if (!layout || hardObscured) return []
-    // A submenu suppresses panels EXCEPT for the shop, where the buy screen itself
-    // is the submenu the tips belong to.
-    if (subMenuOpen && layout.source !== 'merchant') return []
-    switch (layout.source) {
-      case 'cardReward':
-      case 'chooseACard':
-      case 'grid':
-        // All card-selection surfaces share the reward-stats toggle. Grid screens
-        // (removal/transform/upgrade) show global card stats only — the provider
-        // withholds deck-conditioned advice for them.
-        return enableCardRewardStats ? layout.panels : []
-      case 'merchant':
-        return enableShopStats ? layout.panels : []
-      case 'ancient':
-        return enableAncientChoiceStats ? layout.panels : []
-      case 'event':
-      case 'campfire':
-        return layout.panels
-      default:
-        return []
-    }
-  }
-  const panels = gatedPanels()
+  // Badges are part of the core choice UI, not the legacy full-hover-stat
+  // preference toggles. The reader already emits only items currently on a
+  // visible choice surface, so keep their badges alive whenever that surface is
+  // not covered by a full-screen menu. Full hover panels remain disabled below.
+  const panels =
+    !layout || hardObscured || (subMenuOpen && layout.source !== 'merchant')
+      ? []
+      : layout.panels
 
   return (
     <div className="sts2-overlay">
