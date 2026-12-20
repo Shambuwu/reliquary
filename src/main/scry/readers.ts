@@ -164,6 +164,8 @@ export interface RawPileState {
    * May be SHORT — see `deckSize`/`deckPartial` before treating it as the deck.
    */
   deck: RawCard[]
+  /** IDs of the local player's currently owned relics, read outside combat too. */
+  relics: string[]
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -206,9 +208,19 @@ export function readPileState(context: GodotContext): RawPileState | null {
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
+  let relics: string[] = []
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
+    try {
+      if (player) {
+        relics = [...player.Relics].filter(Boolean).map((relic) => relic.Id.Entry)
+      }
+    } catch {
+      // Relics are optional context. A transient relic-list read must not
+      // invalidate the owned-deck snapshot used by draft recommendations.
+      relics = []
+    }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
     // between the two shows up as a mismatch instead of passing silently.
@@ -235,7 +247,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
-    return { draw: [], discard: [], hand: [], exhaust: [], deck, deckSize, deckPartial }
+    return { draw: [], discard: [], hand: [], exhaust: [], deck, relics, deckSize, deckPartial }
   }
 
   const combatRoom = currentRoom as NCombatRoom
@@ -251,6 +263,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
     hand: cards(hand),
     exhaust: cards(exhaust),
     deck,
+    relics,
     deckSize,
     deckPartial
   }
