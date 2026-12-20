@@ -697,6 +697,8 @@ export class Sts2ScryProvider {
     }
 
     const panels: Sts2StatPanel[] = []
+    const currentWatchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
+    const watchlistIsCurrent = this.watchlistCacheHash === currentWatchlistKey
     for (const item of raw.items) {
       if (!item.id) continue
       const remainingGold =
@@ -719,9 +721,14 @@ export class Sts2ScryProvider {
         }
       }
 
+      const recommendation = item.kind === 'card' && watchlistIsCurrent
+        ? this.watchlistCache.find((candidate) => candidate.id === item.id)
+        : undefined
+
       if (!ctx || !ctx.known) {
-        // Unresolved id: honest "no data" rather than a made-up stat line.
-        panels.push({
+        // Unresolved metric id: keep the no-data detail rows, but use the live
+        // run recommendation when available so the choice still gets its score.
+        const panel: Sts2StatPanel = {
           x: item.cx,
           y: item.cy,
           w: item.w,
@@ -731,18 +738,15 @@ export class Sts2ScryProvider {
           rows: ctx?.rows ?? [],
           badge: ctx?.badge ?? null,
           remainingGold,
+          score: ctx?.score ?? null,
           known: false
-        })
+        }
+        if (recommendation) applyRecommendationScore(panel, recommendation.score)
+        panels.push(panel)
         continue
       }
 
       const deckAdvice = advice?.[item.id]
-      const currentWatchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
-      // Never let recommendations from the previous deck overwrite a fresh
-      // offer-specific score while the new watchlist request is in flight.
-      const recommendation = item.kind === 'card' && this.watchlistCacheHash === currentWatchlistKey
-        ? this.watchlistCache.find((candidate) => candidate.id === item.id)
-        : undefined
       const panel: Sts2StatPanel = {
         x: item.cx,
         y: item.cy,
