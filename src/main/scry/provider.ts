@@ -986,7 +986,7 @@ export class Sts2ScryProvider {
   private watchlistCandidateIds(): string[] {
     if (!this.cardDataBase || !this.character) return []
     const color = this.character.toLowerCase().replace(/^the_/, '')
-    const excludedRarities = new Set(['basic', 'event', 'status', 'quest', 'curse', 'ancient'])
+    const excludedRarities = new Set(['basic', 'event', 'status', 'quest', 'curse', 'ancient', 'token'])
     const excludedTypes = new Set(['status', 'quest', 'curse'])
     return Object.entries(this.cardDataBase)
       .filter(([, info]) => {
