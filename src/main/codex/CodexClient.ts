@@ -743,7 +743,7 @@ export class CodexClient {
         // A neutral/no-evidence result belongs under TOP CARDS. CARD SYNERGIES
         // requires recorded positive pairwise evidence AND a net positive lift.
         const hasPositivePair = (a?.contributions ?? []).some(
-          (entry) => entry.lift != null && entry.lift > 1.05
+          (entry) => entry.lift != null && entry.lift > 1
         )
         const isSynergy =
           hasPositivePair && synergyLift > 1.05 && score >= 50
