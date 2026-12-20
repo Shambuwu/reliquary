@@ -168,7 +168,7 @@ export interface Sts2ChoiceBadgeStats {
   runWinDelta: number | null
   winRate: number | null
   sample: number | null
-  pickLabel: 'Pick' | 'Buy' | 'Choose' | 'Upgrade'
+  pickLabel: 'Pick' | 'Buy' | 'Choose' | 'Use' | 'Upgrade'
   sampleLabel: string
 }
 
