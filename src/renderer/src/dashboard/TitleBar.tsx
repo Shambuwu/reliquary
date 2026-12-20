@@ -139,7 +139,7 @@ const Edition = styled.span`
   padding: 3px 6px;
   border: 1px solid color-mix(in oklch, var(--brand) 38%, transparent);
   border-radius: 4px;
-  font-family: var(--font-ui);
+  font-family: inherit;
   font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.12em;
