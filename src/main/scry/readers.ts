@@ -20,6 +20,7 @@ import {
   NHoverTipSet,
   NMapRoomClassName,
   NMerchantRoom,
+  NRestSiteRoom,
   NRestSiteRoomClassName,
   NRun,
   NTreasureRoomClassName,
@@ -544,6 +545,25 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           h
         })
       }
+      if (source === 'cardReward') {
+        const skip = overlay.asNCardRewardSelectionScreen().getSkipButton()
+        if (skip) {
+          const control = skip.getControl()
+          if (control.isVisible()) {
+            const pos = skip.computeGlobalPosition(screenSize)
+            const { cx, cy, w, h } = itemFraction(screenSize, control, control, pos)
+            items.push({
+              kind: 'choice',
+              id: 'SKIP',
+              isHovered: safe(() => skip._isHovered, false),
+              cx,
+              cy,
+              w,
+              h
+            })
+          }
+        }
+      }
       return { source, items }
     }
   }
@@ -611,6 +631,27 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       }
       return { source: ancient ? 'ancient' : 'event', items }
     }
+  }
+
+  if (room && safe(() => room.className, '') === NRestSiteRoomClassName) {
+    const restSite = room.cast(NRestSiteRoom)
+    const items: RawItem[] = []
+    for (const button of restSite.getOptionButtons()) {
+      const control = button.getControl()
+      if (!control.isVisible()) continue
+      const pos = button.computeGlobalPosition(screenSize)
+      const { cx, cy, w, h } = itemFraction(screenSize, control, control, pos)
+      items.push({
+        kind: 'choice',
+        id: safe(() => button.Option.OptionId, null),
+        isHovered: safe(() => button._isHovered, false),
+        cx,
+        cy,
+        w,
+        h
+      })
+    }
+    return { source: 'campfire', items }
   }
 
   return null
