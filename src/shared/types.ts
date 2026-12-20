@@ -94,6 +94,11 @@ export interface Sts2CardInfo {
    * newer than it); everything else uses the CDN icon for `color`.
    */
   energyIcon?: string
+  /** Card rules text from the current Codex catalog, when available. */
+  description?: string
+  upgradeDescription?: string
+  target?: string
+  keywords?: string[]
 }
 
 export type Sts2CardData = Record<string, Sts2CardInfo>
@@ -240,7 +245,13 @@ export interface Sts2WatchlistItem {
   score: number
   scoreType: 'synergy' | 'support'
   /** Individual card/relic contributions returned by deck-conditioned draft advice. */
-  contributions?: Array<{ name: string; lift: number | null; winRate: number | null }>
+  contributions?: Array<{
+    id: string
+    sourceType: 'card' | 'relic'
+    name: string
+    lift: number | null
+    winRate: number | null
+  }>
   /** Human-readable explanation of the recommendation source. */
   reason: string
 }
