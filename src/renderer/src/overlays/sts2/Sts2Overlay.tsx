@@ -72,6 +72,7 @@ export function Sts2Overlay(): JSX.Element {
       case 'ancient':
         return enableAncientChoiceStats ? layout.panels : []
       case 'event':
+      case 'campfire':
         return layout.panels
       default:
         return []
