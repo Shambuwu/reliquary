@@ -130,6 +130,16 @@ export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
   }
+  get Energy(): number {
+    return this.number('Energy') as number
+  }
+}
+
+/** Live combat power instance. The id and stack amount are observations only. */
+export class CombatPowerModel extends AbstractModel {
+  get Amount(): number {
+    return this.number('Amount') as number
+  }
 }
 
 export class Player extends ScryObject {
@@ -143,6 +153,9 @@ export class Player extends ScryObject {
   }
   get Character(): AbstractModel {
     return new AbstractModel(this.object('Character'))
+  }
+  get Creature(): Creature {
+    return new Creature(this.object('Creature'))
   }
   private _characterId: string | null = null
   getCharacterId(): string {
@@ -174,6 +187,21 @@ export class Player extends ScryObject {
 export class Creature extends ScryObject {
   get _currentHp(): number {
     return this.number('_currentHp') as number
+  }
+  get _maxHp(): number {
+    return this.number('_maxHp') as number
+  }
+  get _block(): number {
+    return this.number('_block') as number
+  }
+  get _powers(): List<CombatPowerModel> {
+    return new List(this.object('_powers'), CombatPowerModel)
+  }
+  get Name(): string {
+    return this.string('Name') as string
+  }
+  get ModelId(): ModelId {
+    return new ModelId(this.object('ModelId'))
   }
 }
 
