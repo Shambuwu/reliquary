@@ -1,0 +1,648 @@
+import type {
+  Sts2Card,
+  Sts2CardData,
+  Sts2CombatModifier,
+  Sts2CombatPlayerState,
+  Sts2CombatPower,
+  Sts2Enemy,
+  Sts2Intent
+} from '@shared/types'
+
+export type CombatEffect =
+  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; target: 'selectedEnemy' | 'allEnemies' }
+  | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+
+export interface CombatCardRule {
+  cardId: string
+  /** False means the card has at least one effect this simulator cannot model. */
+  supported: boolean
+  effects: CombatEffect[]
+  explanation?: string
+}
+
+/** A power is interpreted only after its id and behavior have been verified. */
+export interface CombatPowerRule {
+  id: string
+  damageDealtMultiplier?: number
+  damageReceivedMultiplier?: number
+  flatDamageReductionPerStack?: number
+  retaliationDamagePerHit?: number
+  damageDealtBonusPerStack?: number
+}
+
+export interface CombatPlanInput {
+  hand: Sts2Card[]
+  cardData: Sts2CardData | null
+  player: Sts2CombatPlayerState
+  enemies: Sts2Enemy[]
+  rules: Readonly<Record<string, CombatCardRule>>
+  powerRules: Readonly<Record<string, CombatPowerRule>>
+}
+
+export interface CombatPlanAction {
+  cardId: string
+  cardName: string
+  targetId: string | null
+  targetName: string | null
+  energyCost: number
+  explanation: string
+}
+
+export interface CombatPlanResult {
+  actions: CombatPlanAction[]
+  score: number
+  damageToEnemies: number
+  blockGained: number
+  expectedIncomingDamage: number
+  expectedDamageToPlayer: number
+  energyRemaining: number
+  killedEnemyIds: string[]
+  unsupportedCardCount: number
+  coverageWarnings: string[]
+  /** Partial means at least one relevant mechanic or live input was unavailable. */
+  coverage: 'complete' | 'partial'
+}
+
+interface SimEnemy {
+  id: string
+  name: string
+  hp: number
+  block: number
+  statuses: Sts2CombatModifier[]
+  powers: Sts2CombatModifier[]
+  intents: Sts2Intent[]
+}
+
+interface SimPlayer {
+  energy: number
+  hp: number | null
+  block: number
+  statuses: Sts2CombatModifier[]
+  powers: Sts2CombatModifier[]
+}
+
+interface SimNode {
+  player: SimPlayer
+  enemies: SimEnemy[]
+  used: number[]
+  actions: CombatPlanAction[]
+  damageToEnemies: number
+  blockGained: number
+}
+
+interface CandidateCard {
+  index: number
+  card: Sts2Card
+  rule: CombatCardRule
+  name: string
+  cost: number
+}
+
+const DEFAULT_BEAM_WIDTH = 48
+const DEFAULT_MAX_DEPTH = 8
+
+/**
+ * Deterministic, bounded search over card order and target choices.
+ *
+ * The planner deliberately accepts mechanical card rules as input. It never
+ * infers effects from display names or free-form rules text. Cards without a
+ * complete verified rule are excluded and explicitly reported.
+ */
+export function planCombat(
+  input: CombatPlanInput,
+  options: { beamWidth?: number; maxDepth?: number } = {}
+): CombatPlanResult | null {
+  if (input.player.energy == null || !Number.isFinite(input.player.energy)) return null
+  if (input.enemies.some((enemy) => enemy.currentHp == null || !Number.isFinite(enemy.currentHp))) {
+    return null
+  }
+
+  const liveEnemies = input.enemies.filter((enemy) => (enemy.currentHp ?? 0) > 0)
+  if (liveEnemies.length === 0) return null
+
+  const candidates: CandidateCard[] = []
+  let unsupportedCardCount = 0
+
+  input.hand.forEach((card, index) => {
+    const rule = input.rules[card.id]
+    if (!rule || !rule.supported || rule.effects.length === 0 || card.costsX || card.enchantment != null || card.affliction != null) {
+      unsupportedCardCount++
+      return
+    }
+
+    const rawCost = card.cost ?? card.defaultCost
+    if (rawCost == null || !Number.isFinite(rawCost) || rawCost < 0) {
+      unsupportedCardCount++
+      return
+    }
+
+    candidates.push({
+      index,
+      card,
+      rule,
+      name: input.cardData?.[card.id]?.name ?? card.id,
+      cost: rawCost
+    })
+  })
+
+  if (candidates.length === 0) return null
+
+  const initial: SimNode = {
+    player: {
+      energy: input.player.energy,
+      hp: input.player.currentHp,
+      block: input.player.block ?? 0,
+      statuses: [],
+      powers: resolvePowers(input.player.powers, input.powerRules)
+    },
+    enemies: liveEnemies.map((enemy, index) => normalizeEnemy(enemy, index, input.powerRules)),
+    used: [],
+    actions: [],
+    damageToEnemies: 0,
+    blockGained: 0
+  }
+
+  let best = initial
+  let bestScore = scoreNode(initial, input.enemies, input.player, input.powerRules)
+  let frontier: SimNode[] = [initial]
+  const beamWidth = clampInteger(options.beamWidth ?? DEFAULT_BEAM_WIDTH, 8, 160)
+  const maxDepth = clampInteger(options.maxDepth ?? DEFAULT_MAX_DEPTH, 1, 12)
+
+  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+    const expanded: Array<{ node: SimNode; score: number }> = []
+
+    for (const node of frontier) {
+      // Do not continue a sequence after retaliation has already killed the player.
+      if (node.player.hp != null && node.player.hp <= 0) continue
+      for (const candidate of candidates) {
+        if (node.used.includes(candidate.index) || candidate.cost > node.player.energy) continue
+
+        const selectedTargetEffects = candidate.rule.effects.some(
+          (effect) =>
+            (effect.type === 'damage' || effect.type === 'applyStatus') &&
+            effect.target === 'selectedEnemy'
+        )
+        const targets = selectedTargetEffects
+          ? node.enemies.filter((enemy) => enemy.hp > 0).map((enemy) => enemy.id)
+          : [null]
+
+        for (const targetId of targets) {
+          const next = applyCard(node, candidate, targetId)
+          if (!next) continue
+          const score = scoreNode(next, input.enemies, input.player, input.powerRules)
+          expanded.push({ node: next, score })
+          if (
+            score > bestScore &&
+            next.actions.length > 0 &&
+            (next.player.hp == null || next.player.hp > 0)
+          ) {
+            best = next
+            bestScore = score
+          }
+        }
+      }
+    }
+
+    if (expanded.length === 0) break
+
+    expanded.sort((a, b) => b.score - a.score)
+    const seen = new Set<string>()
+    frontier = []
+    for (const entry of expanded) {
+      const signature = stateSignature(entry.node)
+      if (seen.has(signature)) continue
+      seen.add(signature)
+      frontier.push(entry.node)
+      if (frontier.length >= beamWidth) break
+    }
+  }
+
+  if (best.actions.length === 0) return null
+
+  const coverageWarnings = collectCoverageWarnings(input, unsupportedCardCount)
+  const incoming = incomingDamage(best.enemies)
+  const hpLostToRetaliation =
+    input.player.currentHp != null && best.player.hp != null
+      ? Math.max(0, input.player.currentHp - best.player.hp)
+      : 0
+  const expectedDamageToPlayer =
+    hpLostToRetaliation + Math.max(0, incoming.damage - best.player.block)
+  const killedEnemyIds = best.enemies.filter((enemy) => enemy.hp <= 0).map((enemy) => enemy.id)
+
+  return {
+    actions: best.actions,
+    score: round(bestScore),
+    damageToEnemies: round(best.damageToEnemies),
+    blockGained: round(best.blockGained),
+    expectedIncomingDamage: round(incoming.damage),
+    expectedDamageToPlayer: round(expectedDamageToPlayer),
+    energyRemaining: round(best.player.energy),
+    killedEnemyIds,
+    unsupportedCardCount,
+    coverageWarnings,
+    coverage: coverageWarnings.length === 0 ? 'complete' : 'partial'
+  }
+}
+
+function normalizeEnemy(
+  enemy: Sts2Enemy,
+  index: number,
+  powerRules: Readonly<Record<string, CombatPowerRule>>
+): SimEnemy {
+  return {
+    id: enemy.id ?? 'enemy-' + (index + 1),
+    name: enemy.name ?? 'Enemy ' + (index + 1),
+    hp: enemy.currentHp ?? 0,
+    block: enemy.block ?? 0,
+    statuses: [],
+    powers: resolvePowers(enemy.powers, powerRules),
+    intents: enemy.intents ?? []
+  }
+}
+
+function resolvePowers(
+  powers: Sts2CombatPower[] | null | undefined,
+  rules: Readonly<Record<string, CombatPowerRule>>
+): Sts2CombatModifier[] {
+  return (powers ?? []).map((power) => {
+    const rule = rules[power.id]
+    return {
+      id: power.id,
+      amount: power.amount,
+      damageDealtMultiplier: rule?.damageDealtMultiplier,
+      damageReceivedMultiplier: rule?.damageReceivedMultiplier,
+      flatDamageReduction: (rule?.flatDamageReductionPerStack ?? 0) * Math.max(0, power.amount),
+      retaliationDamagePerHit: rule?.retaliationDamagePerHit,
+      damageDealtBonusPerStack: rule?.damageDealtBonusPerStack
+    }
+  })
+}
+
+function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | null): SimNode {
+  const next = cloneNode(node)
+  next.player.energy -= candidate.cost
+  next.used.push(candidate.index)
+
+  const descriptionParts: string[] = []
+  for (const effect of candidate.rule.effects) {
+    if (effect.type === 'damage') {
+      const targets =
+        effect.target === 'allEnemies'
+          ? next.enemies.filter((enemy) => enemy.hp > 0)
+          : next.enemies.filter((enemy) => enemy.id === targetId && enemy.hp > 0)
+      for (const enemy of targets) {
+        const effectAmount = effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+        const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1)
+        if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
+      }
+    } else if (effect.type === 'block') {
+      const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      next.player.block += amount
+      next.blockGained += amount
+      if (amount > 0) descriptionParts.push('gain ' + amount + ' Block')
+    } else if (effect.type === 'gainEnergy') {
+      const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      next.player.energy += amount
+      if (amount > 0) descriptionParts.push('gain ' + amount + ' Energy')
+    } else if (effect.type === 'applyStatus') {
+      if (effect.target === 'player') {
+        next.player.statuses = addAppliedModifier(
+          next.player.statuses,
+          next.player.powers,
+          {
+            ...effect.status,
+            amount: effect.status.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+          }
+        )
+        descriptionParts.push('apply ' + effect.status.id + ' to player')
+      } else {
+        const targets =
+          effect.target === 'allEnemies'
+            ? next.enemies.filter((enemy) => enemy.hp > 0)
+            : next.enemies.filter((enemy) => enemy.id === targetId && enemy.hp > 0)
+        for (const enemy of targets) {
+          enemy.statuses = addAppliedModifier(
+            enemy.statuses,
+            enemy.powers,
+            {
+              ...effect.status,
+              amount: effect.status.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+            }
+          )
+          descriptionParts.push('apply ' + effect.status.id + ' to ' + enemy.name)
+        }
+      }
+    }
+  }
+
+  const explanation =
+    descriptionParts.length > 0
+      ? descriptionParts.join('; ')
+      : candidate.rule.explanation ?? 'Play ' + candidate.name
+
+  next.actions.push({
+    cardId: candidate.card.id,
+    cardName: candidate.name,
+    targetId,
+    targetName: targetId ? next.enemies.find((enemy) => enemy.id === targetId)?.name ?? null : null,
+    energyCost: candidate.cost,
+    explanation
+  })
+  return next
+}
+
+function damageEnemy(node: SimNode, enemy: SimEnemy, baseAmount: number, hits: number): number {
+  const safeHits = Math.max(1, Math.min(20, Math.floor(hits)))
+  const playerModifiers = [...node.player.statuses, ...node.player.powers]
+  const enemyModifiers = [...enemy.statuses, ...enemy.powers]
+  const dealtMultiplier = combinedMultiplier(playerModifiers, 'damageDealtMultiplier')
+  const receivedMultiplier = combinedMultiplier(enemyModifiers, 'damageReceivedMultiplier')
+  const damageBonus = combinedDamageBonus(playerModifiers)
+  const reduction = combinedReduction(enemyModifiers)
+  let totalHpDamage = 0
+
+  for (let hit = 0; hit < safeHits && enemy.hp > 0; hit++) {
+    const raw = Math.max(0, Math.floor((baseAmount + damageBonus) * dealtMultiplier * receivedMultiplier - reduction))
+    const absorbed = Math.min(enemy.block, raw)
+    enemy.block -= absorbed
+    const hpDamage = Math.min(enemy.hp, Math.max(0, raw - absorbed))
+    enemy.hp -= hpDamage
+    totalHpDamage += hpDamage
+
+    const retaliation = combinedRetaliation(enemyModifiers)
+    if (retaliation > 0) damagePlayer(node.player, retaliation)
+  }
+
+  node.damageToEnemies += totalHpDamage
+  return totalHpDamage
+}
+
+function damagePlayer(player: SimPlayer, amount: number): void {
+  const safeAmount = Math.max(0, amount)
+  const absorbed = Math.min(player.block, safeAmount)
+  player.block -= absorbed
+  if (player.hp != null) player.hp = Math.max(0, player.hp - (safeAmount - absorbed))
+}
+
+function incomingDamage(enemies: SimEnemy[]): { damage: number; unknownIntents: string[] } {
+  let total = 0
+  const unknownIntents: string[] = []
+  for (const enemy of enemies) {
+    if (enemy.hp <= 0) continue
+    for (const intent of enemy.intents) {
+      // StS2's AttackIntent.GetSingleDamage already calls Hook.ModifyDamage
+      // for the local player. The value label is the game-calculated value,
+      // so applying Strength/Weak/Vulnerable again here would double-count it.
+      const amount = parseAttackIntent(intent)
+      if (amount == null) {
+        if (intent.type.toLowerCase().includes('attack')) unknownIntents.push(intent.type)
+        continue
+      }
+      total += amount
+    }
+  }
+  return { damage: total, unknownIntents: [...new Set(unknownIntents)] }
+}
+
+function scoreNode(
+  node: SimNode,
+  originalEnemies: Sts2Enemy[],
+  originalPlayer: Sts2CombatPlayerState,
+  powerRules: Readonly<Record<string, CombatPowerRule>>
+): number {
+  const incoming = incomingDamage(node.enemies)
+  const hpLostToRetaliation =
+    originalPlayer.currentHp != null && node.player.hp != null
+      ? Math.max(0, originalPlayer.currentHp - node.player.hp)
+      : 0
+  const expectedDamageToPlayer =
+    hpLostToRetaliation + Math.max(0, incoming.damage - node.player.block)
+  const projectedHp = node.player.hp == null
+    ? null
+    : node.player.hp - Math.max(0, incoming.damage - node.player.block)
+  const initialThreat = new Map<string, number>()
+
+  originalEnemies.forEach((enemy, index) => {
+    const normalized = normalizeEnemy(enemy, index, powerRules)
+    initialThreat.set(
+      normalized.id,
+      incomingDamage([normalized]).damage
+    )
+  })
+
+  let killBonus = 0
+  for (const enemy of node.enemies) {
+    if (enemy.hp <= 0) killBonus += 65 + (initialThreat.get(enemy.id) ?? 0) * 1.8
+  }
+
+  const usefulBlock = Math.min(node.player.block, incoming.damage)
+  const survivalPenalty = expectedDamageToPlayer * 2.8
+  const lethalPenalty = projectedHp != null && projectedHp <= 0 ? 500 : 0
+  const statusValue = scoreStatuses(node)
+  const energyValue = Math.min(6, node.player.energy) * 0.12
+
+  return (
+    node.damageToEnemies * 1.15 +
+    killBonus +
+    usefulBlock * 1.6 -
+    survivalPenalty -
+    lethalPenalty +
+    statusValue +
+    energyValue
+  )
+}
+
+function scoreStatuses(node: SimNode): number {
+  let value = 0
+  for (const enemy of node.enemies) {
+    if (enemy.hp <= 0) continue
+    const threat = incomingDamage([enemy]).damage
+    for (const status of enemy.statuses) {
+      const received = status.damageReceivedMultiplier ?? 1
+      const dealt = status.damageDealtMultiplier ?? 1
+      // Counter stacks are duration, not a repeated damage multiplier. Score the
+      // immediate modifier once rather than pretending 3 Vulnerable stacks mean
+      // 3 x 50% damage.
+      if (received > 1) value += Math.min(18, (received - 1) * 12)
+      if (dealt < 1) value += Math.min(24, (1 - dealt) * threat * 0.8)
+    }
+  }
+  for (const status of node.player.statuses) {
+    const dealt = status.damageDealtMultiplier ?? 1
+    if (dealt > 1) value += Math.min(14, (dealt - 1) * 10 * Math.max(1, status.amount))
+  }
+  return value
+}
+
+function collectCoverageWarnings(input: CombatPlanInput, unsupportedCardCount: number): string[] {
+  const warnings: string[] = []
+  if (input.player.currentHp == null) warnings.push('Player HP is not available.')
+  if (input.player.block == null) warnings.push('Player Block is not available.')
+  if (input.player.powers == null) warnings.push('Player powers could not be read.')
+
+  const noteUnknownPowers = (powers: Sts2CombatPower[] | null | undefined, owner: string): void => {
+    if (powers == null) return
+    for (const power of powers) {
+      if (!input.powerRules[power.id]) {
+        warnings.push(owner + ' has an unmodelled power: ' + power.id + '.')
+      }
+    }
+  }
+  noteUnknownPowers(input.player.powers, 'Player')
+
+  for (const [index, enemy] of input.enemies.entries()) {
+    const label = enemy.name ?? 'Enemy ' + (index + 1)
+    if (enemy.currentHp == null) warnings.push(label + ' HP is not available.')
+    if (enemy.block == null) warnings.push(label + ' Block is not available.')
+    if (enemy.powers == null) warnings.push(label + ' powers could not be read.')
+    noteUnknownPowers(enemy.powers, label)
+  }
+
+  const normalizedEnemies = input.enemies
+    .filter((enemy) => enemy.currentHp != null && enemy.currentHp > 0)
+    .map((enemy, index) => normalizeEnemy(enemy, index, input.powerRules))
+  const unknownIntents = incomingDamage(normalizedEnemies).unknownIntents
+  for (const intent of unknownIntents) warnings.push('Unsupported enemy attack intent: ' + intent)
+
+  if (unsupportedCardCount > 0) {
+    warnings.push(unsupportedCardCount + ' card(s) in hand do not have a complete verified effect rule.')
+  }
+  warnings.push('Relic triggers and unregistered card hooks are not simulated.')
+  return [...new Set(warnings)]
+}
+
+function parseAttackIntent(intent: Sts2Intent): number | null {
+  const type = intent.type
+  const isSingle = type.endsWith('SingleAttackIntent') || type.endsWith('DeathBlowIntent')
+  const isMulti = type.endsWith('MultiAttackIntent')
+  if (!isSingle && !isMulti) return null
+
+  const label = (intent.valueLabel ?? '').replace(/\[[^\]]+\]/g, '').trim()
+  if (isMulti) {
+    const match = /^(-?\d+(?:\.\d+)?)\s*[x×]\s*(\d+)$/.exec(label)
+    if (!match) return null
+    return Math.max(0, Number(match[1])) * Math.max(0, Number(match[2]))
+  }
+  const single = /^-?\d+(?:\.\d+)?$/.exec(label)
+  return single ? Math.max(0, Number(label)) : null
+}
+
+function combinedMultiplier(
+  modifiers: Sts2CombatModifier[],
+  field: 'damageDealtMultiplier' | 'damageReceivedMultiplier'
+): number {
+  return modifiers.reduce((result, modifier) => {
+    const value = modifier[field]
+    return value != null && Number.isFinite(value) ? result * Math.max(0, value) : result
+  }, 1)
+}
+
+function combinedDamageBonus(modifiers: Sts2CombatModifier[]): number {
+  return modifiers.reduce(
+    (total, modifier) =>
+      total + (modifier.damageDealtBonusPerStack ?? 0) * modifier.amount,
+    0
+  )
+}
+
+function combinedReduction(modifiers: Sts2CombatModifier[]): number {
+  return modifiers.reduce(
+    (total, modifier) =>
+      total + (modifier.flatDamageReduction != null && Number.isFinite(modifier.flatDamageReduction)
+        ? Math.max(0, modifier.flatDamageReduction)
+        : 0),
+    0
+  )
+}
+
+function combinedRetaliation(modifiers: Sts2CombatModifier[]): number {
+  return modifiers.reduce(
+    (total, modifier) =>
+      total + (modifier.retaliationDamagePerHit != null && Number.isFinite(modifier.retaliationDamagePerHit)
+        ? Math.max(0, modifier.retaliationDamagePerHit)
+        : 0),
+    0
+  )
+}
+
+function addAppliedModifier(
+  statuses: Sts2CombatModifier[],
+  powers: Sts2CombatModifier[],
+  incoming: Sts2CombatModifier
+): Sts2CombatModifier[] {
+  const existingPower = powers.find((power) => power.id === incoming.id)
+  if (existingPower) {
+    existingPower.amount += incoming.amount
+    return statuses
+  }
+  return addStatus(statuses, incoming)
+}
+
+function addStatus(
+  current: Sts2CombatModifier[],
+  incoming: Sts2CombatModifier
+): Sts2CombatModifier[] {
+  const existing = current.find((status) => status.id === incoming.id)
+  if (!existing) return [...current, { ...incoming }]
+  return current.map((status) =>
+    status.id === incoming.id
+      ? { ...status, ...incoming, amount: status.amount + incoming.amount }
+      : status
+  )
+}
+
+function cloneModifiers(modifiers: Sts2CombatModifier[]): Sts2CombatModifier[] {
+  return modifiers.map((modifier) => ({ ...modifier }))
+}
+
+function cloneNode(node: SimNode): SimNode {
+  return {
+    player: {
+      ...node.player,
+      statuses: cloneModifiers(node.player.statuses),
+      powers: cloneModifiers(node.player.powers)
+    },
+    enemies: node.enemies.map((enemy) => ({
+      ...enemy,
+      statuses: cloneModifiers(enemy.statuses),
+      powers: cloneModifiers(enemy.powers),
+      intents: enemy.intents.map((intent) => ({ ...intent }))
+    })),
+    used: [...node.used],
+    actions: [...node.actions],
+    damageToEnemies: node.damageToEnemies,
+    blockGained: node.blockGained
+  }
+}
+
+function stateSignature(node: SimNode): string {
+  return [
+    node.used.slice().sort((a, b) => a - b).join(','),
+    node.player.energy.toFixed(2),
+    String(node.player.hp),
+    node.player.block.toFixed(2),
+    node.player.statuses.map((status) => status.id + ':' + status.amount).join(','),
+    node.player.powers.map((power) => power.id + ':' + power.amount).join(','),
+    node.enemies
+      .map((enemy) =>
+        [
+          enemy.id,
+          enemy.hp.toFixed(2),
+          enemy.block.toFixed(2),
+          enemy.statuses.map((status) => status.id + ':' + status.amount).join(','),
+          enemy.powers.map((power) => power.id + ':' + power.amount).join(',')
+        ].join('/')
+      )
+      .join(';')
+  ].join('|')
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.floor(value)))
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100
+}
