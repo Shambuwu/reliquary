@@ -468,6 +468,8 @@ export interface RawVisibleItems {
    */
   source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire'
   items: RawItem[]
+  /** Current gold, attached only to merchant screens. */
+  gold?: number | null
 }
 
 /**
@@ -613,7 +615,8 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       const { cx, cy, w, h } = itemFraction(screenSize, control, slot._hitbox.getControl(), pos)
       items.push({ kind: 'potion', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
     }
-    return { source: 'merchant', items }
+    const gold = safe(() => findLocalPlayer(context, run)?.Gold ?? null, null)
+    return { source: 'merchant', items, gold }
   }
 
   // 3) Ancient and normal event choices.
