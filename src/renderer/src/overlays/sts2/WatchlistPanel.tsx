@@ -541,10 +541,6 @@ const Score = styled.span<{ $score: number }>`
   font: 700 11px 'Cascadia Code', monospace;
   text-shadow: 0 1px 2px #000;
 `
-const DetailScore = styled.span<{ $score: number }>`
-  color: ${(p) => scoreTone(p.$score)};
-  font: 700 10px 'Cascadia Code', monospace;
-`
 
 const DetailRail = styled.div`
   display: flex;
