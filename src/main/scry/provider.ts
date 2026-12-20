@@ -202,6 +202,8 @@ export class Sts2ScryProvider {
   private lastDeckShape = ''
   private deckHash = ''
   private watchlistCache: Sts2WatchlistItem[] = []
+  /** Deck/relic snapshot the displayed recommendations were calculated from. */
+  private watchlistCacheHash = ''
   private watchlistInFlight = false
   private watchlistRequestedHash = ''
   private character = ''
@@ -735,7 +737,10 @@ export class Sts2ScryProvider {
       }
 
       const deckAdvice = advice?.[item.id]
-      const recommendation = item.kind === 'card'
+      const currentWatchlistKey = `${this.character}|${this.deckHash}|${this.relicHash}`
+      // Never let recommendations from the previous deck overwrite a fresh
+      // offer-specific score while the new watchlist request is in flight.
+      const recommendation = item.kind === 'card' && this.watchlistCacheHash === currentWatchlistKey
         ? this.watchlistCache.find((candidate) => candidate.id === item.id)
         : undefined
       const panel: Sts2StatPanel = {
@@ -952,11 +957,14 @@ export class Sts2ScryProvider {
           return
         }
         this.watchlistCache = items ?? []
+        this.watchlistCacheHash = requestedHash
         this.lastLayout = ''
         this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} cards`)
       }).catch((err) => {
         if (requestedHash !== this.watchlistRequestedHash) return
         this.watchlistInFlight = false
+        this.watchlistCache = []
+        this.watchlistCacheHash = requestedHash
         console.warn('[codex-provider] watchlist failed', err)
         this.lastLayout = ''
       })
@@ -978,6 +986,7 @@ export class Sts2ScryProvider {
     this.deckHash = ''
     this.lastLoggedDeckHash = ''
     this.watchlistCache = []
+    this.watchlistCacheHash = ''
     this.watchlistRequestedHash = ''
     this.watchlistInFlight = false
     this.adviceCache.clear()
