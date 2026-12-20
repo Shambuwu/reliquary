@@ -54,6 +54,11 @@ const SETTINGS: { key: keyof Sts2Settings; label: string; desc: string }[] = [
     desc: 'Total damage the enemies are about to deal you next turn.'
   },
   {
+    key: 'enableCombatAdvisor',
+    label: 'Combat advisor',
+    desc: 'A collapsible card-sequence planner. It only recommends plays supported by verified card and combat rules.'
+  },
+  {
     key: 'enableCardRewardStats',
     label: 'Card reward stats',
     desc: 'Win rates and how well each card fits your current deck.'
