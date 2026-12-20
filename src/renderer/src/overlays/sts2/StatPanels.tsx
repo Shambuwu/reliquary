@@ -18,16 +18,18 @@ import { TIER_COLORS } from '../../codex/tiers'
 export function StatPanels({
   panels,
   gameTips,
-  shopGold
+  shopGold,
+  showHoverPanels = true
 }: {
   panels: Sts2StatPanel[]
   gameTips?: Sts2LayoutState['gameTips']
   shopGold?: number | null
+  showHoverPanels?: boolean
 }): JSX.Element {
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
   // one panel is on screen at a time instead of every item's tip overlapping.
-  const visible = panels.filter((p) => p.isHovered)
+  const visible = showHoverPanels ? panels.filter((p) => p.isHovered) : []
   const obstacles = gameTips ? [...gameTips.text, ...gameTips.card] : []
   return (
     <>
@@ -57,18 +59,22 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!stats) return null
   const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
-  const left = Math.max(0, (panel.x - panel.w / 2) * 100)
-  const top = Math.min(99, (panel.y + panel.h / 2) * 100)
+  // Centre the badge under its option instead of pinning its left edge to the
+  // option and shifting it again. Keep the centre inside the viewport for edge
+  // choices on Ancient/event layouts.
+  const left = Math.max(8, Math.min(92, panel.x * 100))
+  const top = Math.min(90, (panel.y + panel.h / 2) * 100)
+  const heat = heatFor(stats.score)
   return (
     <BadgeAnchor
       style={{ left: `${left}%`, top: `${top}%` }}
       aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
       title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
-      <ScoreShield>
+      <ScoreShield $heat={heat}>
         <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
       </ScoreShield>
-      <MetricStrip>
+      <MetricStrip $heat={heat}>
         <MetricCell>
           <MetricLabel>{stats.pickLabel}</MetricLabel>
           <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
@@ -84,6 +90,57 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
       </MetricStrip>
     </BadgeAnchor>
   )
+}
+
+type BadgeHeat = 'muted' | 'dull' | 'warm' | 'hot' | 'fire'
+
+const BADGE_HEAT: Record<
+  BadgeHeat,
+  { shield: string; border: string; glow: string; strip: string; stripBorder: string }
+> = {
+  muted: {
+    shield: 'linear-gradient(145deg, #aaa79e 0%, #69655f 48%, #353230 100%)',
+    border: '#c4beb0',
+    glow: '0 1px 4px #000',
+    strip: 'linear-gradient(180deg, #45484a 0%, #292d30 100%)',
+    stripBorder: 'rgba(190, 185, 174, 0.24)'
+  },
+  dull: {
+    shield: 'linear-gradient(145deg, #b29b6b 0%, #79613b 48%, #40301e 100%)',
+    border: '#d0b77d',
+    glow: '0 1px 5px rgba(151, 111, 48, 0.18)',
+    strip: 'linear-gradient(180deg, #51473a 0%, #2d2b2a 100%)',
+    stripBorder: 'rgba(208, 183, 125, 0.3)'
+  },
+  warm: {
+    shield: 'linear-gradient(145deg, #ffe18a 0%, #ce8d2d 48%, #67400f 100%)',
+    border: '#ffe6a3',
+    glow: '0 0 7px rgba(245, 174, 58, 0.25), 0 1px 5px #000',
+    strip: 'linear-gradient(180deg, #625039 0%, #302a26 100%)',
+    stripBorder: 'rgba(255, 204, 112, 0.36)'
+  },
+  hot: {
+    shield: 'linear-gradient(145deg, #fff0a0 0%, #ff942e 42%, #a6380e 100%)',
+    border: '#ffd08a',
+    glow: '0 0 10px rgba(255, 116, 28, 0.44), 0 1px 5px #000',
+    strip: 'linear-gradient(180deg, #69412f 0%, #382522 100%)',
+    stripBorder: 'rgba(255, 153, 77, 0.48)'
+  },
+  fire: {
+    shield: 'linear-gradient(145deg, #fff8c2 0%, #ff9a28 30%, #ef3e12 67%, #70170b 100%)',
+    border: '#fff0b0',
+    glow: '0 0 5px rgba(255, 232, 139, 0.72), 0 0 15px rgba(255, 75, 16, 0.72), 0 1px 5px #000',
+    strip: 'linear-gradient(180deg, #793c29 0%, #3b211d 100%)',
+    stripBorder: 'rgba(255, 170, 104, 0.62)'
+  }
+}
+
+function heatFor(score: number | null): BadgeHeat {
+  if (score == null || score < 20) return 'muted'
+  if (score < 35) return 'dull'
+  if (score < 50) return 'warm'
+  if (score < 70) return 'hot'
+  return 'fire'
 }
 
 function formatPercent(value: number | null): string {
@@ -444,23 +501,23 @@ const BadgeAnchor = styled.div`
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 5px;
-  transform: translate(-12px, -50%);
+  gap: 4px;
+  transform: translate(-50%, 8px);
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 55%));
 `
 
-const ScoreShield = styled.div`
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+const ScoreShield = styled.div<{ $heat: BadgeHeat }>`
+  width: 31px;
+  height: 31px;
+  flex: 0 0 31px;
   display: grid;
   place-items: center;
   clip-path: polygon(50% 0, 93% 18%, 88% 73%, 50% 100%, 12% 73%, 7% 18%);
-  background: linear-gradient(145deg, #f8d77b 0%, #a87927 45%, #50340e 100%);
-  border: 1px solid #f9e3a1;
-  box-shadow: inset 0 0 0 2px #4e3918, 0 1px 5px #000;
+  background: ${(p) => BADGE_HEAT[p.$heat].shield};
+  border: 1px solid ${(p) => BADGE_HEAT[p.$heat].border};
+  box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), ${(p) => BADGE_HEAT[p.$heat].glow};
 `
 
 const ScoreNumber = styled.span`
@@ -469,24 +526,24 @@ const ScoreNumber = styled.span`
   text-shadow: 1px 2px 2px #000, 0 0 3px #000;
 `
 
-const MetricStrip = styled.div`
+const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
   display: flex;
   align-items: stretch;
-  min-height: 28px;
+  min-height: 26px;
   overflow: hidden;
-  border: 1px solid oklch(0.82 0.04 80 / 34%);
+  border: 1px solid ${(p) => BADGE_HEAT[p.$heat].stripBorder};
   border-radius: 6px;
-  background: linear-gradient(180deg, #364750 0%, #202d35 100%);
+  background: ${(p) => BADGE_HEAT[p.$heat].strip};
   box-shadow: inset 0 1px oklch(1 0 0 / 13%), 0 1px 2px #000;
 `
 
 const MetricCell = styled.div`
   display: flex;
-  min-width: 39px;
+  min-width: 37px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2px 6px 3px;
+  padding: 2px 5px 3px;
   & + & { border-left: 1px solid oklch(1 0 0 / 15%); }
 `
 
