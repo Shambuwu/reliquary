@@ -133,7 +133,7 @@ export function Sts2Overlay(): JSX.Element {
       <ErrorBoundary name="StatPanels">
         {/* The game's own tooltip rects, so a panel steps aside instead of
             covering the explanation the player hovered for. */}
-        <StatPanels panels={panels} gameTips={layout?.gameTips} shopGold={layout?.source === 'merchant' ? layout.shopGold : null} />
+        <StatPanels panels={panels} gameTips={layout?.gameTips} shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null} />
       </ErrorBoundary>
     </div>
   )
