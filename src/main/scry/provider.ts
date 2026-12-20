@@ -189,7 +189,7 @@ export class Sts2ScryProvider {
   private deckSnapshot: string[] = []
   /** Complete owned-deck snapshot of cards that have not been upgraded yet. */
   private upgradeableDeckSnapshot: string[] = []
-  private relicSnapshot: string[] =
+  private relicSnapshot: string[] = []
   private relicHash = ''
   /** Last reported reason advice was skipped, so it reports on change only. */
   private lastAdviceSkip = ''
