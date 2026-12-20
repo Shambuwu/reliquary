@@ -76,9 +76,14 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
       aria-label={`${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`}
       title={`Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act — · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`}
     >
-      <ScoreShield $heat={heat}>
-        <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
-      </ScoreShield>
+      <BadgeEmblem $heat={heat}>
+        {heat === 'hot' || heat === 'fire' ? <ShieldFlame $heat={heat} /> : null}
+        <ScoreShield $heat={heat}>
+          <ShieldInset>
+            <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
+          </ShieldInset>
+        </ScoreShield>
+      </BadgeEmblem>
       <MetricStrip $heat={heat}>
         <MetricCell>
           <MetricLabel>{stats.pickLabel}</MetricLabel>
@@ -104,39 +109,39 @@ const BADGE_HEAT: Record<
   { shield: string; border: string; glow: string; strip: string; stripBorder: string }
 > = {
   muted: {
-    shield: 'linear-gradient(145deg, #aaa79e 0%, #69655f 48%, #353230 100%)',
-    border: '#c4beb0',
-    glow: '0 1px 4px #000',
-    strip: 'linear-gradient(180deg, #45484a 0%, #292d30 100%)',
-    stripBorder: 'rgba(190, 185, 174, 0.24)'
+    shield: 'linear-gradient(145deg, #d6d9d8 0%, #777d82 42%, #303943 100%)',
+    border: '#e3e5e3',
+    glow: '0 1px 5px rgba(0, 0, 0, 0.9)',
+    strip: 'linear-gradient(180deg, #3b4249 0%, #1c2229 100%)',
+    stripBorder: 'rgba(196, 206, 211, 0.32)'
   },
   dull: {
-    shield: 'linear-gradient(145deg, #b29b6b 0%, #79613b 48%, #40301e 100%)',
-    border: '#d0b77d',
-    glow: '0 1px 5px rgba(151, 111, 48, 0.18)',
-    strip: 'linear-gradient(180deg, #51473a 0%, #2d2b2a 100%)',
-    stripBorder: 'rgba(208, 183, 125, 0.3)'
+    shield: 'linear-gradient(145deg, #dfc58a 0%, #87643a 45%, #34261e 100%)',
+    border: '#f0d69b',
+    glow: '0 0 6px rgba(176, 128, 58, 0.3), 0 1px 5px #000',
+    strip: 'linear-gradient(180deg, #514332 0%, #241d1c 100%)',
+    stripBorder: 'rgba(232, 190, 117, 0.34)'
   },
   warm: {
-    shield: 'linear-gradient(145deg, #ffe18a 0%, #ce8d2d 48%, #67400f 100%)',
-    border: '#ffe6a3',
-    glow: '0 0 7px rgba(245, 174, 58, 0.25), 0 1px 5px #000',
-    strip: 'linear-gradient(180deg, #625039 0%, #302a26 100%)',
-    stripBorder: 'rgba(255, 204, 112, 0.36)'
+    shield: 'linear-gradient(145deg, #fff2aa 0%, #e6a438 40%, #71300f 100%)',
+    border: '#fff0b6',
+    glow: '0 0 8px rgba(255, 182, 63, 0.38), 0 1px 5px #000',
+    strip: 'linear-gradient(180deg, #65452a 0%, #2d211b 100%)',
+    stripBorder: 'rgba(255, 208, 112, 0.48)'
   },
   hot: {
-    shield: 'linear-gradient(145deg, #fff0a0 0%, #ff942e 42%, #a6380e 100%)',
-    border: '#ffd08a',
-    glow: '0 0 10px rgba(255, 116, 28, 0.44), 0 1px 5px #000',
-    strip: 'linear-gradient(180deg, #69412f 0%, #382522 100%)',
-    stripBorder: 'rgba(255, 153, 77, 0.48)'
+    shield: 'linear-gradient(145deg, #fff8be 0%, #ffad30 27%, #ef4b16 68%, #681409 100%)',
+    border: '#fff0b0',
+    glow: '0 0 8px rgba(255, 211, 100, 0.78), 0 0 17px rgba(255, 78, 20, 0.7), 0 1px 6px #000',
+    strip: 'linear-gradient(180deg, #743821 0%, #351b19 100%)',
+    stripBorder: 'rgba(255, 150, 83, 0.58)'
   },
   fire: {
-    shield: 'linear-gradient(145deg, #fff8c2 0%, #ff9a28 30%, #ef3e12 67%, #70170b 100%)',
-    border: '#fff0b0',
-    glow: '0 0 5px rgba(255, 232, 139, 0.72), 0 0 15px rgba(255, 75, 16, 0.72), 0 1px 5px #000',
-    strip: 'linear-gradient(180deg, #793c29 0%, #3b211d 100%)',
-    stripBorder: 'rgba(255, 170, 104, 0.62)'
+    shield: 'linear-gradient(145deg, #fffbd0 0%, #ffd34b 18%, #ff7621 42%, #e52c0d 72%, #510b08 100%)',
+    border: '#fff5c3',
+    glow: '0 0 7px rgba(255, 238, 166, 0.95), 0 0 18px rgba(255, 101, 22, 0.9), 0 0 29px rgba(198, 29, 7, 0.55), 0 1px 6px #000',
+    strip: 'linear-gradient(180deg, #85321f 0%, #3c1514 100%)',
+    stripBorder: 'rgba(255, 177, 115, 0.72)'
   }
 }
 
@@ -144,7 +149,7 @@ function heatFor(score: number | null): BadgeHeat {
   if (score == null || score < 20) return 'muted'
   if (score < 35) return 'dull'
   if (score < 50) return 'warm'
-  if (score < 70) return 'hot'
+  if (score < 65) return 'hot'
   return 'fire'
 }
 
@@ -523,47 +528,116 @@ const firePulse = keyframes`
   }
 `
 
+const flameFlicker = keyframes`
+  0%, 100% { transform: translateY(1px) scale(0.98) rotate(-1deg); filter: brightness(0.96); }
+  50% { transform: translateY(-2px) scale(1.05) rotate(1deg); filter: brightness(1.2); }
+`
+
 const BadgeAnchor = styled.div`
   position: absolute;
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   transform: translate(-50%, 8px);
   animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   pointer-events: none;
   user-select: none;
-  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 55%));
+  filter: drop-shadow(2px 3px 2px oklch(0 0 0 / 62%));
+`
+
+const BadgeEmblem = styled.span<{ $heat: BadgeHeat }>`
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.95));
+`
+
+const ShieldFlame = styled.span<{ $heat: BadgeHeat }>`
+  position: absolute;
+  z-index: 0;
+  top: -7px;
+  left: -5px;
+  width: 50px;
+  height: 54px;
+  opacity: ${(p) => p.$heat === 'fire' ? 1 : 0.78};
+  clip-path: polygon(
+    50% 0, 59% 17%, 76% 5%, 74% 25%, 97% 16%, 86% 41%,
+    100% 52%, 85% 65%, 76% 86%, 50% 100%, 24% 86%, 15% 65%,
+    0 52%, 14% 41%, 3% 16%, 26% 25%, 24% 5%, 41% 17%
+  );
+  background: ${(p) => p.$heat === 'fire'
+    ? 'linear-gradient(180deg, #fff8c5 0%, #ffd23f 24%, #ff6a1a 56%, #c91e0b 100%)'
+    : 'linear-gradient(180deg, #ffe69a 0%, #ff9c27 38%, #dc3211 100%)'};
+  filter: drop-shadow(0 0 5px rgba(255, 106, 24, 0.9));
+  animation: ${flameFlicker} 1.65s ease-in-out infinite;
 `
 
 const ScoreShield = styled.div<{ $heat: BadgeHeat }>`
-  width: 31px;
-  height: 31px;
-  flex: 0 0 31px;
+  position: relative;
+  z-index: 1;
+  width: 36px;
+  height: 42px;
+  flex: 0 0 36px;
   display: grid;
   place-items: center;
-  clip-path: polygon(50% 0, 93% 18%, 88% 73%, 50% 100%, 12% 73%, 7% 18%);
+  clip-path: polygon(50% 0, 88% 11%, 100% 24%, 91% 70%, 50% 100%, 9% 70%, 0 24%, 12% 11%);
   background: ${(p) => BADGE_HEAT[p.$heat].shield};
   border: 1px solid ${(p) => BADGE_HEAT[p.$heat].border};
-  box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.65), ${(p) => BADGE_HEAT[p.$heat].glow};
-  animation: ${(p) => p.$heat === 'fire' ? `${firePulse} 2.8s ease-in-out infinite` : 'none'};
+  box-shadow: inset 0 0 0 1px rgba(20, 13, 8, 0.85), ${(p) => BADGE_HEAT[p.$heat].glow};
+  filter: drop-shadow(0 0 2px ${(p) => BADGE_HEAT[p.$heat].border});
+  animation: ${(p) => p.$heat === 'fire' ? `${firePulse} 2.5s ease-in-out infinite` : p.$heat === 'hot' ? `${firePulse} 3.4s ease-in-out infinite` : 'none'};
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    clip-path: polygon(50% 0, 88% 11%, 100% 24%, 91% 70%, 50% 100%, 9% 70%, 0 24%, 12% 11%);
+    background: linear-gradient(155deg, rgba(255,255,255,0.42), transparent 28%, rgba(0,0,0,0.4) 78%);
+    pointer-events: none;
+  }
+`
+
+const ShieldInset = styled.span`
+  position: absolute;
+  inset: 4px;
+  display: grid;
+  place-items: center;
+  clip-path: polygon(50% 0, 87% 12%, 96% 25%, 87% 69%, 50% 95%, 13% 69%, 4% 25%, 13% 12%);
+  background: linear-gradient(155deg, rgba(39, 19, 17, 0.58), rgba(17, 13, 19, 0.88));
+  box-shadow: inset 0 1px 3px rgba(255, 224, 146, 0.52);
 `
 
 const ScoreNumber = styled.span`
+  position: relative;
+  z-index: 2;
   color: #fff;
-  font: 800 14px/1 'Kreon', Georgia, serif;
-  text-shadow: 1px 2px 2px #000, 0 0 3px #000;
+  font: 800 15px/1 'Kreon', Georgia, serif;
+  text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 230, 160, 0.28);
 `
 
 const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
+  position: relative;
   display: flex;
   align-items: stretch;
-  min-height: 26px;
+  min-height: 27px;
   overflow: hidden;
   border: 1px solid ${(p) => BADGE_HEAT[p.$heat].stripBorder};
   border-radius: 6px;
   background: ${(p) => BADGE_HEAT[p.$heat].strip};
-  box-shadow: inset 0 1px oklch(1 0 0 / 13%), 0 1px 2px #000;
+  box-shadow: inset 0 1px oklch(1 0 0 / 16%), 0 2px 4px rgba(0,0,0,0.65), ${(p) => p.$heat === 'fire' ? '0 0 8px rgba(255, 74, 20, 0.38)' : 'none'};
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: rgba(255, 245, 205, 0.3);
+  }
 `
 
 const MetricCell = styled.div`
