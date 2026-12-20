@@ -69,6 +69,8 @@ interface MetricRow {
   lift_n: number
   offered: number
   picked: number
+  used: number | null
+  use_rate: number | null
   picks: number
 }
 
@@ -236,6 +238,8 @@ export class CodexClient {
             lift_n: Number.isFinite(row.lift_n) ? row.lift_n : 0,
             offered: Number.isFinite(row.offered) ? row.offered : 0,
             picked: Number.isFinite(row.picked) ? row.picked : 0,
+            used: numOrNull(row.used),
+            use_rate: numOrNull(row.use_rate),
             picks: row.picks
           }
           // The TRAP z-scores compare an item against the population it was
@@ -320,7 +324,7 @@ export class CodexClient {
    * cards, relics and potions are all primed with metrics, and event/ancient
    * choices resolve through whichever table owns their id.
    */
-  contextStats(item: RawItem, actIndex = 0, source = ''): {
+  contextStats(item: RawItem, source = '', roomType = ''): {
     rows: Array<[string, string]>
     badge: Sts2ChoiceBadgeStats | null
     tier: string | null
@@ -454,15 +458,31 @@ export class CodexClient {
     // Shop shelves have their own offered/bought denominator and buyer outcomes.
     // Never substitute general relic/card pick rate for a shop buy rate.
     const isShop = source === 'merchant'
+    const isSmith = source === 'grid' && roomType === 'restSite' && hitKind === 'cards'
     const shop = isShop ? snap.sections.shops[`${hitKind}:${hitId}`] : undefined
+    const smith = isSmith ? snap.sections.upgrades[hitId] : undefined
     // Untapped's compact "Pick" field is the overall choice rate.
     // Per-act pick splits are supplementary detail, not act win impact.
-    const pickRate = isShop ? shop?.buy_rate ?? null : m.pick_rate
-    const runWinDelta = isShop ? shop?.lift ?? null : m.lift
-    const winRate = isShop ? shop?.win_rate ?? null : m.win_rate
-    const sample = isShop ? shop?.seen ?? null : hitKind === 'cards' ? m.offered : m.picks
-    const pickLabel = isShop ? 'Buy' : item.kind === 'choice' ? 'Choose' : 'Pick'
-    const sampleLabel = isShop ? 'Shelf appearances' : hitKind === 'cards' ? 'Offers' : 'Picks'
+    const pickRate = isShop
+      ? shop?.buy_rate ?? null
+      : hitKind === 'potions'
+        ? m.use_rate
+        : isSmith
+          ? null
+          : m.pick_rate
+    const runWinDelta = isShop ? shop?.lift ?? null : isSmith ? null : m.lift
+    const winRate = isShop ? shop?.win_rate ?? null : isSmith ? smith?.win_rate ?? null : m.win_rate
+    const sample = isShop
+      ? shop?.seen ?? null
+      : isSmith
+        ? smith?.picks ?? null
+        : hitKind === 'cards'
+          ? m.offered
+          : hitKind === 'potions'
+            ? m.used
+            : m.picks
+    const pickLabel = isShop ? 'Buy' : isSmith ? 'Upgrade' : hitKind === 'potions' ? 'Use' : item.kind === 'choice' ? 'Choose' : 'Pick'
+    const sampleLabel = isShop ? 'Shelf appearances' : isSmith ? 'Smith picks' : hitKind === 'cards' ? 'Offers' : hitKind === 'potions' ? 'Uses' : 'Picks'
 
     // Keep the detail tooltip transparent about what the API actually measures.
     rows.push(['Tier', m.tier], ['Score', String(m.score)])
@@ -475,9 +495,14 @@ export class CodexClient {
         .filter((value): value is string => value !== null)
       if (byAct.length) rows.push(['Pick rate by act', byAct.join(' · ')])
     }
-    if (runWinDelta != null) rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
+    if (smith) {
+      rows.push(['Upgrade Elo', smith.elo == null ? '—' : smith.elo.toFixed(0)])
+      rows.push(['Smith win rate', smith.win_rate == null ? '—' : `${smith.win_rate.toFixed(1)}%`])
+    } else if (runWinDelta != null) {
+      rows.push(['Run win-rate lift', `${runWinDelta > 0 ? '+' : ''}${runWinDelta.toFixed(1)} pp`])
+    }
     rows.push(['Act win-rate impact', 'Not available in the Spire Codex API'])
-    rows.push([sampleLabel, fmtCount(sample)])
+    rows.push([sampleLabel, sample == null ? '—' : fmtCount(sample)])
 
     const badge: Sts2ChoiceBadgeStats = {
       score: Number.isFinite(m.score) ? m.score : null,
