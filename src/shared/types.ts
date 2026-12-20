@@ -181,8 +181,26 @@ export interface Sts2ChoiceBadgeStats {
   smithPicks?: number | null
 }
 
+/** Relative Skip-vs-take comparison for the current card reward. */
+export interface Sts2SkipRecommendation {
+  /** 100 minus the strongest offered card's deck-adjusted score. Not a probability. */
+  skipScore: number
+  /** Historical win rate of the nearest winning archetype for the current deck. */
+  runWinRate: number | null
+  /** Current deck similarity to its nearest winning archetype, in percent. */
+  archetypeSimilarity: number | null
+  bestCardId: string
+  bestCardName: string
+  bestCardScore: number
+  /** Aggregate community skip frequency, independent of the current deck. */
+  communitySkipRate: number | null
+  decision: 'SKIP' | 'TAKE'
+}
+
 /** A single "hover tip" style stat panel positioned at a screen fraction. */
 export interface Sts2StatPanel {
+  /** Stable live entity id, e.g. SKIP for the card reward skip control. */
+  id?: string | null
   /**
    * Anchor as a fraction of the overlay [0..1] — the CENTRE of the game item the
    * panel belongs to. The renderer offsets by w/h to sit the tip beside the item
@@ -294,6 +312,10 @@ export interface Sts2LayoutState {
   shopGold?: number | null
   /** Optional deck-aware cards to watch for during the current run. */
   watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  /** Skip-vs-take evaluation for the current card reward. */
+  skipRecommendation?: Sts2SkipRecommendation | null
+  /** True while Skip-vs-take scoring is being computed for this reward. */
+  skipRecommendationPending?: boolean
   /** Unupgraded cards ranked by historical Smith-choice data while at a Rest Site. */
   smithing?: {
     items: Sts2SmithingRecommendation[]

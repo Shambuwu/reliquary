@@ -5,7 +5,7 @@ import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
-import type { CodexStatus, Sts2ChoiceBadgeStats } from '@shared/types'
+import type { CodexStatus, Sts2ChoiceBadgeStats, Sts2SkipRecommendation } from '@shared/types'
 import type { RawItem } from '../scry/readers'
 
 /**
@@ -147,6 +147,17 @@ type PickCoachSignal = {
   score: number
   commitmentDelta: number | null
   winnerSupport: number | null
+}
+
+type PickCoachTarget = {
+  winRate: number | null
+  similarity: number | null
+  share: number | null
+}
+
+type PickCoachResult = {
+  offers: Record<string, PickCoachSignal>
+  target: PickCoachTarget | null
 }
 
 type WatchlistRecommendation = {
@@ -889,7 +900,7 @@ export class CodexClient {
 
       const recommendations: Array<WatchlistRecommendation | null> = candidates.map((item) => {
         const a = advice?.[item.id]
-        const build = coach?.[item.id]
+        const build = coach?.offers[item.id]
         const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
         const baseScore = typeof codexBase === 'number' ? codexBase : item.support ?? 0
         const ownedCopies = ownedCounts.get(item.id) ?? 0
@@ -962,7 +973,7 @@ export class CodexClient {
     deck: string[],
     relics: string[],
     offered: string[]
-  ): Promise<Record<string, PickCoachSignal> | null> {
+  ): Promise<PickCoachResult | null> {
     const char = character.trim().toUpperCase().replace(/^THE_/, '')
     if (!char || !offered.length || (!deck.length && !relics.length)) return null
 
@@ -973,6 +984,7 @@ export class CodexClient {
     for (let i = 0; i < offered.length; i += 5) chunks.push(offered.slice(i, i + 5))
 
     const result: Record<string, PickCoachSignal> = {}
+    let target: PickCoachTarget | null = null
     let successfulBatches = 0
     for (let i = 0; i < chunks.length; i += 4) {
       const wave = chunks.slice(i, i + 4)
@@ -986,7 +998,7 @@ export class CodexClient {
         try {
           const response = await this.get(`/api/runs/pick-coach?${params.toString()}`)
           if (response?.available !== true || !Array.isArray(response.offers)) return null
-          return response.offers
+          return { offers: response.offers, target: response.target ?? null }
         } catch (err: any) {
           this.log(`pick-coach failed for [${chunk.join(', ')}]: ${err?.message ?? err}`)
           return null
@@ -995,7 +1007,14 @@ export class CodexClient {
       for (const batch of rows) {
         if (!batch) continue
         successfulBatches++
-        for (const row of batch) {
+        if (batch.target && typeof batch.target === 'object') {
+          target = {
+            winRate: numOrNull(batch.target.win_rate),
+            similarity: numOrNull(batch.target.similarity),
+            share: numOrNull(batch.target.share)
+          }
+        }
+        for (const row of batch.offers) {
           if (typeof row?.id !== 'string') continue
           result[row.id.toUpperCase()] = {
             score: Number.isFinite(row.coach_score) ? Number(row.coach_score) : 0,
@@ -1010,7 +1029,70 @@ export class CodexClient {
       return null
     }
     this.log(`pick-coach loaded ${Object.keys(result).length}/${offered.length} ${char} candidates`)
-    return result
+    return { offers: result, target }
+  }
+
+  /**
+   * Compare skipping the current reward with taking its strongest offered card.
+   * The skip score is the inverse of the best deck-adjusted card score, not a
+   * calibrated probability. Run WR is the historical win rate of the nearest
+   * winning archetype for the player's current deck, not a forecast of this run.
+   */
+  async skipRecommendation(
+    character: string,
+    deck: string[],
+    relics: string[],
+    offered: string[]
+  ): Promise<Sts2SkipRecommendation | null> {
+    const ids = [...new Set(offered.map((id) => id.trim().toUpperCase()).filter(Boolean))]
+    if (!ids.length || (!deck.length && !relics.length)) return null
+
+    const held = [
+      ...deck.map((id) => `cards:${id}`),
+      ...relics.map((id) => `relics:${id}`)
+    ]
+    const [advice, coach] = await Promise.all([
+      this.advise(held, ids),
+      this.pickCoach(character, deck, relics, ids)
+    ])
+
+    const ranked = ids.map((id) => {
+      const pair = advice?.[id]
+      const build = coach?.offers[id]
+      const baseline = this.snap?.metrics?.cards?.[id]?.score
+      // Draft-advice base values are take-rate probabilities (0..1), whereas
+      // Codex scores and the watchlist score are percentages (0..100).
+      const baseScore = typeof baseline === 'number'
+        ? baseline
+        : pair && pair.base > 0
+          ? pair.base * 100
+          : 0
+      const lift = pair && pair.base > 0 ? pair.score / pair.base : 1
+      const pairwiseScore = Math.max(0, Math.min(100, baseScore * Math.max(0.25, Math.min(4, lift))))
+      const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
+      const score = Math.round(
+        coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
+      )
+      return {
+        id,
+        name: this.displayName(id) ?? prettify(id),
+        score
+      }
+    }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+
+    const best = ranked[0]
+    if (!best) return null
+    const skipScore = Math.max(0, Math.min(100, 100 - best.score))
+    return {
+      skipScore: Math.round(skipScore),
+      runWinRate: coach?.target?.winRate ?? null,
+      archetypeSimilarity: coach?.target?.similarity ?? null,
+      bestCardId: best.id,
+      bestCardName: best.name,
+      bestCardScore: best.score,
+      communitySkipRate: numOrNull(this.snap?.skip?.pick_rate),
+      decision: skipScore >= 50 ? 'SKIP' : 'TAKE'
+    }
   }
 
   /**
