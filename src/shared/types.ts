@@ -64,6 +64,8 @@ export interface Sts2Card {
   id: string
   upgradeLevel: number
   enchantment: string | null
+  /** A non-null affliction can change card behavior; such cards are not simulated. */
+  affliction?: string | null
   isPermanent: boolean
   hasBeenCycled: boolean
   /** Current energy cost; null = "use default". */
@@ -118,13 +120,48 @@ export interface Sts2Intent {
   valueLabel: string
 }
 
+/** A power observed on a player or enemy. Mechanical effects are resolved only by verified rules. */
+export interface Sts2CombatPower {
+  id: string
+  amount: number
+}
+
+/** Verified mechanical interpretation of a power or a card-applied status. */
+export interface Sts2CombatModifier extends Sts2CombatPower {
+  damageDealtMultiplier?: number
+  damageReceivedMultiplier?: number
+  flatDamageReduction?: number
+  retaliationDamagePerHit?: number
+  damageDealtBonusPerStack?: number
+}
+
+/** Combat resources read from the player's live combat state. */
+export interface Sts2CombatPlayerState {
+  energy: number | null
+  currentHp: number | null
+  maxHp: number | null
+  block: number | null
+  /** null means the powers list could not be read, not that it was empty. */
+  powers: Sts2CombatPower[] | null
+}
+
 export interface Sts2Enemy {
+  id?: string
+  /** Stable game model ID, e.g. the enemy model entry. */
+  modelId?: string
   name?: string
+  currentHp?: number | null
+  maxHp?: number | null
+  block?: number | null
+  /** null means the powers list could not be read, not that it was empty. */
+  powers?: Sts2CombatPower[] | null
   intents: Sts2Intent[]
 }
 
 export interface Sts2EnemiesState {
   enemies: Sts2Enemy[]
+  /** null means the local player's combat state could not be read. */
+  player?: Sts2CombatPlayerState | null
   isCombatInProgress: boolean
   /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide). */
   currentSide: number
@@ -352,6 +389,7 @@ export interface Sts2Settings {
    */
   enableFreeTrackerLayout: boolean
   enableAttackSummary: boolean
+  enableCombatAdvisor: boolean
   enableCardRewardStats: boolean
   enableShopStats: boolean
   enableAncientChoiceStats: boolean
@@ -364,6 +402,7 @@ export const DEFAULT_SETTINGS: Sts2Settings = {
   enableDeckTracker: true,
   enableFreeTrackerLayout: false,
   enableAttackSummary: true,
+  enableCombatAdvisor: false,
   enableCardRewardStats: true,
   enableShopStats: true,
   enableAncientChoiceStats: true,
