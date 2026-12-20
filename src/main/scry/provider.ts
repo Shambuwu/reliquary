@@ -697,7 +697,7 @@ export class Sts2ScryProvider {
     const panels: Sts2StatPanel[] = []
     for (const item of raw.items) {
       if (!item.id) continue
-      const ctx = this.codex.contextStats(item, this.currentActIndex, raw.source)
+      const ctx = this.codex.contextStats(item, raw.source, this.lastRoomType ?? '')
       const header = this.codex.displayName(item.id) ?? this.nameMap[item.id] ?? prettifyId(item.id)
 
       if (item.kind !== 'card') {
