@@ -556,8 +556,17 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
         // full card. Anchoring badges to it puts them across the artwork. The
         // holder's dedicated hitbox follows the complete selectable card frame,
         // so use its own global position AND size as the badge/card rectangle.
-        const cardHitbox = holder._hitbox.getControl()
-        const { cx, cy, w, h } = itemFraction(screenSize, cardHitbox, cardHitbox)
+        const cardHitbox = holder._hitbox
+        const hitboxControl = cardHitbox.getControl()
+        // Godot Control positions are top-left. RawItem/Sts2StatPanel anchors
+        // are centres, so convert the full hitbox rect before sending it on.
+        // Use the wrapper's tree-walk position instead of the cached global
+        // transform, which can lag behind cards moved by the reward animation.
+        const position = cardHitbox.computeGlobalPosition(screenSize)
+        const bounds = itemFraction(screenSize, hitboxControl, hitboxControl, position)
+        const cx = bounds.cx + bounds.w / 2
+        const cy = bounds.cy + bounds.h / 2
+        const { w, h } = bounds
         items.push({
           kind: 'card',
           id: safe(() => holder._baseCard.Id.Entry, null),

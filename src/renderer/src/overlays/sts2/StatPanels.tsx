@@ -84,16 +84,17 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   if (!stats) return null
   const hasData = stats.smithing || stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
-  // Card badges are anchored to the visible card's lower-left corner. Other
-  // selectable buttons (Skip, event and Ancient choices) keep their centered
-  // placement because they do not have a card frame to align against.
+  // Card anchors are full-hitbox centres. The shield and metrics are placed
+  // just below the frame; Skip, event and Ancient choices remain centred.
   const cardLeft = (panel.x - panel.w / 2) * 100
   const left = panel.isCard
     ? Math.max(0.5, Math.min(98, cardLeft))
     : Math.max(8, Math.min(92, panel.x * 100))
   const cardBottom = (panel.y + panel.h / 2) * 100
+  // Card badges sit completely below the card frame. Other choice badges
+  // remain centred on their button because they have no card frame.
   const top = panel.isCard
-    ? `calc(${Math.max(2, Math.min(98, cardBottom))}% - 16px)`
+    ? `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
     : `${Math.max(4, Math.min(90, cardBottom))}%`
   const heat = heatFor(stats.score)
   return (
@@ -726,7 +727,7 @@ const BadgeAnchor = styled.div<{ $card: boolean }>`
   display: flex;
   align-items: center;
   gap: 6px;
-  transform: ${(p) => p.$card ? 'translateY(-50%)' : 'translate(-50%, -50%)'};
+  transform: ${(p) => p.$card ? 'translateY(0)' : 'translate(-50%, -50%)'};
   animation: ${badgeEnter} 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   pointer-events: none;
   user-select: none;
