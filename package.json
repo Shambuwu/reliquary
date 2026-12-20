@@ -51,15 +51,15 @@
         "nsis"
       ],
       "icon": "build/icon.ico",
-      "artifactName": "${productName}-${version}-setup.${ext}"
+      "artifactName": "${productName}-${version}-KZS-Edition-setup.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Reliquary",
-      "uninstallDisplayName": "Reliquary",
+      "shortcutName": "Reliquary (KZS Edition)",
+      "uninstallDisplayName": "Reliquary (KZS Edition)",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "runAfterFinish": true,
