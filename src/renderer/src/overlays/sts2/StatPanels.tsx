@@ -272,16 +272,9 @@ function ShieldArtwork({ score }: { score: number | null }): JSX.Element {
         <filter id={`${id}-glow`} x="-45%" y="-35%" width="190%" height="190%">
           <feGaussianBlur stdDeviation="2.4" />
         </filter>
-        <filter id={`${id}-shadow`} x="-30%" y="-25%" width="160%" height="170%">
-          <feGaussianBlur in="SourceAlpha" stdDeviation="1.7" result="blur" />
-          <feOffset in="blur" dx="0" dy="2" result="offset" />
-          <feComponentTransfer>
-            <feFuncA type="linear" slope="0.72" />
-          </feComponentTransfer>
-          <feMerge>
-            <feMergeNode />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
+        <filter id={`${id}-shadow`} x="-40%" y="-35%" width="180%" height="180%">
+          <feDropShadow dx="0" dy="0" stdDeviation="2.1" floodColor={palette.glow} floodOpacity="0.62" />
+          <feDropShadow dx="0" dy="2" stdDeviation="1.8" floodColor="#000000" floodOpacity="0.78" />
         </filter>
       </defs>
       {flameLevel > 0 ? (
@@ -727,7 +720,7 @@ const badgeEnter = keyframes`
   to { opacity: 1; filter: brightness(1); }
 `
 
-const BadgeAnchor =const BadgeAnchor = styled.div<{ $card: boolean }>`
+const BadgeAnchor = styled.div<{ $card: boolean }>`
   position: absolute;
   z-index: 20;
   display: flex;
