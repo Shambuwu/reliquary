@@ -23,8 +23,6 @@ export function WatchlistPanel({
   const animationFrame = useRef<number | null>(null)
   const cleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  if (!pending && items.length === 0) return null
-
   const sortedItems = [...items].sort((a, b) => {
     const scoreOrder = b.score - a.score
     if (scoreOrder !== 0) return scoreOrder
@@ -94,7 +92,9 @@ export function WatchlistPanel({
       animationFrame.current = null
       cleanupTimer.current = null
     }
-  }, [layoutKey])
+  }, [layoutKey, collapsed])
+
+  if (!pending && items.length === 0) return null
 
   return (
     <Shell
