@@ -17,10 +17,12 @@ import { TIER_COLORS } from '../../codex/tiers'
 
 export function StatPanels({
   panels,
-  gameTips
+  gameTips,
+  shopGold
 }: {
   panels: Sts2StatPanel[]
   gameTips?: Sts2LayoutState['gameTips']
+  shopGold?: number | null
 }): JSX.Element {
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
@@ -29,6 +31,7 @@ export function StatPanels({
   const obstacles = gameTips ? [...gameTips.text, ...gameTips.card] : []
   return (
     <>
+      {shopGold != null ? <GoldIndicator gold={shopGold} /> : null}
       {panels.map((panel, i) => (
         panel.badge ? <ChoiceBadge key={`badge-${panel.header}-${i}`} panel={panel} /> : null
       ))}
@@ -36,6 +39,16 @@ export function StatPanels({
         <Panel key={`${panel.header}-${i}`} panel={panel} obstacles={obstacles} />
       ))}
     </>
+  )
+}
+
+function GoldIndicator({ gold }: { gold: number }): JSX.Element {
+  return (
+    <GoldAnchor aria-label={`Remaining gold: ${gold}`}>
+      <GoldCoin>G</GoldCoin>
+      <GoldLabel>Gold</GoldLabel>
+      <GoldValue>{gold.toLocaleString()}</GoldValue>
+    </GoldAnchor>
   )
 }
 
@@ -380,6 +393,44 @@ function placePanel(
   }
   return { left: best.left, top: best.top }
 }
+
+const GoldAnchor = styled.div`
+  position: absolute;
+  top: 12%;
+  right: 18px;
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
+  color: #fff1c8;
+  background: linear-gradient(180deg, #38434a 0%, #202930 100%);
+  border: 1px solid oklch(0.82 0.06 80 / 42%);
+  border-radius: 7px;
+  box-shadow: 0 2px 5px oklch(0 0 0 / 45%), inset 0 1px oklch(1 0 0 / 12%);
+  font-family: 'Kreon', Georgia, serif;
+  pointer-events: none;
+  text-shadow: 1px 1px 1px #000;
+`
+const GoldCoin = styled.span`
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: #5a3b0a;
+  background: radial-gradient(circle at 35% 30%, #fff0a8, #e1a82f 58%, #885413);
+  border: 1px solid #f7d778;
+  font: 800 10px 'Kreon', Georgia, serif;
+`
+const GoldLabel = styled.span`
+  color: #d7d0bc;
+  font-size: 11px;
+`
+const GoldValue = styled.span`
+  color: #ffdc72;
+  font: 700 13px 'Cascadia Code', monospace;
+`
 
 const BadgeAnchor = styled.div`
   position: absolute;
