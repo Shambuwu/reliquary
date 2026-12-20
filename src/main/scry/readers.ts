@@ -214,7 +214,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
     const player = findLocalPlayer(context, run)
     try {
       if (player) {
-        relics = [...player.Relics].filter(Boolean).map((relic) => relic.Id.Entry)
+        relics = []
+        for (const relic of player.Relics) {
+          if (relic) relics.push(relic.Id.Entry)
+        }
       }
     } catch {
       // Relics are optional context. A transient relic-list read must not
