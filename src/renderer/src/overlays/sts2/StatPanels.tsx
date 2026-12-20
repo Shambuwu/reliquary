@@ -60,7 +60,24 @@ function GoldIndicator({ gold }: { gold: number }): JSX.Element {
 }
 
 function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
-  const stats = panel.badge
+  // Normally the provider supplies the full Codex badge payload. Keep a safe
+  // fallback so a known panel with a score cannot silently lose its shield if
+  // optional pick-rate metadata is absent on a newer catalog/game build.
+  const stats = panel.badge ?? (
+    panel.score == null
+      ? null
+      : {
+          score: panel.score,
+          tier: panel.tier ?? null,
+          pickRate: null,
+          actWinDelta: null,
+          runWinDelta: null,
+          winRate: null,
+          sample: null,
+          pickLabel: 'Pick' as const,
+          sampleLabel: 'Offers'
+        }
+  )
   if (!stats) return null
   const hasData = stats.score != null || stats.pickRate != null || stats.runWinDelta != null
   if (!hasData) return null
