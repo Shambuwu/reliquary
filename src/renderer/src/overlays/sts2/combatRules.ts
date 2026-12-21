@@ -456,6 +456,23 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'applyStatus', target: 'player', status: { id: 'FEEL_NO_PAIN_POWER', amount: 3, blockPerExhaustedCard: 3 }, upgradeAmount: 1 }]
   },
+  BUFFER: {
+    cardId: 'BUFFER',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'BUFFER_POWER', amount: 1, preventDamageHitCount: 1 }, upgradeAmount: 1 }]
+  },
+  DODGE_AND_ROLL: {
+    cardId: 'DODGE_AND_ROLL',
+    supported: true,
+    effects: [{ type: 'block', amount: 4, upgradeAmount: 2, target: 'player' }],
+    limitations: ['Also grants the same amount of Block next turn; delayed Block is not included in this turn forecast.']
+  },
+  FIEND_FIRE: {
+    cardId: 'FIEND_FIRE',
+    supported: true,
+    exhausts: true,
+    effects: [{ type: 'damage', amount: 7, upgradeAmount: 3, hitsFromHandAndExhaust: true, target: 'selectedEnemy' }]
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
@@ -697,6 +714,10 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   ARSENAL_POWER: {
     id: 'ARSENAL_POWER',
     strengthPerGeneratedCard: 1
+  },
+  BUFFER_POWER: {
+    id: 'BUFFER_POWER',
+    preventDamageHitCount: 1
   },
   RAGE_POWER: {
     id: 'RAGE_POWER',
