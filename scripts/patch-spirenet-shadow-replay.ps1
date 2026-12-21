@@ -437,7 +437,7 @@ $decisionMethods = @'
 '@
 $shadow = Replace-ExactOnce $shadow $decisionMethodAnchor $decisionMethods "branch decision snapshot methods"
 
-$shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
+
 
 $stateAnchor = @'
                 SnapshotPlayerMetrics(ctx);
