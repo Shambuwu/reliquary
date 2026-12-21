@@ -69,9 +69,9 @@ if (-not $pythonExe) {
     $pythonRoot = Join-Path $ToolDir 'python-3.14.11'
     $embeddedExe = Join-Path $pythonRoot 'python.exe'
     if (-not (Test-Path -LiteralPath $embeddedExe)) {
-        Write-ProgressLine 'Downloading the isolated Python 3.13 runtime'
+        Write-ProgressLine 'Downloading the isolated Python 3.14 runtime'
         $archive = Join-Path $ToolDir 'python-3.14.11-embed-amd64.zip'
-        Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.14.11-embeddable-amd64.zip' -OutFile $archive -UseBasicParsing
+        Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip' -OutFile $archive -UseBasicParsing
         $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
         $expectedHash = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
         if ($actualHash -ne $expectedHash) {
