@@ -319,7 +319,24 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 
 
 function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
-  headlessAdvisorState = { ...headlessAdvisorState, ...update, updatedAt: Date.now() }
+  const clearOldRecommendation = update.status !== undefined &&
+    update.status !== 'searching' &&
+    update.status !== 'recommended' &&
+    update.recommendation === undefined
+  headlessAdvisorState = {
+    ...headlessAdvisorState,
+    ...update,
+    ...(clearOldRecommendation ? {
+      recommendation: null,
+      alternatives: [],
+      searchNodes: 0,
+      searchDepth: 0,
+      searchElapsedMs: 0,
+      searchComplete: false,
+      confidence: null
+    } : {}),
+    updatedAt: Date.now()
+  }
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
