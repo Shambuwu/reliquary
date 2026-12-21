@@ -271,7 +271,7 @@ export function moveHandCardToDiscard(
   const integrity = validatePileAccounting(state);
   if (integrity.kind !== "known") return integrity;
 
-  const index = state.piles.hand.knownCards.findIndex((card) => card.instanceId === instanceId);
+  const index = state.piles.hand.knownCards.findIndex((card) => card.instanceId.kind === "known" && card.instanceId.value === instanceId);
   if (index < 0) {
     return unsupportedCheck("card-not-in-known-hand", "The selected card is not a known identity in the hand.");
   }
