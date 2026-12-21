@@ -235,7 +235,8 @@ export function runSimulatorTests(): void {
     player: { ...enemyPhase.player, powers: knownValue([{
       id: "WEAK_POWER", amount: 1,
       duration: knownValue(1),
-      skipNextDurationTick: knownValue(false)
+      skipNextDurationTick: knownValue(false),
+      durationDecrementHooksVerified: true
     }]) }
   }, [{ damage: 6, hits: 1 }]);
   const expired = resolveCurrentEnemyTurn(expiringWeakState);
