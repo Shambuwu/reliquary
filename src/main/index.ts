@@ -1,5 +1,5 @@
 import { app, ipcMain, globalShortcut, Menu, shell, type BrowserWindow } from 'electron'
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
 import { OverlayWindow } from './overlay/OverlayWindow'
@@ -18,6 +18,8 @@ import { RunStore, resolveRunsDir, serializeRun } from './journal/RunStore'
 import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
+import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { SpireNetHostClient, type SpireNetShadowRequest } from './headless/SpireNetHostClient'
 import {
   AnalysisRunner,
   type AnalysisAdvisor,
@@ -53,6 +55,7 @@ import {
   type KeyedSnapshot,
   type Sts2Key,
   type Sts2CombatReplayState,
+  type Sts2HeadlessAdvisorState,
   type Sts2Settings,
   type StubScenario,
   type TrackerState,
@@ -139,7 +142,22 @@ let settingsStore: SettingsStore | null = null
 let updater: UpdateManager | null = null
 let usingScry = false
 let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
+let latestRawCombatSnapshot: RawSnapshot | null = null
 let lastCheckpointTelemetryToken: string | null = null
+let spireNetHostClient: SpireNetHostClient | null = null
+let headlessVerificationInFlight = false
+let lastHeadlessAttemptKey: string | null = null
+let headlessAdvisorState: Sts2HeadlessAdvisorState = {
+  status: 'idle',
+  detail: 'Waiting for a complete live combat replay checkpoint.',
+  replayEvents: 0,
+  comparedFields: 0,
+  liveStateMatch: null,
+  gameVersion: null,
+  gameCommit: null,
+  updatedAt: Date.now(),
+  rngValidation: null
+}
 let journalDemo: JournalDemoDriver | null = null
 
 /**
@@ -290,6 +308,247 @@ function emitSnapshot(snap: KeyedSnapshot): void {
   broadcast(IPC.Data, snap)
 }
 
+
+function publishHeadlessAdvisor(update: Omit<Sts2HeadlessAdvisorState, 'updatedAt'>): void {
+  headlessAdvisorState = { ...update, updatedAt: Date.now() }
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
+}
+
+function createSpireNetHostClient(): SpireNetHostClient | null {
+  if (process.platform !== 'win32') return null
+  const root = app.isPackaged
+    ? join(process.resourcesPath, 'resources', 'SpireNet')
+    : join(app.getAppPath(), 'resources', 'SpireNet')
+  const executable = join(root, 'SpireHost.exe')
+  const vocabulary = join(root, 'vocab')
+  if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
+  return new SpireNetHostClient(executable, vocabulary)
+}
+
+function tryVerifyLatestCombat(): void {
+  const checkpoint = latestLiveCombatCheckpoint
+  const raw = latestRawCombatSnapshot
+  if (!usingScry || !checkpoint || !raw) return
+
+  const replay = checkpoint.replay
+  const save = checkpoint.save
+  const rawReplay = raw.combatReplay
+
+  if (replay.status === 'inactive' || replay.replayToken === null) {
+    lastHeadlessAttemptKey = null
+    publishHeadlessAdvisor({
+      status: 'idle',
+      detail: 'No active combat replay is available.',
+      replayEvents: 0,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: null,
+      gameCommit: null,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !replay.complete ||
+    !replay.eventsComplete ||
+    !replay.headerComplete ||
+    replay.events.length !== replay.eventCount ||
+    replay.nextActionId === null ||
+    replay.nextChecksumId === null ||
+    replay.nextHookId === null ||
+    replay.choiceIds === null ||
+    replay.rewardIds === null
+  ) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: replay.diag ?? 'Waiting for Scry to finish the ordered replay event prefix and header.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !rawReplay ||
+    !rawReplay.deltaComplete ||
+    rawReplay.replayToken !== replay.replayToken ||
+    rawReplay.eventCount !== replay.eventCount
+  ) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: 'Waiting for the raw game snapshot and accumulated replay prefix to refer to the same poll.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    replay.version !== 'v0.113.1' ||
+    replay.gitCommit !== 'd09d48e5' ||
+    replay.modelIdHash === null
+  ) {
+    publishHeadlessAdvisor({
+      status: 'rejected',
+      detail: 'The current replay does not match the pinned SpireNet v1.1 game profile.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: false,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !save ||
+    save.status !== 'matched' ||
+    !save.saveJson ||
+    replay.checkpointPresent !== true ||
+    replay.checkpointStartTime === null ||
+    replay.checkpointActIndex === null ||
+    replay.checkpointPlayerCount !== 1 ||
+    replay.checkpointHasPreFinishedRoom === null ||
+    replay.runStartTime !== replay.checkpointStartTime ||
+    save.startTime !== replay.checkpointStartTime ||
+    save.actIndex !== replay.checkpointActIndex ||
+    save.playerCount !== 1 ||
+    save.hasPreFinishedRoom !== replay.checkpointHasPreFinishedRoom
+  ) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: save?.diag ?? 'Waiting for a single-player save that matches the replay checkpoint metadata.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const liveState = buildHeadlessLiveState(raw)
+  if (!liveState.ok) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: liveState.reason,
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const attemptKey = replay.replayToken + ':' + replay.eventCount + ':' + JSON.stringify(liveState.state)
+  if (attemptKey === lastHeadlessAttemptKey || headlessVerificationInFlight) return
+
+  if (!spireNetHostClient) spireNetHostClient = createSpireNetHostClient()
+  if (!spireNetHostClient) {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the pinned STS2 v0.113.1 installation.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const request: SpireNetShadowRequest = {
+    op: 'shadow_run',
+    mode: 'verify_only',
+    exact_replay: true,
+    save_json: save.saveJson,
+    replay_actions: [],
+    replay_events: replay.events,
+    replay_complete: true,
+    replay_event_count: replay.eventCount,
+    checkpoint_present: true,
+    game_version: replay.version,
+    game_commit: replay.gitCommit,
+    model_id_hash: replay.modelIdHash,
+    replay_header: {
+      next_action_id: replay.nextActionId,
+      next_checksum_id: replay.nextChecksumId,
+      next_hook_id: replay.nextHookId,
+      choice_ids: replay.choiceIds,
+      reward_ids: replay.rewardIds
+    },
+    expected_live_state: liveState.state as unknown as Record<string, unknown>,
+    expected_obs_hash: 0,
+    expected_kind: -1,
+    expected_n_actions: -1,
+    max_steps: 1
+  }
+
+  lastHeadlessAttemptKey = attemptKey
+  headlessVerificationInFlight = true
+  publishHeadlessAdvisor({
+    status: 'verifying',
+    detail: 'Replaying the complete live MCR prefix in an isolated SpireNet process and comparing the resulting combat state.',
+    replayEvents: replay.eventCount,
+    comparedFields: 0,
+    liveStateMatch: null,
+    gameVersion: replay.version,
+    gameCommit: replay.gitCommit,
+    rngValidation: null
+  })
+
+  void spireNetHostClient.verifyReplay(request).then(summary => {
+    const verified = summary.ok === true &&
+      summary.status === 'verified' &&
+      summary.live_state_match === true
+    publishHeadlessAdvisor({
+      status: verified ? 'verified' : 'rejected',
+      detail: summary.live_state_detail ?? summary.detail ?? 'SpireNet did not verify the live combat state.',
+      replayEvents: replay.eventCount,
+      comparedFields: summary.live_state_fields_compared ?? 0,
+      liveStateMatch: summary.live_state_match ?? false,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: verified ? 'replayed-not-directly-compared' : null
+    })
+    telemetry.capture('headless_combat_replay_result', {
+      status: summary.status,
+      live_state_match: summary.live_state_match === true,
+      replay_events: replay.eventCount,
+      compared_fields: summary.live_state_fields_compared ?? 0
+    })
+  }).catch(error => {
+    publishHeadlessAdvisor({
+      status: 'error',
+      detail: error instanceof Error ? error.message : String(error),
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: false,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+  }).finally(() => {
+    headlessVerificationInFlight = false
+    tryVerifyLatestCombat()
+  })
+}
+
+
 /**
  * The run journal. The store owns persistence, the recorder owns meaning, and
  * both are constructed here because both need things only the app can answer:
@@ -423,6 +682,7 @@ function wireScry(): void {
     emit: emitSnapshot,
     onCombatReplay: (replay, save) => {
       latestLiveCombatCheckpoint = { replay, save }
+      tryVerifyLatestCombat()
       if (
         save?.status === 'matched' &&
         replay.replayToken !== null &&
@@ -438,11 +698,17 @@ function wireScry(): void {
       if (replay.status === 'inactive') {
         latestLiveCombatCheckpoint = null
         lastCheckpointTelemetryToken = null
+        latestRawCombatSnapshot = null
+        lastHeadlessAttemptKey = null
       }
     },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
-    onRaw: (raw: RawSnapshot, ctx: RawTapContext) => recorder?.observe(raw, ctx),
+    onRaw: (raw: RawSnapshot, ctx: RawTapContext) => {
+      latestRawCombatSnapshot = raw
+      recorder?.observe(raw, ctx)
+      tryVerifyLatestCombat()
+    },
     onRawSignal: (signal: RawTapSignal) => recorder?.onSignal(signal),
     // The compendium's own cached card catalog (disk-backed, 7-day TTL), so
     // card metadata costs no extra Codex request on a warm start.
@@ -1025,6 +1291,7 @@ app.on('will-quit', (e) => {
   globalShortcut.unregisterAll()
   lifecycle.dispose()
   scryProvider?.stop()
+  spireNetHostClient?.dispose()
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()
