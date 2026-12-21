@@ -52,7 +52,7 @@ function clonePlayer(player: CombatPlayer): CombatPlayer {
     energy: cloneKnowledge(player.energy, (value) => value),
     maxEnergy: cloneKnowledge(player.maxEnergy, (value) => value),
     stars: cloneKnowledge(player.stars, (value) => value),
-    powers: cloneKnowledge(player.powers, (powers) => powers.map((power) => ({
+    powers: cloneObservation(player.powers, (powers) => powers.map((power) => ({
       ...power,
       duration: cloneKnowledge(power.duration, (value) => value),
       skipNextDurationTick: cloneKnowledge(power.skipNextDurationTick, (value) => value)
@@ -80,7 +80,7 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
     hp: cloneKnowledge(enemy.hp, (value) => value),
     maxHp: cloneKnowledge(enemy.maxHp, (value) => value),
     block: cloneKnowledge(enemy.block, (value) => value),
-    powers: cloneKnowledge(enemy.powers, (powers) => powers.map((power) => ({
+    powers: cloneObservation(enemy.powers, (powers) => powers.map((power) => ({
       ...power,
       duration: cloneKnowledge(power.duration, (value) => value),
       skipNextDurationTick: cloneKnowledge(power.skipNextDurationTick, (value) => value)
