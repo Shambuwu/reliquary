@@ -105,7 +105,7 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
  */
 export function cloneCombatState(state: CombatState): CombatState {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     combatActive: cloneKnowledge(state.combatActive, (value) => value),
     turnPhase: cloneKnowledge(state.turnPhase, (value) => value),
     roundNumber: cloneKnowledge(state.roundNumber, (value) => value),
