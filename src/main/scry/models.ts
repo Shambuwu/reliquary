@@ -187,11 +187,16 @@ export class RelicModel extends AbstractModel {
   get Status(): number {
     return this.number('_status') as number
   }
+  /**
+   * Wax and melted flags are stored directly in private fields in RelicModel.
+   * Read those fields because Scry's native property lookup does not surface
+   * these inherited C# properties on concrete relic instances.
+   */
   get IsWax(): boolean {
-    return this.boolean('IsWax') as boolean
+    return this.boolean('_isWax') as boolean
   }
   get IsMelted(): boolean {
-    return this.boolean('IsMelted') as boolean
+    return this.boolean('_isMelted') as boolean
   }
   get StackCount(): number {
     return this.number('StackCount') as number
