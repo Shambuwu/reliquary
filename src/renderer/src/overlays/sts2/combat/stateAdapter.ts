@@ -289,7 +289,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
         : unknownValue<"player" | "enemy" | "awaiting-observation">("field-not-observed");
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     combatActive: enemiesState
       ? knownValue(enemiesState.isCombatInProgress)
       : unknownValue("snapshot-unavailable"),
