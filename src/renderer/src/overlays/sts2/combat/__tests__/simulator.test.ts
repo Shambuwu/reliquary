@@ -63,7 +63,7 @@ export function runSimulatorTests(): void {
     ...state,
     piles: {
       ...state.piles,
-      draw: { ...state.piles.draw, compositionComplete: false, unidentifiedCount: knownValue(1) }
+      draw: { ...state.piles.draw, knownCards: state.piles.draw.knownCards.slice(0, 1), compositionComplete: false, unidentifiedCount: knownValue(1) }
     }
   }, 1);
   assert.equal(partialDraw.kind, "uncertain");
