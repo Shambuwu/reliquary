@@ -413,6 +413,19 @@ No POC was implemented and no hypothetical game action was executed. The clone p
 
 The reader changes in this phase are pinned to the same community decompile inspected in earlier phases, commit [64ed626b7ec9692bc54536b0123fc3cb580c28da](https://github.com/Hexpion/Slay-the-spire-2/tree/64ed626b7ec9692bc54536b0123fc3cb580c28da). Card enum/cost plausibility bounds in the Scry reader are documented against game build v0.113.1. This is not an official compatibility contract, and no live game session was available here to verify every field against the user's installed binary. Treat all private-field/property names as version-specific and keep per-field read failures nullable or incomplete.
 
+### SpireNet v0.115.0 host profile
+
+The SpireNet v1.1 host integration now targets the exact STS2 v0.115.0 Windows x64 build:
+
+- `release_info.json`: version `v0.115.0`, commit `5b7e59a8`.
+- `sts2.dll` SHA-256: `395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0`. This fingerprint is cross-checked against the published Windows compatibility matrix in [Sts2MobileLauncher](https://github.com/ModinMobileSTS/Sts2MobileLauncher/blob/main/AGENTS.md); the build script still verifies the actual local DLL and refuses any mismatch.
+- The v1.1 host's Fool melody reader is adapted from the removed `MelodyCmd.PlayedThisTurn` calls to `MelodyCmd.Walk(player, null).Held`, matching the v0.115 API used by [SpireAdvisor's v0.115 adaptation](https://github.com/YuuLuo/spire-advisor/blob/main/mod/HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs).
+- The host's own replay preflight, Reliquary's typed-replay request, and the main-process replay gate all use the same `v0.115.0/5b7e59a8` profile. A profile mismatch now reports the received and expected version/commit separately from a missing model-ID serialization hash.
+
+The other API changes listed by SpireAdvisor (`ConductorsBaton._triggeredCompletions`, `YahPower`, `DamagePreviewTiming.Immediate`, and `ValueProp.IsAoe`) are not referenced by the older SpireNet v1.1 source base used here. They are intentionally not copied in as speculative changes.
+
+**Validation boundary:** `npm run headless:patch:selfcheck` downloads the exact SpireNet v1.1 source and checks that the v0.115 adapter and Reliquary replay patches apply to their expected source anchors. `npm run headless:prepare` must still be run on a Windows machine with the matching v0.115.0 game installation, .NET 9 SDK, and Python 3.10+ to compile the injected host against that game's assemblies and run the host self-tests. CI source checks do not substitute for that build or a live combat replay/state match. Public and beta branch labels are not part of the compatibility gate: the exact release metadata and DLL fingerprint are.
+
 ### Newly captured state
 
 - **Ordered card piles:** Scry now reads the model-owned `PlayerCombatState.DrawPile`, `Hand`, `DiscardPile`, `ExhaustPile`, and `PlayPile` `CardPile._cards` lists rather than reconstructing draw/discard/exhaust from UI pile containers. The arrays preserve list order. Each card includes a stringified live model address as `instanceId`, model ID, upgrade level, enchantment, affliction, permanent/deck-version marker, cycled flag, local cost, canonical cost, and tri-state X-cost semantics. The Scry helper can calculate local cost modifiers, but it does not invoke `CardEnergyCost.GetWithModifiers(CostModifiers.All)` and therefore cannot account for global combat cost hooks. The provider explicitly marks that value as not hook-complete; the independent adapter preserves it as `localCost` and leaves `currentCost` unknown unless a producer explicitly attests full hook coverage. Live Scry data does not make that attestation. No Scry wrapper or Godot object is sent to the renderer.
