@@ -51,9 +51,11 @@ export interface EngineDecisionSnapshot {
       upgrade_level: number
       enchantment: string | null
       enchantment_amount: number
+      enchantment_status: number
       affliction: string | null
       affliction_amount: number
-      cost: number
+      current_cost: number
+      default_cost: number
       costs_x: boolean
     }>>
     potions: Array<string | null>
