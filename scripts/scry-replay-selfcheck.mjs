@@ -56,7 +56,8 @@ try {
       !modelSource.includes("get _enemies(): List<Creature>")) {
     throw new Error('Scry enemy reader must use the ordered CombatState._enemies backing list.');
   }
-  if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()')) {
+  if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
+      !readerSource.includes('candidate.Entity.baseAddress === entity.baseAddress')) {
     throw new Error('Scry enemy reader must match ordered creature models to live NCreature intent nodes.');
   }
   if (!watchlistSource.includes("reliquary.run-intelligence.collapsed.v1") ||
