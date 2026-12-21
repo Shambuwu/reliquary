@@ -100,7 +100,7 @@ export function Sts2Overlay(): JSX.Element {
           <AttackSummary
             enemies={enemiesState?.enemies ?? null}
             isCombatInProgress={enemiesState?.isCombatInProgress ?? false}
-            currentSide={enemiesState?.currentSide}
+            currentSide={enemiesState?.currentSide ?? undefined}
             isObscured={!!isObscured}
           />
         </ErrorBoundary>
