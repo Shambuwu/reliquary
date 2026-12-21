@@ -145,6 +145,8 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   blockPerAttackCard?: number
   /** Prevents playing effects from drawing additional cards this turn, e.g. Battle Trance. */
   preventsDraw?: boolean
+  /** Maximum HP loss from a single incoming hit, e.g. Intangible. */
+  damageCapPerHit?: number
 }
 
 /** Combat resources read from the player's live combat state. */
