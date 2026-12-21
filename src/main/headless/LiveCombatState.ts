@@ -19,7 +19,7 @@ export interface HeadlessLiveState {
     current_hp: number
     max_hp: number
     block: number
-    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
+    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }>
   }>
   piles: {
     hand: HeadlessCard[]
