@@ -178,6 +178,10 @@ export function planCombat(
     }
 
     const rawCost = card.cost ?? card.defaultCost
+    if (card.costsX == null) {
+      unsupportedCardCount++
+      return
+    }
     if (!card.costsX && (rawCost == null || !Number.isFinite(rawCost) || rawCost < 0)) {
       unsupportedCardCount++
       return
