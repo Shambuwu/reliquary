@@ -38,20 +38,25 @@ try {
     "src/renderer/src/overlays/sts2/combat/__tests__/stateAdapter.test.ts"
   ).replace(/\\/g, "/");
 
+  const actionTest = join(
+    repo,
+    "src/renderer/src/overlays/sts2/combat/__tests__/actions.test.ts"
+  ).replace(/\\/g, "/");
   const simulationTest = join(
     repo,
     "src/renderer/src/overlays/sts2/combat/__tests__/simulation.test.ts"
-  ).replace(/\\\\/g, "/");
+  ).replace(/\\/g, "/");
   const eventTest = join(
     repo,
     "src/renderer/src/overlays/sts2/combat/__tests__/events.test.ts"
-  ).replace(/\\\\/g, "/");
+  ).replace(/\\/g, "/");
 
   await writeFile(
     entry,
     [
       'export { runModelTests } from ' + JSON.stringify(modelTest),
       'export { runStateAdapterTests } from ' + JSON.stringify(adapterTest),
+      'export { runActionTests } from ' + JSON.stringify(actionTest),
       'export { runSimulationTests } from ' + JSON.stringify(simulationTest),
       'export { runEventTests } from ' + JSON.stringify(eventTest),
       ""
@@ -74,6 +79,7 @@ try {
   const cases = [
     ["combat model and cloning", tests.runModelTests],
     ["combat snapshot adapter and visibility", tests.runStateAdapterTests],
+    ["combat legal action generation", tests.runActionTests],
     ["combat operations and partial piles", tests.runSimulationTests],
     ["combat event ordering and event budget", tests.runEventTests]
   ];

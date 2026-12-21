@@ -27,11 +27,39 @@ export function runSimulationTests(): void {
   assert.equal(blocked.kind, "known");
   if (blocked.kind === "known") assert.deepEqual(blocked.value.player.block, { kind: "known", value: 5 });
 
+  const unsupportedBlock = gainBlock(adaptCombatSnapshot(createCombatSnapshotFixture()), 3);
+  assert.equal(unsupportedBlock.kind, "unsupported");
+  if (unsupportedBlock.kind === "unsupported") {
+    assert.ok(unsupportedBlock.issues.some((issue) => issue.code === "unsupported-relic"));
+  }
+
   const damaged = damageEnemy(state, "enemy-1", 6, 2);
   assert.equal(damaged.kind, "known");
   if (damaged.kind === "known" && damaged.value.enemies.kind === "known") {
     assert.deepEqual(damaged.value.enemies.value[0].hp, { kind: "known", value: 8 });
     assert.deepEqual(damaged.value.enemies.value[0].block, { kind: "known", value: 0 });
+  }
+
+  const powerWithKnownLifecycle = {
+    ...state,
+    player: {
+      ...state.player,
+      powers: { kind: "known" as const, value: [{
+        id: "WEAK_POWER", amount: 1,
+        duration: { kind: "known" as const, value: 2 },
+        skipNextDurationTick: { kind: "known" as const, value: false }
+      }] }
+    }
+  };
+  const reapplied = applyPower(powerWithKnownLifecycle, { side: "player" }, "WEAK_POWER", 1);
+  assert.equal(reapplied.kind, "known");
+  if (reapplied.kind === "known" && reapplied.value.player.powers.kind === "known") {
+    assert.deepEqual(reapplied.value.player.powers.value[0].duration, {
+      kind: "unknown", reason: "field-not-observed"
+    });
+    assert.deepEqual(reapplied.value.player.powers.value[0].skipNextDurationTick, {
+      kind: "unknown", reason: "field-not-observed"
+    });
   }
 
   const applied = applyPower(state, { side: "player" }, "WEAK_POWER", 1);

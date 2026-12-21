@@ -45,12 +45,42 @@ export function spendEnergy(state: CombatState, cost: number): SimulationCheck<C
   return knownCheck(next);
 }
 
+function validatePlayerHooks(state: CombatState): SimulationCheck<null> {
+  if (state.player.powers.kind === "unknown") {
+    return uncertainCheck("power-list-unknown", "Player power list is not completely observed.");
+  }
+  const unsupportedPowers = state.player.powers.value.filter((power) =>
+    !["STRENGTH_POWER", "WEAK_POWER", "VULNERABLE_POWER"].includes(power.id)
+  );
+  if (unsupportedPowers.length > 0) {
+    return unsupportedCheck(
+      "unsupported-power",
+      "Player has unsupported power(s): " + unsupportedPowers.map((power) => power.id).join(", ")
+    );
+  }
+  if (state.player.relics.kind === "unknown") {
+    return uncertainCheck("relic-list-unknown", "Player relic list is not completely observed.");
+  }
+  if (state.player.relics.value.length > 0) {
+    return unsupportedCheck(
+      "unsupported-relic",
+      "Block-gain hooks from equipped relics are outside the simulator vertical slice."
+    );
+  }
+  return knownCheck(null);
+}
+
 export function gainBlock(state: CombatState, amount: number): SimulationCheck<CombatState> {
   if (!Number.isInteger(amount) || amount < 0) {
     return unsupportedCheck("invalid-block-amount", "Block gain must be a non-negative integer.");
   }
+  const hooks = validatePlayerHooks(state);
+  if (hooks.kind !== "known") return hooks;
   if (state.player.block.kind === "unknown") {
     return uncertainCheck("player-block-unknown", "Player Block is not known.");
+  }
+  if (!Number.isInteger(state.player.block.value) || state.player.block.value < 0) {
+    return unsupportedCheck("invalid-player-block", "Observed player Block is not a non-negative integer.");
   }
   const next = cloneCombatState(state);
   next.player.block = knownValue(state.player.block.value + amount);
@@ -131,9 +161,33 @@ export function applyPower(
     return uncertainCheck("power-list-unknown", "Target power list is not completely observed.");
   }
 
-  const powers = powersKnowledge.value.map((power) => ({ ...power }));
+  const unsupportedExisting = powersKnowledge.value.filter((power) =>
+    !["STRENGTH_POWER", "WEAK_POWER", "VULNERABLE_POWER"].includes(power.id)
+  );
+  if (unsupportedExisting.length > 0) {
+    return unsupportedCheck(
+      "unsupported-power",
+      "Target has unsupported power(s): " + unsupportedExisting.map((power) => power.id).join(", ")
+    );
+  }
+
+  const powers = powersKnowledge.value.map((power) => ({
+    ...power,
+    duration: power.duration.kind === "known"
+      ? { kind: "known" as const, value: power.duration.value }
+      : { kind: "unknown" as const, reason: power.duration.reason },
+    skipNextDurationTick: power.skipNextDurationTick.kind === "known"
+      ? { kind: "known" as const, value: power.skipNextDurationTick.value }
+      : { kind: "unknown" as const, reason: power.skipNextDurationTick.reason }
+  }));
   const existing = powers.find((power) => power.id === powerId);
-  if (existing) existing.amount += amount;
+  if (existing) {
+    existing.amount += amount;
+    // Reapplication can update duration and is affected by power amount hooks.
+    // The current snapshot cannot resolve either, so preserve that uncertainty.
+    existing.duration = { kind: "unknown", reason: "field-not-observed" };
+    existing.skipNextDurationTick = { kind: "unknown", reason: "field-not-observed" };
+  }
   else powers.push({
     id: powerId,
     amount,
