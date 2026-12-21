@@ -88,6 +88,12 @@ if (-not $treasure115.Contains('new PickRelicAction(client.Player, a.Source.Inde
     throw "SpireNet v0.115.0 treasure handler does not forward the active relic-pick round index."
 }
 
+$runDriver = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Driver\RunDriver.cs")
+if (-not $runDriver.Contains('rm.CleanUp(graceful: false);') -or
+    $runDriver.Contains('rm.CleanUp();')) {
+    throw "SpireNet v0.115.0 host teardown must bypass UI-dependent graceful abandonment."
+}
+
 $replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
 if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
     -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
