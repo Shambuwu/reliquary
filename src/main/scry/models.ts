@@ -1178,6 +1178,72 @@ export class LocalContext {
  * one multiplayer run — not one per character), and a run's identity survives
  * quit-and-resume precisely because `start_time` is written into it.
  */
+/**
+ * The game's own in-memory combat replay. It is the authoritative action
+ * journal for the current combat, unlike the UI polling-derived RunJournal
+ * play counts. Access to the writer's private _replay field is explicit and
+ * isolated here.
+ */
+export class CombatReplayEventModel extends ScryObject {
+  get EventType(): number {
+    return this.number('eventType') as number
+  }
+  get Action(): ScryObject | null {
+    const value = this.field('action', true)
+    return value ? new ScryObject(value) : null
+  }
+  get HookId(): number | null {
+    return this.number('hookId', true)
+  }
+  get ActionId(): number | null {
+    return this.number('actionId', true)
+  }
+  get GameActionType(): number | null {
+    return this.number('gameActionType', true)
+  }
+  get ChoiceId(): number | null {
+    return this.number('choiceId', true)
+  }
+  get ChoiceType(): number | null {
+    try {
+      const result = this.field('playerChoiceResult', true)
+      return result ? new ScryObject(result).number('type', true) : null
+    } catch {
+      return null
+    }
+  }
+}
+
+export class CombatReplayModel extends ScryObject {
+  get Version(): string {
+    return this.string('version') as string
+  }
+  get GitCommit(): string {
+    return this.string('gitCommit') as string
+  }
+  get ModelIdHash(): number {
+    return this.number('modelIdHash') as number
+  }
+  get Checkpoint(): ScryObject | null {
+    const value = this.field('serializableRun', true)
+    return value ? new ScryObject(value) : null
+  }
+  get Events(): List<CombatReplayEventModel> {
+    return new List(this.field('events'), CombatReplayEventModel)
+  }
+  get ChecksumCount(): number {
+    return new List(this.field('checksumData')).length
+  }
+}
+
+export class CombatReplayWriterModel extends ScryObject {
+  /** Null outside a recorded map-point / combat interval. */
+  get Replay(): CombatReplayModel | null {
+    const value = this.field('_replay', true)
+    return value ? new CombatReplayModel(value) : null
+  }
+}
+
 export class RunManager extends ScryObject {
   static getInstance(context: GodotContext): RunManager | null {
     const instance = getValidOrNull(
@@ -1194,6 +1260,12 @@ export class RunManager extends ScryObject {
   get State(): RunState | null {
     const value = this.object('State', true)
     return value ? new RunState(value) : null
+  }
+
+  /** The game's own combat action recorder, active in normal non-TestMode runs. */
+  get CombatReplayWriter(): CombatReplayWriterModel | null {
+    const value = this.object('CombatReplayWriter', true)
+    return value ? new CombatReplayWriterModel(value) : null
   }
 }
 
