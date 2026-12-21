@@ -202,7 +202,7 @@ export interface CombatRngState {
 }
 
 export interface CombatState {
-  schemaVersion: 1;
+  schemaVersion: 2;
   combatActive: Knowledge<boolean>;
   turnPhase: Knowledge<CombatTurnPhase>;
   player: CombatPlayer;
