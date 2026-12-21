@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.36', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
+assert.equal(pkg.version, '0.10.37', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -33,6 +33,11 @@ const v115Compat = await read('scripts/patch-spirenet-v115-compat.ps1');
 assert.ok(v115Compat.includes('SpireHost.Boot.GameAssemblies.Sts2Sha256'));
 assert.ok(v115Compat.includes('Options.ExactGameCalls = true;'));
 assert.ok(v115Compat.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
+
+const v115Compat = await read('scripts/patch-spirenet-v115-compat.ps1');
+assert.ok(v115Compat.includes('localization-managed-tables'));
+assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
+assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
 const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap] = await Promise.all([
   read('src/main/index.ts'),
