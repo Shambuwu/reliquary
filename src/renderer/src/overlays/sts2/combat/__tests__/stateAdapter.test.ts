@@ -126,16 +126,16 @@ export function runStateAdapterTests(): void {
       }))
     }
   });
-  assert.deepEqual(partialPowers.player.powers, {
-    kind: "unknown",
-    reason: "incomplete-data"
-  });
+  assert.equal(partialPowers.player.powers.kind, "incomplete");
+  if (partialPowers.player.powers.kind === "incomplete") {
+    assert.equal(partialPowers.player.powers.known[0].id, "KNOWN_PREFIX_ONLY");
+  }
   assert.equal(partialPowers.enemies.kind, "known");
   if (partialPowers.enemies.kind === "known") {
-    assert.deepEqual(partialPowers.enemies.value[0].powers, {
-      kind: "unknown",
-      reason: "incomplete-data"
-    });
+    assert.equal(partialPowers.enemies.value[0].powers.kind, "incomplete");
+    if (partialPowers.enemies.value[0].powers.kind === "incomplete") {
+      assert.equal(partialPowers.enemies.value[0].powers.known[0].id, "KNOWN_PREFIX_ONLY");
+    }
   }
 
 
