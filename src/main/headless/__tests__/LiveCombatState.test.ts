@@ -100,6 +100,25 @@ export function runHeadlessStateTests(): void {
   assert(full.state.enemies[0]?.powers[0]?.skip_next_duration_tick === true, 'Enemy power duration flags must be preserved.')
   assert(full.state.potion_slots[0] === 'FIRE_POTION', 'Potion slot order must be preserved.')
 
+  const optionalLifecycle = snapshot()
+  optionalLifecycle.enemies!.player!.powers = [{ id: 'TEST_POWER', amount: 2, skipNextDurationTick: null }]
+  optionalLifecycle.enemies!.enemies[0]!.powers = [{ id: 'TEST_POWER', amount: 2, skipNextDurationTick: null }]
+  const acceptedOptionalLifecycle = buildHeadlessLiveState(optionalLifecycle)
+  assert(acceptedOptionalLifecycle.ok, 'Unavailable optional power lifecycle flags must not invalidate readable power identities and amounts.')
+  if (acceptedOptionalLifecycle.ok) {
+    assert(acceptedOptionalLifecycle.state.player.powers[0]?.skip_next_duration_tick === null, 'Unavailable power lifecycle flags must remain explicitly unknown.')
+  }
+
+  const incompletePowerList = snapshot()
+  incompletePowerList.enemies!.player!.powersComplete = false
+  const rejectedPowerList = buildHeadlessLiveState(incompletePowerList)
+  assert(!rejectedPowerList.ok && rejectedPowerList.reason.includes('Player powers are incomplete'), 'A partial player power list must still be rejected.')
+
+  const missingPowerAmount = snapshot()
+  missingPowerAmount.enemies!.player!.powers = [{ id: 'TEST_POWER', amount: Number.NaN, skipNextDurationTick: true }]
+  const rejectedPowerAmount = buildHeadlessLiveState(missingPowerAmount)
+  assert(!rejectedPowerAmount.ok && rejectedPowerAmount.reason.includes('invalid identity or amount'), 'An invalid power amount must still be rejected.')
+
   const partial = snapshot()
   partial.pile!.availability.compositions.draw = false
   const rejectedPile = buildHeadlessLiveState(partial)
