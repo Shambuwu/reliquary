@@ -175,6 +175,25 @@ if (-not $stableReplayer.Contains('r.version != "v0.111.1" || r.gitCommit != "cc
     $stableReplayer.Contains('v0.113.0/16ac0fe3')) {
     throw "SpireNet replay preflight is not pinned to STS2 v0.111.1."
 }
+
+$mcrCommands = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Replay\McrCommands.cs")
+if ($mcrCommands.Contains("GameMode.Dread") -or $mcrCommands.Contains("GameMode.Blitz") -or
+    -not $mcrCommands.Contains("bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard;") -or
+    -not $mcrCommands.Contains("bool enough = entries >= 5;")) {
+    throw "SpireNet stable MCR archive selector still uses unavailable game modes."
+}
+$driverPatches = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Driver\DriverPatches.cs")
+if ($driverPatches.Contains("GameMode.Blitz") -or -not $driverPatches.Contains("if (ctx == null)")) {
+    throw "SpireNet stable proceed hook still uses the unavailable Blitz game mode."
+}
+$resampler = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Search\Resampler.cs")
+if ($resampler.Contains("GameMode.Blitz") -or -not $resampler.Contains("bool isBlitz = false;")) {
+    throw "SpireNet stable resampler still uses the unavailable Blitz game mode."
+}
+$eventHandler = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Driver.Events\EventRoomHandler.cs")
+if ($eventHandler.Contains("FoolPronounGuess") -or -not $eventHandler.Contains("owner.Character.AddDetailsTo(ev.Description);")) {
+    throw "SpireNet stable event description still uses the unavailable Fool pronoun API."
+}
 & $patcher -HostRoot $stableHostRoot -PatchRoot $patchRoot -GameVersion "v0.111.1" -GameCommit "cc1f9462"
 if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.111.1 replay patcher failed." }
 $stableShadow = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Search\ShadowServe.cs")
