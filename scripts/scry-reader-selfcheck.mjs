@@ -25,8 +25,9 @@ if (readerSource.includes('room._visuals.CombatState.Enemies') ||
   throw new Error('Scry enemy reader still depends on the nonexistent CombatState.Enemies member.');
 }
 if (!readerSource.includes('room._visuals.CombatState._enemies') ||
-    !modelSource.includes("get _enemies(): List<Creature>")) {
-  throw new Error('Scry enemy reader must use the ordered CombatState._enemies backing list.');
+    !modelSource.includes("get _enemies(): List<Creature>") ||
+    !modelSource.includes("this.field('_enemies')")) {
+  throw new Error('Scry enemy reader must use a CLR field read for the ordered CombatState._enemies backing list.');
 }
 if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
     !readerSource.includes('candidate.Entity.baseAddress === entity.baseAddress')) {
