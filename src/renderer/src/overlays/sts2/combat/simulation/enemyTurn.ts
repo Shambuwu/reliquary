@@ -103,6 +103,13 @@ export function resolveCurrentEnemyTurn(state: CombatState): SimulationResult {
   }
   if (parsedAttacks.length === 0) return uncertainResult([{ code: "no-living-enemy-attacks", message: "No living enemy attack could be resolved." }]);
 
+  if (parsedAttacks.length > 1) {
+    return uncertainResult([{
+      code: "enemy-order-unverified",
+      message: "The Scry enemy list order has not been verified against game execution order for multiple enemies."
+    }]);
+  }
+
   const next = cloneCombatState(state);
   if (next.enemies.kind !== "known" || next.player.hp.kind !== "known" ||
       next.player.block.kind !== "known" || next.player.powers.kind !== "known") {

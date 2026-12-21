@@ -135,73 +135,62 @@ Before enabling live recommendations by default:
 5. Add combat fixtures and regression cases from observed game states.
 
 
-## Phase 2 state-model foundations
+## Phase 2: independent simulation engine
 
-Power amount is not a duration. The model now carries duration and
-`skipNextDurationTick` separately, but the live adapter marks both unknown
-because the current reader observes power IDs and amounts only. The game source
-shows that Weak and Vulnerable tick duration on the Enemy side in
-`AfterTurnEnd`; other powers may use different side/owner rules. No lifecycle
-tick or expiration is simulated in this increment.
+Phase 2 adds an isolated transition engine under `src/renderer/src/overlays/sts2/combat/`. It remains independent of `combatPlanner.ts`, `combatRules.ts`, `CombatAdvisor.tsx`, and the overlay. It does not add a search algorithm.
 
-The game source distinguishes per-hit damage from total damage. A
-`SingleAttackIntent` reports its one modified hit; a `MultiAttackIntent`
-reports modified damage per hit and a repeat count. The current reader
-transports only the intent model class and rendered label, not these structured
-values. The new state model retains both raw fields and marks structured hit
-data unknown. It must not infer damage from ambiguous/localized labels or
-apply player damage modifiers a second time.
+### Module boundaries
 
-Player turn end has two phases before the side switch. Enemy turns execute in
-enemy-list order, with combat-end checks after each enemy. These source facts
-constrain the later enemy-turn simulator; no enemy-turn transition is added in
-this increment. Unknown card identities remain unidentified slots and are not
-playable actions.
+- `model.ts`, `clone.ts`, and `stateAdapter.ts` define and construct the simulator state, preserving partial observations and hidden draw-pile identities.
+- `actions/types.ts` and `actions/generate.ts` define `PlayCard` and `EndTurn`, and only expose playable actions for fully identified, supported cards.
+- `simulation/operations.ts` contains state mutations for energy, Block, damage, card movement, draws represented as unidentified slots, and conservative power application.
+- `simulation/powers.ts` holds the verified Strength, Weak, and Vulnerable damage modifiers. Unknown powers and nonempty relic lists are not silently ignored.
+- `simulation/cardDefinitions.ts` is deliberately limited to basic Strike/Defend variants, Bash, and Twin Strike. It is not a general card catalog.
+- `simulation/effects.ts` resolves a small effect representation. Unusual mechanics need an explicit verified handler before they can be simulated.
+- `simulation/events.ts` provides a bounded FIFO event queue with stable priority and registration order. It currently carries only events needed by the vertical slice; no broad relic or power trigger registry is implemented.
+- `simulation/enemyTurn.ts` resolves only supported currently observed ordinary attacks. `simulation/simulator.ts` validates actions, composes operations, and emits deterministic/uncertain/unsupported transition results.
+- `search/contracts.ts` remains algorithm-independent. It distinguishes complete from partial action sets, deterministic from weighted stochastic transitions, and failed transitions without successor states.
 
+### Pile and hidden-information invariants
 
-## Phase 2 mechanics verification and conservative boundaries
+For every pile with a known total, the required accounting equation is `total = known card identities + unidentified slots`. Both sides must be non-negative integers. A complete composition must have zero unidentified slots and its total must equal the number of known identities. Contradictory provider observations are preserved and rejected by validation rather than silently reconciled.
 
-The initial simulation operations are deliberately narrower than the existing
-planner. Pile accounting retains the provider's observed total even when it
-contradicts materialized identities, allowing the validator to report the
-invariant violation rather than masking it. Unknown hand slots never produce
-card-play actions; known card actions can coexist with an uncertainty diagnostic
-for unidentified slots.
+The adapter deliberately omits draw-pile identities and order, even though the legacy Scry transport may contain them for the existing Deck Tracker. It keeps draw count separately. Partially materialized hand, discard, and exhaust piles preserve every known identity plus an unidentified-slot count. Unidentified hand slots never generate `PlayCard` actions. The action generator may show known-card actions as a partial diagnostic set, but marks that set uncertain; the simulator and search contract refuse to expand it.
 
-The decompiled game source shows that `PowerCmd.Apply` runs amount-given and
-amount-received hooks and marks `SkipNextDurationTick` for debuffs applied to
-the player. Existing powers are changed through `ModifyAmount`, which also
-runs hooks. The current snapshot exposes neither these hook sources nor
-duration-tick metadata. Accordingly, the model preserves duration and
-skip-next-tick as unknown, reapplication invalidates stale lifecycle facts, and
-power applications are rejected when player-side relic/power hooks are unknown
-or outside the modeled subset.
+A draw creates only an unidentified hand slot. It never samples or invents a card identity. Unknown draw counts and unmodeled reshuffles stop the transition.
 
-Enemy attack intent code also distinguishes one-hit damage from total
-multi-hit damage. The game applies `Hook.ModifyDamage` while calculating each
-hit. The current Scry reader transports only the runtime intent class and
-rendered label, not the structured per-hit damage or repeat count. The new
-state model therefore stores raw intent observations while keeping structured
-attack data unknown. No incoming enemy attack should be simulated from the
-label alone; an enemy-turn transition must return uncertain until verified
-per-hit data is present.
+### Verified enemy intent damage
 
-The independent simulator now has an isolated action executor and an enemy-turn
-boundary. A card-play transition is deterministic only when the generated
-legal-action set is complete and every operation/effect resolves without
-unsupported hooks. If the hand is partial, the simulator returns uncertain even
-when a known card appears in the partial action subset. End turn returns
-uncertain with the current reader because enemy per-hit attack data is not
-transported. The enemy-turn boundary also refuses to invent new intents or
-power-duration ticks.
+The current reader obtains each intent's runtime model class and `getIntentLabelText()`. The decompiled source mirror shows:
 
-The existing planner section above describes its own legacy incoming-intent
-parser. That parser is not an authoritative feed for the new simulator. The
-new simulator requires structured per-hit damage and repeat count data, which
-the current Scry reader does not provide. Do not equate numeric intent text with
-verified damage semantics.
+- `SingleAttackIntent.GetIntentLabel` uses `GetSingleDamage` as its displayed damage.
+- `MultiAttackIntent.GetIntentLabel` uses the same `GetSingleDamage` per hit and supplies `Repeats` separately. The displayed per-hit value is not total damage.
+- `AttackIntent.GetSingleDamage` invokes `Hook.ModifyDamage` for the local player and truncates the result to a non-negative integer. Therefore the recognized display value already includes the game damage hooks and must not receive another Strength/Weak/Vulnerable adjustment.
+- `DeathBlowIntent` inherits single-attack display calculation, but its special move execution is not implemented here and remains unsupported.
 
-The source mirror used for these checks is a decompiled community mirror, not
-an official compatibility guarantee. The simulator remains isolated from
-`combatPlanner.ts`, `combatRules.ts`, and the overlay, and this work does not
-connect it to the existing planner or introduce a Beam Search implementation.
+The simulator accepts only `SingleAttackIntent` with a strict numeric label or `MultiAttackIntent` with a strict per-hit × repeat label. It strips formatting markup, not arbitrary localized prose. Unknown types, malformed labels, multi-intent compound actions, and DeathBlow execution are unsupported. The state adapter still marks the structured attack field unknown because it is not transported directly; the parser uses only the source-verified runtime class and its corresponding rendered label.
+
+Source references: [AttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/AttackIntent.cs), [SingleAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/SingleAttackIntent.cs), [MultiAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/MultiAttackIntent.cs), and [DeathBlowIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/DeathBlowIntent.cs).
+
+### Power lifecycle and unsupported mechanics
+
+Power amount is not assumed to be duration. The model stores `duration` and `skipNextDurationTick` independently. The current reader captures only power ID and amount, so both lifecycle fields remain unknown for a live snapshot. Weak/Vulnerable expiration is simulated only when both values are known and consistent with the observed amount. A player-applied debuff can have `SkipNextDurationTick` set; the simulator honors that flag only when it is explicitly known. Applying or reapplying a supported power currently leaves lifecycle fields unknown because amount-given/received hooks and the final duration are not modeled.
+
+Source references: [PowerCmd.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Commands/PowerCmd.cs), [WeakPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/WeakPower.cs), and [VulnerablePower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/VulnerablePower.cs).
+
+Other explicit boundaries:
+
+- Nonempty or unknown relic lists are not treated as inert; effects with unmodeled relic hooks are unsupported or uncertain.
+- Cards with unknown or non-null enchantment/affliction data, X-cost cards, unsupported card IDs, and unknown card costs cannot create playable actions.
+- Unknown powers or powers outside Strength, Weak, and Vulnerable stop affected transitions.
+- End turn discards only a fully identified hand whose card definitions and unmodified discard behavior are supported. It resolves the currently displayed enemy attack and then stops at `awaiting-observation`. It does not create future intents, draw a new hand, or reset energy.
+- Multi-enemy attack ordering is currently uncertain because the correspondence between `room.getEnemyNCreatures()` order and the game's execution order has not been verified. This is intentionally not approximated.
+- Player death cleanup, non-attack enemy actions, DeathBlow execution, compound enemy moves, unknown enemy intent formats, reshuffles, random outcomes, and unsupported card/power/relic triggers are not simulated.
+
+### Transition and event safety
+
+A deterministic transition is returned only after every required input, action, operation, and effect resolves. An uncertain or unsupported result has no successor-state field. `SearchActionSet` distinguishes complete actions from partial diagnostic lists, while `StateTransition` has explicit `uncertain` and `unsupported` variants with no state. Search helpers reject both partial action sets and failed transitions as expandable successors.
+
+The event queue is intentionally small: deterministic FIFO dispatch, stable listener ordering, a finite event budget, and explicit failure when a listener throws or loops. No speculative listener collection for every relic or power is included.
+
+The source used for these checks is a decompiled community mirror, not an official compatibility guarantee. Runtime labels and hooks must still be checked against each supported game build. The simulator is not connected to the existing advisor and this phase does not implement Beam Search.
