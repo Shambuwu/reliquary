@@ -76,6 +76,8 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
         bool hasReplayEvents = req["replay_events"] != null;
         JsonArray? replayEvents = req["replay_events"] as JsonArray;
         JsonObject? expectedLiveState = req["expected_live_state"] as JsonObject;
+        int[] branchActions = ReadIntArray(req["branch_actions"]);
+        string[] branchActionFingerprints = ReadStringArray(req["branch_action_fingerprints"]);
         ShadowReplayHeader? replayHeader = null;
         if (hasReplayEvents && replayEvents == null)
         {
@@ -119,6 +121,19 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
             if (expectedLiveState == null)
             {
                 throw new InvalidOperationException("typed replay requires expected_live_state from a complete Scry combat snapshot.");
+            }
+            if (branchActions.Length != branchActionFingerprints.Length)
+            {
+                throw new InvalidOperationException("branch_actions and branch_action_fingerprints must have identical lengths.");
+            }
+            string requestMode = req["mode"]?.GetValue<string>() ?? "fight";
+            if (requestMode == "decision" && branchActions.Length != 0)
+            {
+                throw new InvalidOperationException("decision mode cannot include branch_actions.");
+            }
+            if (requestMode is not ("verify_only" or "decision" or "branch" or "fight"))
+            {
+                throw new InvalidOperationException("unsupported typed replay mode: " + requestMode);
             }
             ValidateReplayEvents(replayEvents);
             replayHeader = ReadReplayHeader(req["replay_header"]);
@@ -174,6 +189,8 @@ $callAfter = @'
             replayActions,
             replayEvents,
             expectedLiveState,
+            branchActions,
+            branchActionFingerprints,
             expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $callBefore $callAfter "shadow driver typed replay argument"
@@ -183,6 +200,10 @@ $fieldAfter = @'
         private readonly int[] _replayActions;
         private readonly JsonArray? _replayEvents;
         private readonly JsonObject? _expectedLiveState;
+        private readonly int[] _branchActions;
+        private readonly string[] _branchActionFingerprints;
+        private int _branchActionIndex;
+        public JsonObject? DecisionSnapshot { get; private set; }
         private bool _liveStateMatched;
         private string _liveStateDetail = "";
         private int _liveStateFieldsCompared;
@@ -201,6 +222,8 @@ $paramAfter = @'
             int[] replayActions,
             JsonArray? replayEvents,
             JsonObject? expectedLiveState,
+            int[] branchActions,
+            string[] branchActionFingerprints,
             ulong expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $paramBefore $paramAfter "shadow driver event constructor parameter"
@@ -210,6 +233,8 @@ $assignAfter = @'
             _replayActions = replayActions;
             _replayEvents = replayEvents;
             _expectedLiveState = expectedLiveState;
+            _branchActions = branchActions;
+            _branchActionFingerprints = branchActionFingerprints;
 '@
 $shadow = Replace-ExactOnce $shadow $assignBefore $assignAfter "shadow driver event constructor assignment"
 
@@ -221,7 +246,7 @@ $selfTestCallBefore = @'
                 resampleSeed: 1234567UL, resampleMacro: false, forcedAction: 0, mode: "verify_only",
 '@
 $selfTestCallAfter = @'
-                shadowEnc, dummyIn, dummyOut, 99, s.actions, null, null, s.obsHash, s.kind, s.nActions,
+                shadowEnc, dummyIn, dummyOut, 99, s.actions, null, null, Array.Empty<int>(), Array.Empty<string>(), s.obsHash, s.kind, s.nActions,
                 resampleSeed: 1234567UL, resampleMacro: false, exactReplay: false, forcedAction: 0, mode: "verify_only",
 '@
 $shadow = Replace-ExactOnce $shadow $selfTestCallBefore $selfTestCallAfter "ShadowServe self-test constructor compatibility"
