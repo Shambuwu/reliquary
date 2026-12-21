@@ -167,11 +167,11 @@ The decompiled source mirror at commit `64ed626b7ec9692bc54536b0123fc3cb580c28da
 
 - `SingleAttackIntent.GetIntentLabel` calls `GetTotalDamage`, which is `GetSingleDamage`; its `Repeats` getter returns 1.
 - `MultiAttackIntent.GetIntentLabel` adds `GetSingleDamage` and `Repeats` separately. Its total is per-hit damage multiplied by the repeat count. The displayed per-hit value is not total damage.
-- `AttackIntent.GetSingleDamage` calls `Hook.ModifyDamage` for the local player and truncates the result to a non-negative integer. A value obtained from this method is already modified and must not receive another Strength/Weak/Vulnerable adjustment.
+- `AttackIntent.GetSingleDamage` calls `Hook.ModifyDamage` for the local player and truncates the result to a non-negative integer. It passes `ValueProp.Move`; `ValuePropExtensions.IsPoweredAttack` confirms Move is powered unless explicitly marked Unpowered. Thus the preview includes applicable enemy Strength/Weak and player Vulnerable modifiers. A value obtained from this method must not receive those modifiers a second time.
 - `DeathBlowIntent` derives from `SingleAttackIntent`, but has a distinct intent type and special move execution. It remains unsupported.
 - The Scry property reader can read model properties such as `Repeats`, but cannot safely invoke the hook-aware `GetSingleDamage` method or execute the `DamageCalc` delegate. The numeric label is deliberately not treated as structured input, even when it looks like an integer or `NxM`.
 
-The game executes enemies in `CombatManager.ExecuteEnemyTurn` by iterating `_state.Enemies.ToList()`. For each creature still contained in the combat state, it performs the visual intent, calls `Creature.TakeTurn`, waits, and calls `CheckWinCondition` before proceeding to the next enemy. `Creature.TakeTurn` delegates to `MonsterModel.PerformMove` unless the monster spawned this turn. The intent is therefore a preview of the current `MoveState`, not proof that the move action consists only of the displayed attack. A move can carry multiple intents or action-side effects.
+The game executes enemies in `CombatManager.ExecuteEnemyTurn` by iterating `_state.Enemies.ToList()`. For each creature still contained in the combat state, it performs the visual intent, calls `Creature.TakeTurn`, waits, and calls `CheckWinCondition` before proceeding to the next enemy. `Creature.TakeTurn` delegates to `MonsterModel.PerformMove` unless the monster spawned this turn. The intent is therefore a preview of the current `MoveState`, not proof that the move action consists only of the displayed attack. A move can carry multiple intents or action-side effects. `CheckWinCondition` considers pending loss and `IsEnding`; `IsEnding` depends on alive primary enemies and `Hook.ShouldStopCombatFromEnding`.
 
 The Scry reader now obtains `CombatState.Enemies` directly and matches each creature to its `NCreature` node by object identity. This preserves the same model-list order used by `ExecuteEnemyTurn`; Godot child order is no longer treated as execution order. `CombatState.SortEnemiesBySlotName` and `SetEnemyIndex` further confirm that this list is the game-managed order.
 
@@ -188,6 +188,7 @@ Source references (community decompile, not an official compatibility guarantee)
 - [CombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatState.cs)
 - [Creature.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Entities/Creatures/Creature.cs)
 - [CreatureCmd.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Commands/CreatureCmd.cs)
+- [ValuePropExtensions.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/ValueProps/ValuePropExtensions.cs)
 - [MonsterModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/MonsterModel.cs)
 
 ### Strength, Weak, and Vulnerable lifecycle
@@ -215,7 +216,7 @@ Source references:
 - Live hit count can be observed through `Repeats`, but it is insufficient without structured damage and a verified MoveState action.
 - Move-specific secondary effects, multiple-intent move behavior, summons, non-attack actions, DeathBlow, random branches, and enemy-specific action logic remain unsupported.
 - Game execution checks combat-end conditions between enemies. The reader does not expose all state required to reproduce `IsEnding`, pending-loss handling, death cleanup, and hook-driven combat suppression. A lethal player hit therefore returns unsupported without a successor state.
-- The game checks `_state.ContainsCreature(enemy)` before an enemy acts. The reader's current snapshot does not preserve the full membership/history semantics needed to prove every simulated removal. HP-zero entries are skipped in the arithmetic helper, but this is not yet a live-verified enemy-death transition.
+- The game checks `_state.ContainsCreature(enemy)` before an enemy acts. `CreatureCmd.Kill` removes an enemy from `CombatState.Enemies` only when `Hook.ShouldCreatureBeRemovedFromCombatAfterDeath` allows it, and removal may be deferred while the monster is performing its move. The reader exposes current list membership, not the hook decision/history needed to reproduce every simulated removal. HP-zero entries are skipped in the arithmetic helper, but this is not yet a live-verified enemy-death transition.
 - The simulator does not predict future intents, draw a new hand, or synthesize random outcomes.
 
 ### Transition and event safety
