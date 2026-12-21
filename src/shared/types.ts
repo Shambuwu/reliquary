@@ -174,6 +174,8 @@ export interface Sts2Intent {
 export interface Sts2CombatPower {
   id: string
   amount: number
+  /** Public PowerModel lifecycle flag; null when the read is unavailable. */
+  skipNextDurationTick?: boolean | null
 }
 
 /** Verified mechanical interpretation of a power or a card-applied status. */
