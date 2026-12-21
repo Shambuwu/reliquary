@@ -16,7 +16,7 @@ export type CombatEffect =
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -417,7 +417,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
           next.player.powers,
           {
             ...effect.status,
-            amount: (effect.amountPerEnergy ? energySpent : effect.status.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+            amount: ((effect.amountPerEnergy ? energySpent : effect.status.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel) * (effect.amountSign ?? 1)
           }
         )
         descriptionParts.push('apply ' + effect.status.id + ' to player')
