@@ -16,6 +16,9 @@ export interface SpireNetShadowSummary {
   total_ms?: number
   restore_ms?: number
   rollout_ms?: number
+  hp_after?: number
+  max_hp?: number
+  potions_after?: number
   decision_snapshot?: {
     decision_kind: string
     action_count: number
