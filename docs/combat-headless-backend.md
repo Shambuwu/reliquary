@@ -77,7 +77,7 @@ The host pool is currently enabled on Windows when the packaged `resources/Spire
 
 Run the pinned build locally against the installed game:
 
-    npm run headless:prepare -- --GameDir "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Slay the Spire 2"
+    npm run headless:prepare -- --GameDir "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
 
 The active build script validates `release_info.json`, the exact `sts2.dll` SHA-256, .NET 9 and Python before downloading SpireNet v1.1. It applies the version-specific replay patch, injects Reliquary's replay adapter, builds the host, runs the upstream boot/driver/shadow/observation self-tests, exports the vocabulary, builds the immutable distribution and verifies the packaged executable.
 
