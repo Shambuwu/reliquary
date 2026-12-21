@@ -91,8 +91,8 @@ export function runStateAdapterTests(): void {
         kind: "known",
         value: {
           damagePerHit: { kind: "unknown", reason: "field-not-observed" },
-          hitCount: { kind: "unknown", reason: "field-not-observed" },
-          damageAlreadyModified: { kind: "unknown", reason: "field-not-observed" },
+          hitCount: { kind: "known", value: 1 },
+          damageAlreadyModified: { kind: "known", value: true },
           complete: false,
           moveExecutionVerified: false,
           postDamageHooksVerified: false
