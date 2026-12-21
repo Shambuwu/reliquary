@@ -67,6 +67,7 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
   return {
     ...enemy,
     modelId: cloneKnowledge(enemy.modelId, (value) => value),
+    nextMoveId: cloneKnowledge(enemy.nextMoveId, (value) => value),
     name: cloneKnowledge(enemy.name, (value) => value),
     hp: cloneKnowledge(enemy.hp, (value) => value),
     maxHp: cloneKnowledge(enemy.maxHp, (value) => value),
