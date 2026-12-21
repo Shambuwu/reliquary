@@ -133,6 +133,8 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   flatDamageReduction?: number
   retaliationDamagePerHit?: number
   damageDealtBonusPerStack?: number
+  /** Extra damage per stack when playing a Shiv-tagged card. */
+  shivDamageBonusPerStack?: number
   /** Block gained per stack, e.g. Dexterity. */
   blockBonusPerStack?: number
   /** Damage per stack applied by poison at the next enemy turn boundary. */
