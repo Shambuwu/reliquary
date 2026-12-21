@@ -415,10 +415,10 @@ internal sealed class ShadowReplaySelection
     private readonly CardSelectContext _context;
     private readonly IReadOnlyList<CardModel> _picks;
     private int _next;
-    private bool _emptyChoiceApplied;
 
     public bool AllPicksApplied => _next == _picks.Count;
     public bool Completed { get; private set; }
+    public bool CanCloseFrame => Completed || AllPicksApplied;
 
     public ShadowReplaySelection(ICardSelectHostView view, CardSelectContext context, IReadOnlyList<CardModel> picks)
     {
@@ -443,7 +443,6 @@ internal sealed class ShadowReplaySelection
             int skip = Find(decision, Verb.Skip);
             if (skip >= 0)
             {
-                _emptyChoiceApplied = true;
                 Completed = true;
                 return skip;
             }
