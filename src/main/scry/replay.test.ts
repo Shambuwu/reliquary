@@ -204,6 +204,7 @@ export function runCombatReplayTests(): void {
   const unreadable = readCombatReplay(contextWithReplay(retryReplay));
   assert.equal(unreadable.deltaComplete, false);
   assert.equal(unreadable.events.length, 0);
+  assert.match(unreadable.diag ?? '', /replay event 0 .*type=99/);
   retryEvents.replace(0, hookEvent(44, 2));
   const retried = readCombatReplay(contextWithReplay(retryReplay));
   assert.equal(retried.replayReset, true);
