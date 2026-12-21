@@ -28,6 +28,18 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost.Driver\HostSession.cs")) -
     throw "Pinned SpireNet v1.1 source does not contain the expected host projects."
 }
 
+# This pinned upstream file uses the same no-hook local-cost API injected into
+# the Scry/host state parity check. Keep its enum namespace and call in sync.
+$catalogExportPath = Join-Path $sourceHost "SpireHost.Obs\Vocab\CatalogExport.cs"
+if (-not (Test-Path $catalogExportPath)) {
+    throw "Pinned SpireNet v1.1 source is missing CatalogExport.cs."
+}
+$catalogExport = Get-Content -Raw -Path $catalogExportPath
+if (-not $catalogExport.Contains("GetWithModifiers(CostModifiers.None)") -or
+    -not $catalogExport.Contains("using MegaCrit.Sts2.Core.Entities.Cards;")) {
+    throw "Pinned SpireNet card-cost API/namespace no longer matches the injected live-state adapter."
+}
+
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 $patcher = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
