@@ -115,4 +115,162 @@ if ($replayer.Contains($oldCondition) -or -not $replayer.Contains($newCondition)
 }
 Set-Content -Path $replayerPath -Value $replayer -NoNewline -Encoding utf8
 
+
+# v0.115.0 split CharacterStats totals into Standard/Blitz/Dread mode records
+# and replaced ProgressState.NumberOfRuns with aggregate methods. Keep the
+# v0.111.1 source path untouched by applying this adapter only to the v0.115.0
+# profile. Reflection lets this one SpireNet source build against both layouts
+# without compiling against members that exist in only one game version.
+$profilePath = Join-Path $HostRoot "SpireHost.Core\Boot\VeteranProfile.cs"
+if (-not (Test-Path $profilePath)) { throw "SpireNet VeteranProfile.cs is missing." }
+$profile = Get-Content -Raw -Path $profilePath
+$profile = Replace-ExactOnce $profile 'cs.TotalWins = 1;' 'SetStandardModeStat(cs, "TotalWins", 1);' "v0.115.0 standard-mode win statistic"
+$profile = Replace-ExactOnce $profile 'cs.TotalLosses = 1;' 'SetStandardModeStat(cs, "TotalLosses", 1);' "v0.115.0 standard-mode loss statistic"
+$profile = Replace-ExactOnce $profile 'if (p.NumberOfRuns <= 0 || p.EnableFtues' 'if (GetProgressRunCount(p) <= 0 || p.EnableFtues' "v0.115.0 restore run-count check"
+$profile = Replace-ExactOnce $profile 'p.NumberOfRuns > 0' 'GetProgressRunCount(p) > 0' "v0.115.0 profile run-count invariant"
+$profile = Replace-ExactOnce $profile 'cs.TotalWins + cs.TotalLosses > 0' 'GetCharacterRunCount(cs) > 0' "v0.115.0 character run-count invariant"
+
+$helpers = @'
+    private static object GetStandardModeStats(CharacterStats stats)
+    {
+        object? standardStats = ReadMember(stats, "StandardStats");
+        if (standardStats != null)
+        {
+            return standardStats;
+        }
+
+        MethodInfo? getStatsForMode = stats.GetType()
+            .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .FirstOrDefault(method =>
+            {
+                if (method.Name != "GetStatsForMode")
+                {
+                    return false;
+                }
+                ParameterInfo[] parameters = method.GetParameters();
+                return parameters.Length == 1 &&
+                    (parameters[0].ParameterType.IsEnum ||
+                     Nullable.GetUnderlyingType(parameters[0].ParameterType)?.IsEnum == true);
+            });
+        if (getStatsForMode != null)
+        {
+            Type parameterType = getStatsForMode.GetParameters()[0].ParameterType;
+            Type enumType = Nullable.GetUnderlyingType(parameterType) ?? parameterType;
+            object standardMode = Enum.Parse(enumType, "Standard");
+            object? result = getStatsForMode.Invoke(stats, new[] { standardMode });
+            if (result != null)
+            {
+                return result;
+            }
+        }
+
+        // v0.111.1 exposes the totals directly on CharacterStats.
+        return stats;
+    }
+
+    private static object? ReadMember(object target, string name)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        PropertyInfo? property = target.GetType().GetProperty(name, flags);
+        if (property?.GetGetMethod(true) is MethodInfo getter)
+        {
+            return getter.Invoke(target, null);
+        }
+        FieldInfo? field = target.GetType().GetField(name, flags);
+        return field?.GetValue(target);
+    }
+
+    private static void SetIntMember(object target, string name, int value)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        PropertyInfo? property = target.GetType().GetProperty(name, flags);
+        if (property?.GetSetMethod(true) is MethodInfo setter)
+        {
+            Type valueType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+            setter.Invoke(target, new[] { Convert.ChangeType(value, valueType) });
+            return;
+        }
+        FieldInfo? field = target.GetType().GetField(name, flags);
+        if (field != null)
+        {
+            Type valueType = Nullable.GetUnderlyingType(field.FieldType) ?? field.FieldType;
+            field.SetValue(target, Convert.ChangeType(value, valueType));
+            return;
+        }
+        throw new MissingMemberException(target.GetType().FullName, name);
+    }
+
+    private static bool TryReadIntMemberOrMethod(object target, string name, out int value)
+    {
+        object? memberValue = ReadMember(target, name);
+        if (memberValue != null)
+        {
+            value = Convert.ToInt32(memberValue);
+            return true;
+        }
+
+        MethodInfo? method = target.GetType()
+            .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .FirstOrDefault(candidate => candidate.Name == name && candidate.GetParameters().Length == 0);
+        if (method != null)
+        {
+            object? result = method.Invoke(target, null);
+            if (result != null)
+            {
+                value = Convert.ToInt32(result);
+                return true;
+            }
+        }
+
+        value = 0;
+        return false;
+    }
+
+    private static void SetStandardModeStat(CharacterStats stats, string name, int value)
+    {
+        SetIntMember(GetStandardModeStats(stats), name, value);
+    }
+
+    private static int GetCharacterRunCount(CharacterStats stats)
+    {
+        object modeStats = GetStandardModeStats(stats);
+        TryReadIntMemberOrMethod(modeStats, "TotalWins", out int wins);
+        TryReadIntMemberOrMethod(modeStats, "TotalLosses", out int losses);
+        return wins + losses;
+    }
+
+    private static int GetProgressRunCount(ProgressState progress)
+    {
+        if (TryReadIntMemberOrMethod(progress, "GetTotalNumberOfRuns", out int totalRuns) ||
+            TryReadIntMemberOrMethod(progress, "NumberOfRuns", out totalRuns))
+        {
+            return totalRuns;
+        }
+
+        TryReadIntMemberOrMethod(progress, "GetTotalNumberOfWins", out int wins);
+        if (wins == 0)
+        {
+            TryReadIntMemberOrMethod(progress, "Wins", out wins);
+        }
+        TryReadIntMemberOrMethod(progress, "GetTotalNumberOfLosses", out int losses);
+        if (losses == 0)
+        {
+            TryReadIntMemberOrMethod(progress, "Losses", out losses);
+        }
+        return wins + losses;
+    }
+
+'@
+$profile = Replace-ExactOnce $profile '    private static ProgressState Build()' ($helpers + '    private static ProgressState Build()') "v0.115.0 statistics compatibility helpers"
+if ($profile.Contains('cs.TotalWins') -or $profile.Contains('cs.TotalLosses') -or
+    $profile.Contains('p.NumberOfRuns')) {
+    throw "SpireNet VeteranProfile still contains removed v0.115.0 statistics members."
+}
+if (-not $profile.Contains('SetStandardModeStat(cs, "TotalWins", 1)') -or
+    -not $profile.Contains('GetTotalNumberOfRuns') -or
+    -not $profile.Contains('GetCharacterRunCount(cs) > 0')) {
+    throw "SpireNet v0.115.0 VeteranProfile compatibility verification failed."
+}
+Set-Content -Path $profilePath -Value $profile -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
