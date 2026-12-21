@@ -7,6 +7,7 @@ import type {
 
 function card(id: string, cost: number): Sts2Card {
   return {
+    instanceId: "game-card:" + id,
     id,
     upgradeLevel: 0,
     enchantment: null,
@@ -32,6 +33,7 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
       // The state adapter must not copy them into CombatState.
       draw: [card("HIDDEN_DRAW_CARD_A", 1), card("HIDDEN_DRAW_CARD_B", 2)],
       drawCount: 2,
+      playCount: 0,
       handCount: 1,
       discardCount: 0,
       exhaustCount: 2,
@@ -40,8 +42,8 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
       exhaust: [],
       relics: ["BURNING_BLOOD"],
       availability: {
-        counts: { draw: true, hand: true, discard: true, exhaust: true },
-        compositions: { hand: true, discard: true, exhaust: false },
+        counts: { draw: true, play: true, hand: true, discard: true, exhaust: true },
+        compositions: { draw: true, play: true, hand: true, discard: true, exhaust: false },
         relics: true
       }
     },
@@ -56,6 +58,7 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
           block: 0,
           powers: [],
           powersComplete: true,
+          intentsComplete: true,
           intents: [{
             type: "SingleAttackIntent",
             valueLabel: "6",
@@ -68,6 +71,8 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
       ],
       player: {
         energy: 3,
+        maxEnergy: 3,
+        stars: 0,
         currentHp: 40,
         maxHp: 50,
         block: 2,
@@ -75,7 +80,8 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
         powersComplete: true
       },
       isCombatInProgress: true,
-      currentSide: 1
+      currentSide: 1,
+      roundNumber: 1
     },
     cardData: {
       STRIKE: {
