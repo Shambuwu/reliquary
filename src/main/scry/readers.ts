@@ -93,7 +93,7 @@ export interface RawCard {
   upgradeLevel: number
   enchantment: string | null
   affliction?: string | null
-  costsX: boolean
+  costsX: boolean | null
   cost: number | null
   defaultCost: number | null
   isPermanent: boolean
@@ -141,16 +141,17 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
   if (!card) return null
   const energyCost = card._energyCost
   const id = card.Id.Entry
+  const meta = cardMeta(card, id)
   return {
     instanceId: String(card.baseAddress),
     id,
-    meta: cardMeta(card, id),
+    meta,
     upgradeLevel: card._currentUpgradeLevel,
     enchantment: card.Enchantment?.Id.Entry ?? null,
     affliction: card.Affliction?.Id.Entry ?? null,
-    costsX: energyCost?.CostsX ?? false,
+    costsX: energyCost ? energyCost.CostsX : null,
     cost: energyCost?.getCurrentCost() ?? null,
-    defaultCost: energyCost?.Canonical ?? null,
+    defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
     isPermanent: card._deckVersion !== null,
     baseAddress: card.baseAddress
   }
