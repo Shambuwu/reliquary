@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readCombatReplay } from './readers';
+import { CombatReplayAccumulator } from './combatReplayAccumulator';
 import type { GodotContext } from './godot';
 
 class FakeArray<T> {
@@ -228,6 +229,41 @@ export function runCombatReplayTests(): void {
   assert.equal(secondBatch.events.length, 2);
   assert.equal(secondBatch.events[0].index, 2048);
   assert.equal(secondBatch.events[1].index, 2049);
+
+  // The main-process accumulator checks ordering independently and only
+  // marks a long replay ready after every bounded batch has been appended.
+  const accumulator = new CombatReplayAccumulator();
+  const accumulatedFirst = accumulator.apply(firstBatch);
+  assert.equal(accumulatedFirst.state.status, 'recording');
+  assert.equal(accumulatedFirst.state.complete, false);
+  assert.equal(accumulatedFirst.state.events.length, 2048);
+  const accumulatedSecond = accumulator.apply(secondBatch);
+  assert.equal(accumulatedSecond.state.status, 'recording');
+  assert.equal(accumulatedSecond.state.complete, true);
+  assert.equal(accumulatedSecond.state.events.length, 2050);
+  assert.equal(accumulatedSecond.state.events[2049]?.index, 2049);
+  const unavailableDelta = {
+    ...secondBatch,
+    status: 'unavailable' as const,
+    diag: 'temporary Scry read failure'
+  };
+  const preserved = accumulator.apply(unavailableDelta);
+  assert.equal(preserved.state.status, 'unavailable');
+  assert.equal(preserved.state.complete, false);
+  assert.equal(preserved.state.events.length, 2050);
+  const recovered = accumulator.apply({ ...secondBatch, status: 'recording', events: [], eventsFrom: 2050, deltaComplete: true });
+  assert.equal(recovered.state.status, 'recording');
+  assert.equal(recovered.state.complete, true);
+  assert.equal(recovered.state.events.length, 2050);
+
+  const gap = accumulator.apply({
+    ...secondBatch,
+    eventsFrom: 3,
+    events: [hookEvent(88, 1) as never]
+  });
+  assert.equal(gap.state.status, 'incomplete');
+  assert.equal(gap.state.complete, false);
+  assert.match(gap.state.diag ?? '', /replay gap/);
 
   // Replacing the replay object resets the absolute event cursor.
   const replacementEvents = new FakeList([resumeEvent(99)]);
