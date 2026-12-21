@@ -121,6 +121,7 @@ function makeReplay(address: string, events: FakeList): FakeObject {
       nextActionId: 10,
       nextChecksumId: 12,
       nextHookId: 14,
+      rewardIds: new FakeList([]),
       events,
       checksumData: new FakeList([])
     }, 'CombatReplay', address)
@@ -172,6 +173,7 @@ export function runCombatReplayTests(): void {
   assert.equal(first.events[3].choiceType, 6);
   assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
   assert.deepEqual(first.events[3].choiceCombatCardIndexes, [17, 18]);
+  assert.equal(first.headerComplete, true);
   assert.equal(first.checkpointPresent, true);
   assert.equal(first.checkpointStartTime, 123456);
   assert.equal(first.checkpointActIndex, 1);
@@ -212,7 +214,7 @@ export function runCombatReplayTests(): void {
   // A concurrent list mutation invalidates the entire delta. A stable retry
   // returns the same event index, proving that no half-read is committed.
   let mutateDuringRead = true;
-  const mutatingEvent = new FakeObject({}, { eventType: 2, hookId: 55, gameActionType: 3 }, 'CombatReplayEvent');
+  const mutatingEvent = new FakeObject({}, { eventType: 2, playerId: 123, hookId: 55, gameActionType: 3 }, 'CombatReplayEvent');
   const originalGetField = mutatingEvent.getFieldValue.bind(mutatingEvent);
   mutatingEvent.getFieldValue = (key: string) => {
     const value = originalGetField(key);
@@ -256,10 +258,13 @@ export function runCombatReplayTests(): void {
   const accumulator = new CombatReplayAccumulator();
   const accumulatedFirst = accumulator.apply(firstBatch);
   assert.equal(accumulatedFirst.state.status, 'recording');
+  assert.equal(accumulatedFirst.state.headerComplete, true);
+  assert.equal(accumulatedFirst.state.eventsComplete, false);
   assert.equal(accumulatedFirst.state.complete, false);
   assert.equal(accumulatedFirst.state.events.length, 2048);
   const accumulatedSecond = accumulator.apply(secondBatch);
   assert.equal(accumulatedSecond.state.status, 'recording');
+  assert.equal(accumulatedSecond.state.eventsComplete, true);
   assert.equal(accumulatedSecond.state.complete, true);
   assert.equal(accumulatedSecond.state.events.length, 2050);
   assert.equal(accumulatedSecond.state.events[2049]?.index, 2049);
