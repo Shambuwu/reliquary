@@ -227,8 +227,24 @@ if ($LASTEXITCODE -ne 0) { throw "SpireHost boot self-test failed." }
 if ($LASTEXITCODE -ne 0) { throw "SpireHost driver self-test failed." }
 & $exe --shadow-selftest
 if ($LASTEXITCODE -ne 0) { throw "SpireHost shadow worker self-test failed." }
-& $exe obs --selftest --quick
-if ($LASTEXITCODE -ne 0) { throw "SpireHost observation self-test failed." }
+$obsReport = Join-Path $hostRoot "out\obs-selftest.json"
+& $exe obs --selftest --quick --out $obsReport
+$obsExit = $LASTEXITCODE
+if (-not (Test-Path $obsReport)) {
+    throw "SpireHost observation self-test did not write its JSON report (exit $obsExit)."
+}
+$obsResult = Get-Content -Raw -Path $obsReport | ConvertFrom-Json
+$failedObsCases = @($obsResult.cases | Where-Object { -not $_.Ok })
+if ($obsExit -ne 0 -or -not $obsResult.ok) {
+    $failedDetails = @($failedObsCases | ForEach-Object {
+        $detail = ConvertTo-Json -InputObject $_.Detail -Compress -Depth 16
+        if ($detail.Length -gt 2400) { $detail = $detail.Substring(0, 2400) + "..." }
+        "$($_.Name): $detail"
+    })
+    if ($failedDetails.Count -eq 0) { $failedDetails = @("No failed case details were present in the JSON report.") }
+    throw ("SpireHost observation self-test failed (exit {0}); failed cases: {1}; report: {2}" -f
+        $obsExit, ($failedDetails -join " | "), $obsReport)
+}
 
 $makeDist = Join-Path $hostRoot "make-dist.ps1"
 & $makeDist -Label "reliquary"
