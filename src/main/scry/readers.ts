@@ -587,16 +587,17 @@ export interface RawCombatReplay {
   gitCommit: string | null
   modelIdHash: number | null
   checkpointPresent: boolean
+  headerComplete: boolean
   checkpointStartTime: number | null
   checkpointActIndex: number | null
   checkpointPlayerCount: number | null
   checkpointHasPreFinishedRoom: boolean | null
   runStartTime: number | null
-  choiceIds: number[]
+  choiceIds: number[] | null
   nextActionId: number | null
   nextChecksumId: number | null
   nextHookId: number | null
-  rewardIds: number[]
+  rewardIds: number[] | null
   eventCount: number
   eventsFrom: number
   events: RawCombatReplayEvent[]
@@ -623,16 +624,17 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
     gitCommit: null,
     modelIdHash: null,
     checkpointPresent: false,
+    headerComplete: false,
     checkpointStartTime: null,
     checkpointActIndex: null,
     checkpointPlayerCount: null,
     checkpointHasPreFinishedRoom: null,
     runStartTime: null,
-    choiceIds: [],
+    choiceIds: null,
     nextActionId: null,
     nextChecksumId: null,
     nextHookId: null,
-    rewardIds: [],
+    rewardIds: null,
     eventCount: 0,
     eventsFrom: 0,
     events: [],
@@ -655,16 +657,17 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
         gitCommit: null,
         modelIdHash: null,
         checkpointPresent: false,
+        headerComplete: false,
         checkpointStartTime: null,
         checkpointActIndex: null,
         checkpointPlayerCount: null,
         checkpointHasPreFinishedRoom: null,
         runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
-        choiceIds: [],
+        choiceIds: null,
         nextActionId: null,
         nextChecksumId: null,
         nextHookId: null,
-        rewardIds: [],
+        rewardIds: null,
         eventCount: 0,
         eventsFrom: 0,
         events: [],
@@ -689,12 +692,29 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
         ? safeReplay(() => checkpoint.object('PreFinishedRoom', true) !== null, null)
         : null,
       runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
-      choiceIds: safeReplay(() => replay.ChoiceIds, []),
+      choiceIds: safeReplay(() => replay.ChoiceIds, null),
       nextActionId: safeReplay(() => replay.NextActionId, null),
       nextChecksumId: safeReplay(() => replay.NextChecksumId, null),
       nextHookId: safeReplay(() => replay.NextHookId, null),
-      rewardIds: safeReplay(() => replay.RewardIds, [])
+      rewardIds: safeReplay(() => replay.RewardIds, null)
     }
+    replayHeader.headerComplete =
+      typeof replayHeader.version === 'string' &&
+      typeof replayHeader.gitCommit === 'string' &&
+      typeof replayHeader.modelIdHash === 'number' &&
+      replayHeader.checkpointPresent &&
+      typeof replayHeader.checkpointStartTime === 'number' &&
+      typeof replayHeader.checkpointActIndex === 'number' &&
+      typeof replayHeader.checkpointPlayerCount === 'number' &&
+      typeof replayHeader.checkpointHasPreFinishedRoom === 'boolean' &&
+      typeof replayHeader.runStartTime === 'number' &&
+      replayHeader.runStartTime === replayHeader.checkpointStartTime &&
+      replayHeader.choiceIds !== null &&
+      typeof replayHeader.nextActionId === 'number' &&
+      typeof replayHeader.nextChecksumId === 'number' &&
+      typeof replayHeader.nextHookId === 'number' &&
+      replayHeader.rewardIds !== null
+
     const events = replay.Events
     const versionBefore = events.version
     const eventCount = events.length
