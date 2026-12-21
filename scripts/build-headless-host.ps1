@@ -129,12 +129,6 @@ if (-not (Test-Path $shadowReplayPatch)) {
 & $shadowReplayPatch -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion $expectedVersion -GameCommit $expectedCommit
 if ($LASTEXITCODE -ne 0) { throw "Reliquary exact-replay patch failed." }
 
-$sourceNotes = Join-Path $sourceRoot.FullName "notes"
-if (-not (Test-Path $sourceNotes)) {
-    throw "SpireNet v1.1 notes directory was not found."
-}
-Copy-Item -Recurse -Force $sourceNotes (Join-Path $cacheRoot "notes")
-
 # The upstream preparation script is pinned to v0.113.1. Retarget its exact
 # assembly/profile checks to the user's verified build. Its PCK parser still
 # validates every extracted localization entry against the pack's MD5 index.
