@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.33', 'app version should be bumped for SpireNet v0.115.0 host startup catalog compatibility');
+assert.equal(pkg.version, '0.10.34', 'app version should be bumped for SpireNet v0.115.0 host vocabulary fingerprint handoff');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -66,8 +66,14 @@ assert.ok(manager.includes("'v0.111.1'"));
 assert.ok(hostClient.includes("args.push('--game-dir', this.gameDirectory)"));
 assert.ok(hostClient.includes('env.DOTNET_ROOT = this.dotnetRoot'));
 assert.ok(builder.includes('localization bundle profile'));
+assert.ok(builder.includes('$exportedVocab = Join-Path $vocabExport "vocab.json"'));
+assert.ok(builder.includes('$exportedVocabData.sts2_sha256 -ne $actualHash'));
+assert.ok(builder.includes('$exportedVocabData.game_version -ne $expectedVersion'));
+assert.ok(builder.includes('Copy-Item -Force $exportedVocab $vocabFile'));
 assert.ok(builder.includes('$outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"'));
+assert.ok(builder.includes('Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")'));
 assert.ok(builder.includes('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")'));
+assert.ok(builder.indexOf('Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")') < builder.indexOf('& $exe --boot'));
 assert.ok(builder.indexOf('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")') < builder.indexOf('& $exe --boot'));
 
 assert.ok(builder.includes('hostGameDir = (Join-Path $hostRoot "game")'));
