@@ -173,6 +173,7 @@ internal static class ShadowDecisionSnapshot
                 ["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status,
                 ["affliction"] = card.Affliction?.Id.Entry,
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
+                ["current_cost"] = card.EnergyCost.GetResolved(),
                 ["default_cost"] = card.EnergyCost.Canonical,
                 ["costs_x"] = card.EnergyCost.CostsX
             });
