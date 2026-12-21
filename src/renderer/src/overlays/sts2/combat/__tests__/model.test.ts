@@ -19,14 +19,20 @@ export function runModelTests(): void {
   assert.deepEqual(copy.rng, { kind: "unknown", reason: "exact-state-unavailable" });
   assert.deepEqual(copy.player.maxEnergy, source.player.maxEnergy);
   assert.equal(copy.enemies.kind, "known");
-  if (copy.enemies.kind === "known" && source.enemies.kind === "known") {
+  const intentMutation = cloneCombatState(source);
+  if (intentMutation.enemies.kind === "known" && source.enemies.kind === "known") {
     const incompleteIntent = {
       kind: "incomplete" as const,
       known: [{ type: "SingleAttackIntent", valueLabel: "6", attack: { kind: "unknown" as const, reason: "field-not-observed" as const } }],
       reason: "incomplete-data" as const
     };
-    copy.enemies.value[0].currentIntents = incompleteIntent;
+    intentMutation.enemies.value[0].currentIntents = incompleteIntent;
+    assert.equal(intentMutation.enemies.value[0].currentIntents.kind, "incomplete");
     assert.equal(source.enemies.value[0].currentIntents.kind, "known");
+    assert.equal(copy.enemies.kind, "known");
+    if (copy.enemies.kind === "known") {
+      assert.equal(copy.enemies.value[0].currentIntents.kind, "known");
+    }
   }
 
 
