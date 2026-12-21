@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.38', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
+assert.equal(pkg.version, '0.10.39', 'app version should include the Windows SpireNet profile BOM fix');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -73,6 +73,7 @@ assert.ok(!builder.includes('Join-Path $sourceRoot.FullName "notes"'));
 assert.ok(builder.includes('& $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")'));
 assert.ok(!builder.includes('& $packagedExe --game-dir'));
 assert.ok(manager.includes("'v0.115.0'"));
+assert.ok(manager.includes("profileText.replace(/^\\uFEFF/, '')"), 'installed profile reader must tolerate the UTF-8 BOM written by Windows PowerShell');
 assert.ok(manager.includes("'v0.111.1'"));
 assert.ok(hostClient.includes("args.push('--game-dir', this.gameDirectory)"));
 assert.ok(hostClient.includes('env.DOTNET_ROOT = this.dotnetRoot'));
