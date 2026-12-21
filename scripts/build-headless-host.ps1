@@ -68,6 +68,42 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
     throw "SpireNet v1.1 host project was not found in the downloaded source."
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
+
+# Compile Reliquary's replay adapter into the pinned host and register its
+# one-shot lifecycle after the normal production modules. The lifecycle is
+# inert unless a shadow replay request arms it.
+$patchRoot = Join-Path $repoRoot "headless\\spirenet-patches"
+$bootstrapSource = Join-Path $patchRoot "ShadowReplayBootstrap.cs"
+$mappingSource = Join-Path $patchRoot "ShadowReplayMapping.cs"
+if (-not (Test-Path $bootstrapSource) -or -not (Test-Path $mappingSource)) {
+    throw "Reliquary SpireNet replay adapter sources are missing."
+}
+Copy-Item -Force $bootstrapSource (Join-Path $hostRoot "SpireHost.Driver\\ShadowReplayBootstrap.cs")
+Copy-Item -Force $mappingSource (Join-Path $hostRoot "SpireHost.Search\\ShadowReplayMapping.cs")
+
+$sessionPath = Join-Path $hostRoot "SpireHost.Driver\\HostSession.cs"
+$sessionSource = Get-Content -Raw -Path $sessionPath
+$moduleRegistration = @"
+        foreach (IDriverModule module in options.Modules)
+        {
+            Registry.Register(module);
+        }
+"@
+$registeredLifecycle = @"
+        foreach (IDriverModule module in options.Modules)
+        {
+            Registry.Register(module);
+        }
+        Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());
+"@
+if (-not $sessionSource.Contains($moduleRegistration)) {
+    throw "SpireNet HostSession module registration changed; refusing to inject replay lifecycle."
+}
+$sessionSource = $sessionSource.Replace($moduleRegistration, $registeredLifecycle)
+if (-not $sessionSource.Contains("Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());")) {
+    throw "SpireNet replay lifecycle registration verification failed."
+}
+Set-Content -Path $sessionPath -Value $sessionSource -NoNewline -Encoding utf8
 $sourceNotes = Join-Path $sourceRoot.FullName "notes"
 if (-not (Test-Path $sourceNotes)) {
     throw "SpireNet v1.1 notes directory was not found."
