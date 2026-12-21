@@ -86,7 +86,7 @@ $requiredSnapshotFields = @(
     '["skip_next_duration_tick"] = power.SkipNextDurationTick',
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
     '["default_cost"] = card.EnergyCost.Canonical',
-    '["current_cost"] = card.EnergyCost.GetResolved()'
+    '["current_cost"] = (int)card.EnergyCost.GetWithModifiers(CostModifiers.None)'
     '["next_move_id"] = enemy.Monster?.NextMove?.StateId'
 )
 foreach ($needle in $requiredSnapshotFields) {
