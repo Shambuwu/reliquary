@@ -163,6 +163,7 @@ export class ReaderHost {
               enemies: msg.enemies,
               items: msg.items,
               hoverTips: msg.hoverTips ?? null,
+              combatReplay: msg.combatReplay ?? null,
               readFailures: msg.readFailures
             }
             for (const field of RAW_READ_FIELDS) {
