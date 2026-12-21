@@ -159,7 +159,7 @@ export function runSimulatorTests(): void {
       damageAlreadyModified: knownValue(true),
       complete: true,
       moveExecutionVerified: true,
-            postDamageHooksVerified: true
+      postDamageHooksVerified: true
     })
   });
   assert.deepEqual(structuredSingle, { damagePerHit: 6, hitCount: 1 });
