@@ -128,6 +128,18 @@ $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
 Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
 
+# Exercise the exact pinned game assembly and the generated host before packaging.
+# These smoke tests run only on the developer's installation, after the strict
+# release metadata and SHA-256 checks above have succeeded.
+& $exe --boot
+if ($LASTEXITCODE -ne 0) { throw "SpireHost boot self-test failed." }
+& $exe --selftest-driver
+if ($LASTEXITCODE -ne 0) { throw "SpireHost driver self-test failed." }
+& $exe --shadow-selftest
+if ($LASTEXITCODE -ne 0) { throw "SpireHost shadow worker self-test failed." }
+& $exe obs --selftest --quick
+if ($LASTEXITCODE -ne 0) { throw "SpireHost observation self-test failed." }
+
 $makeDist = Join-Path $hostRoot "make-dist.ps1"
 & $makeDist -Label "reliquary"
 if ($LASTEXITCODE -ne 0) { throw "SpireHost immutable distribution build failed." }
