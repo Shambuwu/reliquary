@@ -1,10 +1,16 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$GameDir
+    [string]$GameDir = $env:STS2_GAME_DIR
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($GameDir)) {
+    $defaultGameDir = "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
+    if (Test-Path $defaultGameDir) { $GameDir = $defaultGameDir }
+}
+if ([string]::IsNullOrWhiteSpace($GameDir)) {
+    throw "Set STS2_GAME_DIR or pass -GameDir with the Slay the Spire 2 installation path."
+}
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $gameRoot = (Resolve-Path $GameDir).Path
 $releaseInfoPath = Join-Path $gameRoot "release_info.json"
@@ -47,7 +53,7 @@ if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch "Python 3\.(1[0-9]|[2-9][0-
     throw "Python 3.10 or newer is required. Found: $pythonVersion"
 }
 
-$cacheRoot = Join-Path $repoRoot "out\headless\spirenet-v1.1"
+$cacheRoot = Join-Path $repoRoot ".cache\headless\spirenet-v1.1"
 $downloadRoot = Join-Path $cacheRoot "download"
 $archivePath = Join-Path $downloadRoot "spirenet-v1.1.zip"
 $extractRoot = Join-Path $downloadRoot "source"
@@ -134,6 +140,21 @@ $distExe = Join-Path $dist.FullName "SpireHost.exe"
 & $distExe --verify-dist
 if ($LASTEXITCODE -ne 0) { throw "SpireHost distribution verification failed." }
 
+# Ship only the immutable host distribution and its vocabulary with Reliquary.
+# The build cache and downloaded source stay outside the packaged resources.
+$resourceDir = Join-Path $repoRoot "resources\SpireNet"
+if (Test-Path $resourceDir) { Remove-Item -Recurse -Force $resourceDir }
+New-Item -ItemType Directory -Force -Path $resourceDir | Out-Null
+Copy-Item -Recurse -Force (Join-Path $dist.FullName "*") $resourceDir
+$packagedExe = Join-Path $resourceDir "SpireHost.exe"
+if (-not (Test-Path $packagedExe) -or
+    -not (Test-Path (Join-Path $resourceDir "vocab\vocab.json")) -or
+    -not (Test-Path (Join-Path $resourceDir "dist.json"))) {
+    throw "The packaged SpireNet resource is missing its executable, vocabulary or dist manifest."
+}
+& $packagedExe --verify-dist
+if ($LASTEXITCODE -ne 0) { throw "Packaged SpireNet distribution verification failed." }
+
 Write-Host ""
 Write-Host "Headless host build complete."
 Write-Host "SpireNet: YuuLuo/spirenet v1.1"
@@ -141,3 +162,4 @@ Write-Host "STS2: $expectedVersion/$expectedCommit ($actualHash)"
 Write-Host "Replay preflight: patched and verified for $expectedVersion/$expectedCommit"
 Write-Host "Host executable: $distExe"
 Write-Host "Distribution: $($dist.FullName)"
+Write-Host "Packaged host: $packagedExe"
