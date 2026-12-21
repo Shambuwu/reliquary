@@ -2,8 +2,8 @@
  * Search-engine domain model.
  *
  * This module deliberately has no dependency on React, Scry, IPC, or the
- * existing Combat Advisor planner. Information not observable by the player
- * is represented explicitly as unknown rather than inferred.
+ * existing Combat Advisor planner. Internal observations are plain data;
+ * missing and partial reads remain explicit and are never inferred.
  */
 
 export type UnknownReason =
@@ -37,7 +37,7 @@ export function unknownValue<T>(reason: UnknownReason): Knowledge<T> {
 export interface CombatPower {
   id: string;
   amount: number;
-  /** Duration is not implied by amount. Current live observation is unknown. */
+  /** Only source-verified duration powers may map duration from Amount. */
   duration: Knowledge<number>;
   /** Public PowerModel lifecycle flag; unknown if the live getter was unreadable. */
   skipNextDurationTick: Knowledge<boolean>;
