@@ -86,7 +86,7 @@ export function Sts2Overlay(): JSX.Element {
     ...(pileState?.discard ?? []).map((card) => `${card.id}:${card.upgradeLevel}`)
   ].join('|')
   const enemyResetKey = `${overlayRetryVersion}|` + (enemiesState?.enemies ?? []).map((enemy) => enemy.intents?.map((intent) => intent.type + ':' + intent.valueLabel).join(',') ?? '').join('|')
-  const advisorResetKey = `${overlayRetryVersion}|` + (pileState?.hand ?? []).map((card) => card.id + ':' + card.cost + ':' + card.upgradeLevel).join('|') + '|' + JSON.stringify(enemiesState?.enemies ?? []) + '|' + String(enemiesState?.player?.energy ?? 'unknown')
+  const advisorResetKey = `${overlayRetryVersion}|` + (pileState?.hand ?? []).map((card) => card.id + ':' + card.cost + ':' + card.upgradeLevel).join('|') + '|' + JSON.stringify(enemiesState?.enemies ?? []) + '|' + JSON.stringify(enemiesState?.player ?? null)
 
   return (
     <div className="sts2-overlay">
