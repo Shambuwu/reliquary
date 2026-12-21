@@ -165,8 +165,11 @@ internal static class ReplayBridgeMod
                     return;
                 }
 
-                string replayPath = SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr");
+                // SaveManager returns a Godot user:// path. The game writer needs that virtual path,
+                // while System.IO sidecar operations need the corresponding physical filesystem path.
+                string godotReplayPath = SaveManager.Instance.GetProfileScopedPath("replays/latest.mcr");
                 manager.WriteReplay(stopRecording: false);
+                string replayPath = ProjectSettings.GlobalizePath(godotReplayPath);
 
                 var file = new FileInfo(replayPath);
                 if (!file.Exists || file.Length == 0)
