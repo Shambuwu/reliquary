@@ -132,17 +132,8 @@ $shadow = Replace-ExactOnce $shadow $readMacro $readTyped "typed replay request 
 
 # Make exact replay opt-in so existing SpireNet search requests retain their
 # normal fair-play resampling behavior.
-$exactCallBefore = @'
-            resampleSeed,
-            resampleMacro,
-            forcedAction,
-'@
-$exactCallAfter = @'
-            resampleSeed,
-            resampleMacro,
-            exactReplay,
-            forcedAction,
-'@
+$exactCallBefore = '            resampleMacro,'
+$exactCallAfter = "            resampleMacro,`n            exactReplay,"
 $shadow = Replace-ExactOnce $shadow $exactCallBefore $exactCallAfter "exact replay driver argument"
 
 $exactFieldBefore = '        private readonly bool _resampleMacro;'
