@@ -147,6 +147,10 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   preventsDraw?: boolean
   /** Maximum HP loss from a single incoming hit, e.g. Intangible. */
   damageCapPerHit?: number
+  /** Block gained for each card exhausted, e.g. Feel No Pain. */
+  blockPerExhaustedCard?: number
+  /** Strength gained for each card generated for combat, e.g. Arsenal. */
+  strengthPerGeneratedCard?: number
 }
 
 /** Combat resources read from the player's live combat state. */
