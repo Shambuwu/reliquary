@@ -123,41 +123,45 @@ internal static class ShadowDecisionSnapshot
                 ["is_melted"] = relic.IsMelted
             });
         }
+        JsonObject state = new JsonObject
+        {
+            ["round_number"] = combat.RoundNumber,
+            ["current_side"] = combat.CurrentSide.ToString(),
+            ["player"] = new JsonObject
+            {
+                ["current_hp"] = player.Creature.CurrentHp,
+                ["max_hp"] = player.Creature.MaxHp,
+                ["block"] = player.Creature.Block,
+                ["energy"] = pcs.Energy,
+                ["max_energy"] = player.MaxEnergy,
+                ["stars"] = pcs.Stars,
+                ["powers"] = playerPowers
+            },
+            ["enemies"] = enemies,
+            ["piles"] = new JsonObject
+            {
+                ["hand"] = hand,
+                ["draw"] = draw,
+                ["discard"] = discard,
+                ["play"] = play,
+                ["exhaust"] = exhaust
+            },
+            ["potions"] = potions,
+            ["relics"] = relics
+        };
+        // StateSignature adds hidden RNG and run internals. The serialized
+        // live projection adds modifiers and lifecycle fields omitted by that hash.
+        string stateSignature = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
+            "|" + decision.Kind + "|" + state.ToJsonString() + "|" +
+            string.Join(";", decision.Actions.Select(action => Fingerprint(action, ctx)));
+
         return new JsonObject
         {
             ["decision_kind"] = decision.Kind.ToString(),
             ["action_count"] = decision.Actions.Count,
             ["actions"] = actions,
-            // StateSignature captures the complete game state, including hidden RNG.
-            // Append decision context because nested choice frames are not part of RunState.
-            ["state_signature"] = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
-                "|" + decision.Kind + "|" + string.Join(";", decision.Actions.Select(action => Fingerprint(action, ctx))),
-            ["state"] = new JsonObject
-            {
-                ["round_number"] = combat.RoundNumber,
-                ["current_side"] = combat.CurrentSide.ToString(),
-                ["player"] = new JsonObject
-                {
-                    ["current_hp"] = player.Creature.CurrentHp,
-                    ["max_hp"] = player.Creature.MaxHp,
-                    ["block"] = player.Creature.Block,
-                    ["energy"] = pcs.Energy,
-                    ["max_energy"] = player.MaxEnergy,
-                    ["stars"] = pcs.Stars,
-                    ["powers"] = playerPowers
-                },
-                ["enemies"] = enemies,
-                ["piles"] = new JsonObject
-                {
-                    ["hand"] = hand,
-                    ["draw"] = draw,
-                    ["discard"] = discard,
-                    ["play"] = play,
-                    ["exhaust"] = exhaust
-                },
-                ["potions"] = potions,
-                ["relics"] = relics
-            }
+            ["state_signature"] = stateSignature,
+            ["state"] = state
         };
     }
 
