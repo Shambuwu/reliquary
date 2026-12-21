@@ -87,6 +87,42 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
 '@
 $shadow = Replace-ExactOnce $shadow $readMacro $readTyped "typed replay request parser"
 
+# Make exact replay opt-in so existing SpireNet search requests retain their
+# normal fair-play resampling behavior.
+$exactCallBefore = @'
+            resampleSeed,
+            resampleMacro,
+            forcedAction,
+'@
+$exactCallAfter = @'
+            resampleSeed,
+            resampleMacro,
+            exactReplay,
+            forcedAction,
+'@
+$shadow = Replace-ExactOnce $shadow $exactCallBefore $exactCallAfter "exact replay driver argument"
+
+$exactFieldBefore = '        private readonly bool _resampleMacro;'
+$exactFieldAfter = @'
+        private readonly bool _resampleMacro;
+        private readonly bool _exactReplay;
+'@
+$shadow = Replace-ExactOnce $shadow $exactFieldBefore $exactFieldAfter "exact replay driver field"
+
+$exactParamBefore = '            bool resampleMacro,'
+$exactParamAfter = @'
+            bool resampleMacro,
+            bool exactReplay,
+'@
+$shadow = Replace-ExactOnce $shadow $exactParamBefore $exactParamAfter "exact replay constructor parameter"
+
+$exactAssignBefore = '            _resampleMacro = resampleMacro;'
+$exactAssignAfter = @'
+            _resampleMacro = resampleMacro;
+            _exactReplay = exactReplay;
+'@
+$shadow = Replace-ExactOnce $shadow $exactAssignBefore $exactAssignAfter "exact replay constructor assignment"
+
 # Pass the event stream into the same episode driver used by SpireNet shadow
 # search. No alternate combat simulator or policy engine is introduced.
 $callBefore = @'
