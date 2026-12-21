@@ -212,7 +212,8 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
               damageAlreadyModified: booleanKnowledge(intent.damageAlreadyModified),
               complete: intent.attackDataComplete === true,
               // The intent is a preview, not the MoveState action body.
-              moveExecutionVerified: false
+              moveExecutionVerified: false,
+              postDamageHooksVerified: false
             })
           : unknownValue("field-not-observed")
       }))
