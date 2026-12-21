@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Creatures;
-using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
@@ -75,8 +74,8 @@ internal static class ShadowLiveStateMatcher
                 }
                 Creature enemy = actualEnemies[i];
                 string prefix = "enemies[" + i + "]";
-                CheckString(item, "model_id", enemy.Monster?.Id.Entry, prefix + ".model_id", mismatches, ref compared);
-                CheckString(item, "next_move_id", enemy.Monster?.NextMove.StateId, prefix + ".next_move_id", mismatches, ref compared);
+                CheckString(item, "model_id", enemy.ModelId.Entry, prefix + ".model_id", mismatches, ref compared);
+                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.StateId, prefix + ".next_move_id", mismatches, ref compared);
                 CheckInt(item, "current_hp", enemy.CurrentHp, prefix + ".current_hp", mismatches, ref compared);
                 CheckInt(item, "max_hp", enemy.MaxHp, prefix + ".max_hp", mismatches, ref compared);
                 CheckInt(item, "block", enemy.Block, prefix + ".block", mismatches, ref compared);
