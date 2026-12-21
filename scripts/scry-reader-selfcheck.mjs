@@ -45,10 +45,15 @@ if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
   throw new Error('Scry enemy reader must match ordered creature models to live NCreature intent nodes.');
 }
 
-if (!modelSource.includes("get Relics(): List<RelicModel> {\n    return new List(this.object('_relics'), RelicModel)") ||
-    !modelSource.includes("get PotionSlots(): List<PotionModel> {\n    return new List(this.object('_potionSlots'), PotionModel)") ||
-    modelSource.includes("this.object('Relics')") ||
-    modelSource.includes("this.object('PotionSlots')")) {
+const playerModelStart = modelSource.indexOf('export class Player extends ScryObject');
+const playerModelEnd = modelSource.indexOf('export class MoveState', playerModelStart);
+const playerModelSource = playerModelStart >= 0 && playerModelEnd > playerModelStart
+  ? modelSource.slice(playerModelStart, playerModelEnd)
+  : '';
+if (!/get Relics\(\): List<RelicModel> \{\r?\n\s*return new List\(this\.object\('_relics'\), RelicModel\)/.test(playerModelSource) ||
+    !/get PotionSlots\(\): List<PotionModel> \{\r?\n\s*return new List\(this\.object\('_potionSlots'\), PotionModel\)/.test(playerModelSource) ||
+    playerModelSource.includes("this.object('Relics')") ||
+    playerModelSource.includes("this.object('PotionSlots')")) {
   throw new Error('Scry Player inventory reader must use the game Player backing fields _relics and _potionSlots.');
 }
 
