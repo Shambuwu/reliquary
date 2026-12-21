@@ -233,7 +233,23 @@ export class Player extends ScryObject {
   }
 }
 
+export class MoveState extends ScryObject {
+  get StateId(): string {
+    return this.string('StateId') as string
+  }
+}
+
+export class MonsterModel extends AbstractModel {
+  get NextMove(): MoveState {
+    return new MoveState(this.object('NextMove'))
+  }
+}
+
 export class Creature extends ScryObject {
+  get Monster(): MonsterModel | null {
+    const value = this.object('Monster', true)
+    return value ? new MonsterModel(value) : null
+  }
   get _currentHp(): number {
     return this.number('_currentHp') as number
   }
