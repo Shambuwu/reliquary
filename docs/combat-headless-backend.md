@@ -47,28 +47,57 @@ The script downloads SpireNet tag `v1.1`, checks the installed assembly fingerpr
 
 This repository does not include game binaries. The host build therefore requires the user's exact game installation and .NET 9 SDK. The bootstrap is not proof that the current installed game is v0.113.1; it deliberately refuses any other fingerprint.
 
-## Shadow worker integration still required
+## Implemented shadow worker path
 
-SpireNet's `--shadow-serve` is the planned branch-execution interface. It restores a `SerializableRun` in a separate process, replays a prefix to a target decision, verifies the encoded state, executes a candidate and emits subsequent observations. It runs on Windows as well as Linux. Separate worker processes provide practical branch isolation on Windows.
+SpireNet's `--shadow-serve` is now patched by `scripts/patch-spirenet-shadow-replay.ps1` during the pinned host build. The patch preserves SpireNet's existing integer-index/fair-play path when `exact_replay` is absent or false. Reliquary's exact path uses the live MCR event stream instead.
 
-The current SpireNet shadow protocol replays integer decision indexes and normally re-randomizes hidden state for fair-play search. The pinned build script now copies Reliquary's typed MCR mapping source into `SpireHost.Search`, copies the replay bootstrap into `SpireHost.Driver`, registers the one-shot lifecycle in `HostSession`, and patches `ShadowServe` with an `exact_replay` request flag that skips the fair-play resampler. Normal search behavior remains unchanged when the flag is absent or false.
+The injected path has these stages:
 
-The typed mapping source translates card actions using model ID, combat-card index and target NetId; potion and end-turn actions using their typed fields; and player choices against the host's actual candidate list. However, the current shadow worker still consumes `replay_actions` as integer policy indexes. The typed mapping is compile-included but is not yet called by the worker's replay loop, and the MCR event stream is not yet accepted by the worker protocol. Hook and resume events therefore are not yet coordinated through Reliquary's event cursor. Exact mode is a necessary host primitive, not proof that a live MCR prefix can already be reconstructed.
+1. **Request validation.** `ShadowServe` requires `exact_replay=true`, an explicitly complete event array whose length matches `replay_event_count`, a matched save checkpoint, the pinned game version/commit, the initialized model-ID hash, and a complete expected live-state projection. Integer `replay_actions` cannot be mixed with typed `replay_events`.
+2. **Replay bootstrap.** The one-shot `ShadowReplayBootstrapLifecycle` is registered in `HostSession`. It restores the MCR action, hook, choice and reward counters after the saved run is set up and before the run launches. The request-scoped header is cleared on completion and failure.
+3. **Typed event replay.** The patched ShadowServe policy loop calls `ShadowReplayMapping` at each host decision. It maps card plays by model ID, live combat-card index and target; potion use/discard and end-turn/undo actions by their typed fields; and player choices against the host's actual `CARD_SELECT` candidates. It never creates an action outside the current legal-action list. Hook/resume events and the enemy-turn readiness marker are left to the actual game engine. Unknown or unsupported event types reject the replay.
+4. **Decision-boundary verification.** When the complete MCR prefix is consumed, the driver captures a private `ShadowDecisionSnapshot`. `ShadowLiveStateMatcher` compares the restored game's round/side, player resources and powers, enemy identity/move/HP/Block/powers, ordered card piles and mutable card fields, relic counters/statuses, and potion slots against the complete Scry projection. Missing fields or mismatches reject the result. RNG streams are restored through deterministic checkpoint replay but are not independently observable through the Scry contract.
+5. **Engine-backed branching.** The coordinator uses the returned legal-action list and stable action fingerprints. Each branch request replays the same checkpoint and MCR prefix, validates every indexed action against the fingerprint at that decision, executes it through the real game engine, and returns the next decision snapshot or a terminal combat result.
 
-The worker must expose structured states and errors, and must be tested for repeatability and isolation: run the same prefix multiple times, compare decision-state observations, branch two different actions, and verify that neither branch changes the live game or its peer worker. Until those checks pass, the TypeScript simulator remains an explicitly limited fallback and must not label a result globally optimal.
+The typed choice adapter currently supports canonical-card, combat-card, deck-card and raw-index choices. Mutable-card choices are not decoded by the live Scry transport, and player-target choices are not supported by this single-seat adapter. Those cases fail closed. Do not treat a complete event prefix as sufficient evidence by itself: only a successful live-state comparison authorizes search.
+
+## Application orchestration and planner
+
+The main process connects the live reader, current-run save matcher, SpireNet process pool and overlay:
+
+- It only submits a request after the accumulated replay and raw Scry poll refer to the same replay token/event count, the pinned game profile matches, the single-player checkpoint metadata matches the current save, and every required live state field/list is complete.
+- The initial `decision` request reconstructs the live decision boundary. A result is accepted only when the worker reports `status=decision`, `ok=true`, a successful live-state match and a decision snapshot.
+- `CombatSearchPlanner.ts` then runs a bounded beam search over the host's real legal actions and successor snapshots. Defaults are a 9-second wall-clock budget, 112 visited nodes, beam width 10 and maximum depth 7. Search termination and confidence are surfaced; an approximate recommendation is not represented as a proof of optimality.
+- The process pool serializes requests per worker and sends different branches to independent host processes. This avoids concurrent use of one process's game singletons. It is an architectural isolation boundary, not a substitute for empirical repeatability/branch-isolation tests.
+- The overlay displays the SpireNet verification/search status, matched-field count, event count, recommendation, alternatives, explored depth and whether the search reached its configured budget. The legacy TypeScript rules planner remains a separately labelled limited estimate, not the authoritative evaluator when the SpireNet result is available.
+
+The host pool is currently enabled on Windows when the packaged `resources/SpireNet/SpireHost.exe` and vocabulary are present. Other platforms report the headless engine as unavailable rather than falling back to an unverified executable.
+
+## Build and validation boundary
+
+Run the pinned build locally against the installed game:
+
+    npm run headless:prepare -- --GameDir "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Slay the Spire 2"
+
+The active build script validates `release_info.json`, the exact `sts2.dll` SHA-256, .NET 9 and Python before downloading SpireNet v1.1. It applies the version-specific replay patch, injects Reliquary's replay adapter, builds the host, runs the upstream boot/driver/shadow/observation self-tests, exports the vocabulary, builds the immutable distribution and verifies the packaged executable.
+
+The GitHub workflow's SpireNet patch compatibility step downloads the pinned upstream source and runs the exact-source patch self-check. It does **not** compile the injected C# against the installed game assembly. The regular Reliquary typecheck/build/installer steps do not compile that injected host code either.
 
 ## Current implementation status
 
 | Capability | Status |
 |---|---|
 | Read the live in-memory MCR replay | Implemented in Scry |
-| Accumulate ordered replay deltas | Implemented in provider |
-| Match the checkpoint to current run save | Implemented, metadata-level match |
-| Mark incomplete/unsupported replay input | Implemented; unsupported player-choice payloads still need transport work |
-| Build the pinned SpireNet host | Script now injects the replay bootstrap, typed mapping source and exact-replay resampler switch; not run in this environment |
-| Replay Reliquary MCR events in SpireNet shadow worker | Typed mapper source added and compiled by the host build script, but not yet wired to the worker protocol |
-| Verify exact restored decision state against live snapshot | SpireNet hash check exists; Reliquary live-snapshot comparison and MCR-driven target state are not integrated |
-| Branch candidate actions with independent workers | SpireNet infrastructure exists; Reliquary orchestration not integrated |
-| Planner and overlay using authoritative successor states | Not implemented |
+| Accumulate and validate the ordered replay event prefix | Implemented in the reader/provider; unsupported events remain incomplete |
+| Associate replay with current-run save | Implemented as a metadata-level checkpoint match |
+| Pin STS2 v0.113.1 and the full assembly fingerprint | Enforced by the local host build script |
+| Inject replay bootstrap, typed event mapping and exact-replay behavior | Implemented in the SpireNet source patch |
+| Consume typed MCR events in the ShadowServe decision loop | Implemented in the patch; host compilation/runtime still need local validation |
+| Compare the reconstructed decision state with Scry | Implemented with fail-closed field/list comparisons; not yet validated against a live installation |
+| Capture real legal actions and successor decision states | Implemented in the patched host source; not yet validated against a live installation |
+| Execute candidate branches in separate host processes | Implemented in the coordinator/host pool; independent-branch behavior still needs empirical testing |
+| Connect engine-backed search results to the overlay | Implemented in the main-process orchestration and overlay UI |
+| Compile and run the pinned host against the installed game | Not verified in this environment |
+| Validate actual combat traces and recommendation quality in gameplay | Not tested |
 
-The next engineering target is the replay-to-shadow-worker adapter and exact-mode worker. Do not extend the independent TypeScript rules engine to duplicate the full game.
+A green Reliquary app CI run is not evidence that the injected C# compiles or that live reconstruction works. Keep the PR in draft until the exact installed-game fingerprint passes, the host build and upstream self-tests complete, and real combat traces confirm reconstruction and independent branch behavior. Do not enable the headless integration on a different game build based only on its displayed version label.
