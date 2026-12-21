@@ -132,8 +132,12 @@ export function validateCombatPile(pile: CombatPile): PileInvariantIssue[] {
 }
 
 export interface CombatAttackIntent {
-  damagePerHit: number;
-  hitCount: number;
+  damagePerHit: Knowledge<number>;
+  hitCount: Knowledge<number>;
+  /** True means the supplied damage already includes the game's damage hooks. */
+  damageAlreadyModified: Knowledge<boolean>;
+  /** True only when all structured fields are complete and trustworthy. */
+  complete: boolean;
 }
 
 export interface CombatIntent {
