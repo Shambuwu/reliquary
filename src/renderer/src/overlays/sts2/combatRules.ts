@@ -263,6 +263,25 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'damage', amount: 24, upgradeAmount: 8, gainEnergyOnKill: 3, target: 'selectedEnemy' }]
   },
+  MALAISE: {
+    cardId: 'MALAISE',
+    supported: true,
+    effects: [
+      { type: 'applyStatus', target: 'selectedEnemy', amountPerEnergy: true, status: { id: 'STRENGTH_POWER', amount: 1, damageDealtBonusPerStack: 1 }, upgradeAmount: 1 },
+      { type: 'applyStatus', target: 'selectedEnemy', amountPerEnergy: true, status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
+    ],
+    limitations: ['Enemy attack intent values are trusted as already modified by the game. The post-Malaise intent forecast is not recomputed from enemy Strength or Weak.']
+  },
+  SKEWER: {
+    cardId: 'SKEWER',
+    supported: true,
+    effects: [{ type: 'damage', amount: 8, upgradeAmount: 3, hitsPerEnergy: true, target: 'selectedEnemy' }]
+  },
+  WHIRLWIND: {
+    cardId: 'WHIRLWIND',
+    supported: true,
+    effects: [{ type: 'damage', amount: 5, upgradeAmount: 3, hitsPerEnergy: true, target: 'allEnemies' }]
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
