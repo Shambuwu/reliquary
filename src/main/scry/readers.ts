@@ -431,6 +431,7 @@ export interface RawEnemiesState {
   enemies: Array<{
     id: string
     modelId: string | null
+    nextMoveId: string | null
     name: string
     currentHp: number | null
     maxHp: number | null
@@ -477,6 +478,14 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     try {
       const value = read()
       return Number.isFinite(value) ? value : null
+    } catch {
+      return null
+    }
+  }
+  const readString = (read: () => string): string | null => {
+    try {
+      const value = read()
+      return typeof value === 'string' && value.length > 0 ? value : null
     } catch {
       return null
     }
@@ -575,6 +584,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     enemies.push({
       id: 'enemy@' + String(entity.baseAddress),
       modelId,
+      nextMoveId: readString(() => entity.Monster!.NextMove.StateId),
       name,
       currentHp,
       maxHp: readNumber(() => entity._maxHp),
