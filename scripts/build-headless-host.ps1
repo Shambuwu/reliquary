@@ -190,6 +190,16 @@ $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
 Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
 
+# The executable reads vocab\catalog.json beside itself. The first build ran
+# before this generated file existed, so copy it into that build output before
+# --boot. make-dist rebuilds later and naturally picks up the source vocab copy.
+$outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"
+New-Item -ItemType Directory -Force -Path $outputVocab | Out-Null
+Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
+if (-not (Test-Path (Join-Path $outputVocab "catalog.json"))) {
+    throw "Generated catalog.json was not copied beside the SpireHost executable."
+}
+
 Write-Output "PROGRESS:Running SpireNet startup and simulation self-checks"
 & $exe --boot
 if ($LASTEXITCODE -ne 0) { throw "SpireHost boot self-test failed." }
