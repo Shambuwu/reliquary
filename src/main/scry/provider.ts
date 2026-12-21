@@ -567,6 +567,7 @@ export class Sts2ScryProvider {
           draw: [],
           hand: [],
           discard: [],
+          play: [],
           exhaust: [],
           drawCount: null,
           handCount: null,
@@ -574,8 +575,8 @@ export class Sts2ScryProvider {
           exhaustCount: null,
           relics: null,
           availability: {
-            counts: { draw: false, hand: false, discard: false, exhaust: false },
-            compositions: { hand: false, discard: false, exhaust: false },
+            counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+            compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
             relics: false
           }
         }
@@ -598,11 +599,13 @@ export class Sts2ScryProvider {
             block: enemy.block,
             powers: enemy.powers,
             powersComplete: enemy.powersComplete,
-            intents: enemy.intents
+            intents: enemy.intents,
+            intentsComplete: enemy.intentsComplete
           })),
           player: raw.player,
           isCombatInProgress: raw.isCombatInProgress,
-          currentSide: raw.currentSide
+          currentSide: raw.currentSide,
+          roundNumber: raw.roundNumber
         }
       : { enemies: [], player: null, isCombatInProgress: false, currentSide: 1 }
     if (value.isCombatInProgress !== this.lastCombatInProgress) {
@@ -1059,6 +1062,7 @@ export class Sts2ScryProvider {
     for (const c of raw.discard) this.cycledCardAddrs.add(String(c.baseAddress))
     const conv = (cards: RawCard[]): Sts2Card[] =>
       cards.map((c) => ({
+        instanceId: c.instanceId,
         id: c.id,
         upgradeLevel: c.upgradeLevel,
         enchantment: c.enchantment,
@@ -1075,8 +1079,10 @@ export class Sts2ScryProvider {
       draw: conv(raw.draw),
       hand: conv(raw.hand),
       discard: conv(raw.discard),
+      play: conv(raw.play),
       exhaust: conv(raw.exhaust),
       drawCount: raw.drawCount,
+      playCount: raw.playCount,
       handCount: raw.handCount,
       discardCount: raw.discardCount,
       exhaustCount: raw.exhaustCount,
