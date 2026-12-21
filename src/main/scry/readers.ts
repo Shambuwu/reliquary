@@ -623,6 +623,16 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
     gitCommit: null,
     modelIdHash: null,
     checkpointPresent: false,
+    checkpointStartTime: null,
+    checkpointActIndex: null,
+    checkpointPlayerCount: null,
+    checkpointHasPreFinishedRoom: null,
+    runStartTime: null,
+    choiceIds: [],
+    nextActionId: null,
+    nextChecksumId: null,
+    nextHookId: null,
+    rewardIds: [],
     eventCount: 0,
     eventsFrom: 0,
     events: [],
@@ -645,6 +655,16 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
         gitCommit: null,
         modelIdHash: null,
         checkpointPresent: false,
+        checkpointStartTime: null,
+        checkpointActIndex: null,
+        checkpointPlayerCount: null,
+        checkpointHasPreFinishedRoom: null,
+        runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
+        choiceIds: [],
+        nextActionId: null,
+        nextChecksumId: null,
+        nextHookId: null,
+        rewardIds: [],
         eventCount: 0,
         eventsFrom: 0,
         events: [],
@@ -656,6 +676,25 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
     }
 
     const replayToken = String(replay.baseAddress)
+    const checkpoint = safeReplay(() => replay.Checkpoint, null)
+    const replayHeader = {
+      version: safeReplay(() => replay.Version, null),
+      gitCommit: safeReplay(() => replay.GitCommit, null),
+      modelIdHash: safeReplay(() => replay.ModelIdHash, null),
+      checkpointPresent: checkpoint !== null,
+      checkpointStartTime: checkpoint ? safeReplay(() => checkpoint.number('StartTime', true), null) : null,
+      checkpointActIndex: checkpoint ? safeReplay(() => checkpoint.number('CurrentActIndex', true), null) : null,
+      checkpointPlayerCount: checkpoint ? safeReplay(() => new List(checkpoint.object('Players')).length, null) : null,
+      checkpointHasPreFinishedRoom: checkpoint
+        ? safeReplay(() => checkpoint.object('PreFinishedRoom', true) !== null, null)
+        : null,
+      runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
+      choiceIds: safeReplay(() => replay.ChoiceIds, []),
+      nextActionId: safeReplay(() => replay.NextActionId, null),
+      nextChecksumId: safeReplay(() => replay.NextChecksumId, null),
+      nextHookId: safeReplay(() => replay.NextHookId, null),
+      rewardIds: safeReplay(() => replay.RewardIds, [])
+    }
     const events = replay.Events
     const versionBefore = events.version
     const eventCount = events.length
@@ -699,10 +738,7 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
     return {
       status: 'recording',
       replayToken,
-      version: safeReplay(() => replay.Version, null),
-      gitCommit: safeReplay(() => replay.GitCommit, null),
-      modelIdHash: safeReplay(() => replay.ModelIdHash, null),
-      checkpointPresent: safeReplay(() => replay.Checkpoint !== null, false),
+      ...replayHeader,
       eventCount,
       eventsFrom,
       events: deltaComplete ? decoded : [],
