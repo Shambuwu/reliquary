@@ -49,7 +49,7 @@ export function runSimulationTests(): void {
       [{ kind: "damage", amount: 6, hits: 1, target: "selected-enemy" }],
       "enemy-1"
     );
-    assert.equal(unknownHookDamage.kind, "uncertain");
+    assert.equal(unknownHookDamage.kind, "uncertain", "unknown powers on a non-target enemy must make damage uncertain");
 
     const otherEnemyUnsupportedHooks: CombatState = {
       ...state,
@@ -73,7 +73,7 @@ export function runSimulationTests(): void {
       "enemy-1"
     );
     assert.equal(unsupportedHookDamage.kind, "unsupported");
-    assert.equal(gainBlock(otherEnemyUnknownHooks, 3).kind, "uncertain");
+    assert.equal(gainBlock(otherEnemyUnknownHooks, 3).kind, "uncertain", "unknown powers on any enemy must make Block gain uncertain");
   }
 
   const unsupportedBlock = gainBlock(adaptCombatSnapshot(createCombatSnapshotFixture()), 3);
