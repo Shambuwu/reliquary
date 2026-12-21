@@ -42,19 +42,8 @@ Copy-Item -Force $decisionSource (Join-Path $HostRoot "SpireHost.Search\ShadowDe
 # exact_replay request.
 $sessionPath = Join-Path $HostRoot "SpireHost.Driver\HostSession.cs"
 $session = (Get-Content -Raw -Path $sessionPath).Replace(([string][char]13 + [string][char]10), [string][char]10)
-$moduleRegistration = @'
-        foreach (IDriverModule module in options.Modules)
-        {
-            Registry.Register(module);
-        }
-'@
-$registeredLifecycle = @'
-        foreach (IDriverModule module in options.Modules)
-        {
-            Registry.Register(module);
-        }
-        Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());
-'@
+$moduleRegistration = '        PatchRegistry.AssertOnePatchPerSite();'
+$registeredLifecycle = "        Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());`n        PatchRegistry.AssertOnePatchPerSite();"
 $session = Replace-ExactOnce $session $moduleRegistration $registeredLifecycle "HostSession lifecycle registration"
 Set-Content -Path $sessionPath -Value $session -NoNewline -Encoding utf8
 
