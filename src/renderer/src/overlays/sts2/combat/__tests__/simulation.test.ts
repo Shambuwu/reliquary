@@ -163,8 +163,27 @@ export function runSimulationTests(): void {
     );
     assert.deepEqual(drawn.value.piles.hand.unidentifiedCount, { kind: "known", value: 0 });
     const generated = generateCombatActions(drawn.value);
-    assert.equal(generated.kind, "uncertain");
+    assert.equal(generated.kind, "unsupported", "known cards without verified definitions must not be simulated");
+    assert.ok(generated.issues.some((issue) => issue.code === "unsupported-card"));
     assert.equal(generated.actions.filter((action) => action.kind === "play-card").length, 1);
+  }
+
+  // Partial hand composition is uncertainty, not unsupported card semantics.
+  const partialHandState: CombatState = {
+    ...state,
+    piles: {
+      ...state.piles,
+      hand: {
+        ...state.piles.hand,
+        count: knownValue(2),
+        unidentifiedCount: knownValue(1),
+        compositionComplete: false
+      }
+    }
+  };
+  const partialHandActions = generateCombatActions(partialHandState);
+  assert.equal(partialHandActions.kind, "uncertain", "unidentified hand slots keep the legal action set incomplete");
+  assert.ok(partialHandActions.issues.some((issue) => issue.code === "unknown-hand-cards"));
   }
 
   const handIdentity = state.piles.hand.knownCards[0].instanceId;
