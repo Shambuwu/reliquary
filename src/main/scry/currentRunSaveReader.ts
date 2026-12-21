@@ -1,10 +1,11 @@
-import { copyFile, mkdir, readFile, readdir, stat, unlink } from 'node:fs/promises';
+import { copyFile, readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
 export type LiveRunSaveStatus =
   | 'matched'
+  | 'mismatch'
   | 'not-found'
   | 'ambiguous'
   | 'unstable'
@@ -14,6 +15,9 @@ export type LiveRunSaveStatus =
 export interface LiveRunSaveResult {
   status: LiveRunSaveStatus
   startTime: number
+  actIndex: number | null
+  playerCount: number | null
+  hasPreFinishedRoom: boolean | null
   saveJson: string | null
   sizeBytes: number | null
   mtimeMs: number | null
@@ -36,8 +40,9 @@ const RETRY_DELAYS_MS = [80, 180];
  *   %APPDATA%\SlayTheSpire2\steam\<steamid>\[modded]\profile<N>\saves\current_run.save
  *
  * We match the JSON start_time to the start_time stored in the replay's
- * SerializableRun and the live RunManager. A name/path match alone is never
- * enough, because profile switches and stale cloud copies can coexist.
+ * SerializableRun and the live RunManager. Act, player count, and
+ * pre-finished-room presence are returned for a second checkpoint identity
+ * check. A name/path match alone is never enough.
  */
 export class CurrentRunSaveReader {
   private cached: Candidate | null = null;
@@ -61,8 +66,8 @@ export class CurrentRunSaveReader {
     let unstable = false;
     let unreadable = false;
 
-    for (const path of paths) {
-      const candidate = await this.readStable(path, key);
+    for (const candidatePath of paths) {
+      const candidate = await this.readStable(candidatePath, key);
       if (candidate.kind === 'match') matches.push(candidate.value);
       else if (candidate.kind === 'unstable') unstable = true;
       else if (candidate.kind === 'unreadable') unreadable = true;
@@ -75,9 +80,11 @@ export class CurrentRunSaveReader {
     if (matches.length === 1) {
       this.cached = matches[0]!;
       const value = matches[0]!;
+      const header = this.readHeader(value.saveJson);
       return {
         status: 'matched',
         startTime: key,
+        ...header,
         saveJson: value.saveJson,
         sizeBytes: value.stat.size,
         mtimeMs: value.stat.mtimeMs,
@@ -102,7 +109,41 @@ export class CurrentRunSaveReader {
     saveJson: string | null,
     diag: string
   ): LiveRunSaveResult {
-    return { status, startTime, saveJson, sizeBytes: null, mtimeMs: null, diag };
+    return {
+      status,
+      startTime,
+      actIndex: null,
+      playerCount: null,
+      hasPreFinishedRoom: null,
+      saveJson,
+      sizeBytes: null,
+      mtimeMs: null,
+      diag
+    };
+  }
+
+  private readHeader(saveJson: string): {
+    actIndex: number | null;
+    playerCount: number | null;
+    hasPreFinishedRoom: boolean | null;
+  } {
+    try {
+      const raw = JSON.parse(saveJson) as {
+        current_act_index?: unknown;
+        players?: unknown;
+        pre_finished_room?: unknown;
+      };
+      const actIndex = Number.isSafeInteger(raw.current_act_index)
+        ? raw.current_act_index as number
+        : null;
+      const playerCount = Array.isArray(raw.players) ? raw.players.length : null;
+      const hasPreFinishedRoom = Object.prototype.hasOwnProperty.call(raw, 'pre_finished_room')
+        ? raw.pre_finished_room !== null
+        : null;
+      return { actIndex, playerCount, hasPreFinishedRoom };
+    } catch {
+      return { actIndex: null, playerCount: null, hasPreFinishedRoom: null };
+    }
   }
 
   private async findCandidates(): Promise<string[]> {
@@ -158,19 +199,16 @@ export class CurrentRunSaveReader {
       }
     }
 
-    let lastFailure: unknown = null;
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
-      let before: Awaited<ReturnType<typeof stat>>;
       try {
-        before = await stat(path);
+        const before = await stat(path);
         if (!before.isFile() || before.size <= 0 || before.size > MAX_SAVE_BYTES) {
           return { kind: 'unreadable' };
         }
         let text: string;
         try {
           text = await readFile(path, 'utf8');
-        } catch (error) {
-          lastFailure = error;
+        } catch {
           // The game can hold the file open during a checkpoint update. Copying
           // to a temp file mirrors SaveScribe's defensive path; the source itself
           // is never written, renamed or removed.
@@ -178,8 +216,7 @@ export class CurrentRunSaveReader {
           try {
             await copyFile(path, tmp);
             text = await readFile(tmp, 'utf8');
-          } catch (copyError) {
-            lastFailure = copyError;
+          } catch {
             if (attempt === RETRY_DELAYS_MS.length) return { kind: 'unreadable' };
             await delay(RETRY_DELAYS_MS[attempt]!);
             continue;
@@ -220,15 +257,12 @@ export class CurrentRunSaveReader {
           kind: 'match',
           value: { path, stat: { size: after.size, mtimeMs: after.mtimeMs }, saveJson: text }
         };
-      } catch (error) {
-        lastFailure = error;
-        if (attempt === RETRY_DELAYS_MS.length) {
-          return { kind: 'unreadable' };
-        }
+      } catch {
+        if (attempt === RETRY_DELAYS_MS.length) return { kind: 'unreadable' };
         await delay(RETRY_DELAYS_MS[attempt]!);
       }
     }
-    return lastFailure ? { kind: 'unreadable' } : { kind: 'no-match' };
+    return { kind: 'unreadable' };
   }
 
   private readStartTime(saveJson: string): number | null {
