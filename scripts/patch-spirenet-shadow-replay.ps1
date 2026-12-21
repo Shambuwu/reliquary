@@ -17,7 +17,7 @@ function Replace-ExactOnce {
     )
     $count = ([regex]::Matches($Source, [regex]::Escape($Before))).Count
     if ($count -ne 1) {
-        throw "$Label: expected one upstream match, found $count."
+        throw "${Label}: expected one upstream match, found $count."
     }
     return $Source.Replace($Before, $After)
 }
@@ -80,6 +80,27 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
             if (replayActions.Length != 0)
             {
                 throw new InvalidOperationException("replay_events and replay_actions cannot be supplied together.");
+            }
+            if (!ReadBool(req, "replay_complete", false))
+            {
+                throw new InvalidOperationException("typed replay requires replay_complete=true.");
+            }
+            if (ReadInt(req, "replay_event_count", -1) != replayEvents.Count)
+            {
+                throw new InvalidOperationException("replay_event_count does not match the supplied complete event prefix.");
+            }
+            if (!ReadBool(req, "checkpoint_present", false))
+            {
+                throw new InvalidOperationException("typed replay requires a matched SerializableRun checkpoint.");
+            }
+            if (req["game_version"]?.GetValue<string>() != "v0.113.1" ||
+                req["game_commit"]?.GetValue<string>() != "d09d48e5")
+            {
+                throw new InvalidOperationException("typed replay is pinned to STS2 v0.113.1/d09d48e5.");
+            }
+            if (expectedHash == 0UL || expectedKind < 0 || expectedNActions <= 0)
+            {
+                throw new InvalidOperationException("typed replay requires expected_obs_hash, expected_kind and expected_n_actions for a verifiable decision boundary.");
             }
             ValidateReplayEvents(replayEvents);
             replayHeader = ReadReplayHeader(req["replay_header"]);
