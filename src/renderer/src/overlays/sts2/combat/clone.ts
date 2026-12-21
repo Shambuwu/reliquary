@@ -91,6 +91,7 @@ export function cloneCombatState(state: CombatState): CombatState {
     combatActive: cloneKnowledge(state.combatActive, (value) => value),
     turnPhase: cloneKnowledge(state.turnPhase, (value) => value),
     roundNumber: cloneKnowledge(state.roundNumber, (value) => value),
+    rng: cloneKnowledge(state.rng, (rng) => ({ exact: true, streams: rng.streams.map((stream) => ({ ...stream })) })),
     player: clonePlayer(state.player),
     enemies: cloneKnowledge(state.enemies, (enemies) => enemies.map(cloneEnemy)),
     piles: {
