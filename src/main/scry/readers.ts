@@ -14,6 +14,7 @@ import type { GodotContext } from './godot'
 import { ScryObject } from './scryObject'
 import {
   CombatManager,
+  CombatReplayEventModel,
   NCombatRoom,
   NEventRoom,
   NGame,
@@ -605,6 +606,237 @@ export interface RawCombatReplay {
   replayReset: boolean
   checksumCount: number
   diag: string | null
+}
+
+type ReplayFieldRead<T> = { ok: true; value: T | null } | { ok: false; value: null };
+
+function safeReplay<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+function replayNumberField(owner: ScryObject, name: string): ReplayFieldRead<number> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    return typeof value === "number" && Number.isFinite(value)
+      ? { ok: true, value }
+      : { ok: false, value: null };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayBooleanField(owner: ScryObject, name: string): ReplayFieldRead<boolean> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    return typeof value === "boolean"
+      ? { ok: true, value }
+      : { ok: false, value: null };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayIdField(owner: ScryObject, name: string): ReplayFieldRead<string> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
+      return { ok: false, value: null };
+    }
+    return { ok: true, value: String(value) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<ScryObject> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    if (typeof value !== "object") return { ok: false, value: null };
+    return { ok: true, value: new ScryObject(value) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
+  const base: RawCombatReplayEvent = {
+    index,
+    kind: "unknown",
+    actionType: null,
+    playerId: null,
+    modelId: null,
+    cardIndex: null,
+    targetId: null,
+    targetPlayerId: null,
+    potionIndex: null,
+    enqueuedInCombat: null,
+    potionSlotIndex: null,
+    wasEnqueuedInCombat: null,
+    combatRound: null,
+    hookId: null,
+    gameActionType: null,
+    actionId: null,
+    choiceId: null,
+    choiceType: null,
+    choiceIndexes: null,
+    choiceCombatCardIndexes: null,
+    choiceDeckCardIndexes: null,
+    choiceCanonicalCardIds: null,
+    complete: false
+  };
+
+  try {
+    const playerId = event.PlayerId;
+    switch (event.EventType) {
+      case 1: { // CombatReplayEventType.GameAction
+        const action = event.Action;
+        if (!action) return base;
+        const actionType = action.className.split(".").pop() ?? action.className;
+        const common = { ...base, kind: "game-action" as const, actionType, playerId };
+        if (!playerId) return common;
+
+        if (actionType === "NetPlayCardAction") {
+          const cardRead = replayObjectField(action, "card");
+          const modelRead = replayObjectField(action, "modelId");
+          const targetRead = replayNumberField(action, "targetId");
+          const cardIndex = cardRead.ok && cardRead.value
+            ? safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null)
+            : null;
+          const modelId = modelRead.ok && modelRead.value
+            ? safeReplay(() => modelRead.value!.string("Entry", true), null)
+            : null;
+          return {
+            ...common,
+            modelId,
+            cardIndex,
+            targetId: targetRead.value,
+            complete: cardRead.ok && !!cardRead.value &&
+              modelRead.ok && !!modelRead.value &&
+              targetRead.ok &&
+              Number.isInteger(cardIndex) && cardIndex !== null &&
+              typeof modelId === "string" && modelId.length > 0
+          };
+        }
+
+        if (actionType === "NetUsePotionAction") {
+          const potionIndex = replayNumberField(action, "potionIndex");
+          const targetId = replayNumberField(action, "targetId");
+          const targetPlayerId = replayIdField(action, "targetPlayerId");
+          const enqueuedInCombat = replayBooleanField(action, "enqueuedInCombat");
+          return {
+            ...common,
+            potionIndex: potionIndex.value,
+            targetId: targetId.value,
+            targetPlayerId: targetPlayerId.value,
+            enqueuedInCombat: enqueuedInCombat.value,
+            complete: potionIndex.ok && Number.isInteger(potionIndex.value) &&
+              targetId.ok && targetPlayerId.ok && enqueuedInCombat.ok &&
+              typeof enqueuedInCombat.value === "boolean"
+          };
+        }
+
+        if (actionType === "NetEndPlayerTurnAction" || actionType === "NetUndoEndPlayerTurnAction") {
+          const combatRound = replayNumberField(action, "combatRound");
+          return {
+            ...common,
+            combatRound: combatRound.value,
+            complete: combatRound.ok && Number.isInteger(combatRound.value)
+          };
+        }
+
+        if (actionType === "NetDiscardPotionGameAction") {
+          const potionSlotIndex = replayNumberField(action, "potionSlotIndex");
+          const wasEnqueuedInCombat = replayBooleanField(action, "wasEnqueuedInCombat");
+          return {
+            ...common,
+            potionSlotIndex: potionSlotIndex.value,
+            wasEnqueuedInCombat: wasEnqueuedInCombat.value,
+            complete: potionSlotIndex.ok && Number.isInteger(potionSlotIndex.value) &&
+              wasEnqueuedInCombat.ok && typeof wasEnqueuedInCombat.value === "boolean"
+          };
+        }
+
+        if (actionType === "NetReadyToBeginEnemyTurnAction") {
+          return { ...common, complete: true };
+        }
+
+        // Do not skip unrecognized in-combat actions. The event stays visible
+        // but the replay prefix is marked incomplete so reconstruction fails closed.
+        return common;
+      }
+
+      case 2: { // CombatReplayEventType.HookAction
+        const hookId = event.HookId;
+        const gameActionType = event.GameActionType;
+        return {
+          ...base,
+          kind: "hook-action",
+          playerId,
+          hookId,
+          gameActionType,
+          complete: playerId !== null &&
+            Number.isInteger(hookId) &&
+            Number.isInteger(gameActionType)
+        };
+      }
+
+      case 3: { // CombatReplayEventType.ResumeAction
+        const actionId = event.ActionId;
+        return {
+          ...base,
+          kind: "resume-action",
+          actionId,
+          complete: Number.isInteger(actionId)
+        };
+      }
+
+      case 4: { // CombatReplayEventType.PlayerChoice
+        const choiceId = event.ChoiceId;
+        const choiceType = event.ChoiceType;
+        const choiceIndexes = event.ChoiceIndexes;
+        const choiceCombatCardIndexes = event.ChoiceCombatCardIndexes;
+        const choiceDeckCardIndexes = event.ChoiceDeckCardIndexes;
+        const choiceCanonicalCardIds = event.ChoiceCanonicalCardIds;
+        // PlayerChoiceType: CanonicalCard=0, CombatCard=1, DeckCard=2,
+        // MutableCard=3, Player=4, Index=5. MutableCard and Player need
+        // additional serialized values not represented by this transport yet.
+        const choicePayloadComplete =
+          choiceType === 0 ? choiceCanonicalCardIds !== null :
+          choiceType === 1 ? choiceCombatCardIndexes !== null :
+          choiceType === 2 ? choiceDeckCardIndexes !== null :
+          choiceType === 5 ? choiceIndexes !== null :
+          false;
+        return {
+          ...base,
+          kind: "player-choice",
+          playerId,
+          choiceId,
+          choiceType,
+          choiceIndexes,
+          choiceCombatCardIndexes,
+          choiceDeckCardIndexes,
+          choiceCanonicalCardIds,
+          complete: playerId !== null &&
+            Number.isInteger(choiceId) &&
+            Number.isInteger(choiceType) &&
+            choicePayloadComplete
+        };
+      }
+
+      default:
+        return base;
+    }
+  } catch {
+    return base;
+  }
 }
 
 /**
