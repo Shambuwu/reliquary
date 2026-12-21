@@ -217,6 +217,10 @@ export class CombatState extends ScryObject {
   get CurrentSide(): number {
     return this.number('CurrentSide') as number
   }
+  /** Game execution iterates this list, not the Godot enemy-node children. */
+  get Enemies(): List<Creature> {
+    return new List(this.object('Enemies'), Creature)
+  }
 }
 
 export class CombatRoom extends ScryObject {
