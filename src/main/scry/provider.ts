@@ -608,6 +608,7 @@ export class Sts2ScryProvider {
             intentsComplete: enemy.intentsComplete
           })),
           player: raw.player,
+          enemiesComplete: raw.enemiesComplete,
           isCombatInProgress: raw.isCombatInProgress,
           currentSide: raw.currentSide,
           roundNumber: raw.roundNumber
