@@ -335,6 +335,97 @@ $decideAfter = @'
 '@
 $shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
 
+# Branch requests stop at the next actual engine decision. Every action is
+# revalidated against the exact legal-action fingerprint produced at its parent.
+$branchAnchor = @'
+                _floorAtStart = ctx.Run.TotalFloor;
+                _actAtStart = ctx.Run.CurrentActIndex;
+                _rolloutStartTs = Stopwatch.GetTimestamp();
+                RolloutSteps = 0;
+                return _forcedAction;
+'@
+$branchReplacement = @'
+                _floorAtStart = ctx.Run.TotalFloor;
+                _actAtStart = ctx.Run.CurrentActIndex;
+                _rolloutStartTs = Stopwatch.GetTimestamp();
+                RolloutSteps = 0;
+                if (_mode == "decision" || _mode == "branch")
+                {
+                    if (_branchActions.Length == 0)
+                    {
+                        StopAtDecision(ctx, decision);
+                    }
+                    return NextBranchAction(decision);
+                }
+                return _forcedAction;
+'@
+$shadow = Replace-ExactOnce $shadow $branchAnchor $branchReplacement "branch root decision"
+
+$phaseCAnchor = @'
+            // Phase C: rollout after forcedAction.
+            SnapshotPlayerMetrics(ctx);
+
+            if (_mode == "fight")
+'@
+$phaseCReplacement = @'
+            // Phase C: execute an independently replayed hypothetical branch.
+            SnapshotPlayerMetrics(ctx);
+            if (_mode == "branch")
+            {
+                if (_branchActionIndex >= _branchActions.Length)
+                {
+                    StopAtDecision(ctx, decision);
+                }
+                return NextBranchAction(decision);
+            }
+
+            // Existing SpireNet rollout modes remain unchanged.
+            if (_mode == "fight")
+'@
+$shadow = Replace-ExactOnce $shadow $phaseCAnchor $phaseCReplacement "branch continuation"
+
+$decisionMethodAnchor = @'
+        private void SnapshotPlayerMetrics(RunContext ctx)
+'@
+$decisionMethods = @'
+        private int NextBranchAction(Decision decision)
+        {
+            if (_branchActionIndex >= _branchActions.Length)
+            {
+                throw new InvalidOperationException("No branch action is available at this decision.");
+            }
+            int actionIndex = _branchActions[_branchActionIndex];
+            if ((uint)actionIndex >= (uint)decision.Actions.Count)
+            {
+                throw new InvalidOperationException("Branch action " + actionIndex + " is outside the current legal-action list.");
+            }
+            string actual = ShadowDecisionSnapshot.Fingerprint(decision.Actions[actionIndex]);
+            string expected = _branchActionFingerprints[_branchActionIndex];
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Branch action fingerprint mismatch at depth " + _branchActionIndex +
+                    ": expected " + expected + ", host " + actual + ".");
+            }
+            _branchActionIndex++;
+            RolloutSteps++;
+            return actionIndex;
+        }
+
+        private void StopAtDecision(RunContext ctx, Decision decision)
+        {
+            DecisionSnapshot = ShadowDecisionSnapshot.Capture(ctx, decision);
+            _enc.EncodeDecision(decision, _episodeId, (int)ctx.Counters.PolicyDecisions, 0);
+            TrailingObs = _enc.Payload.ToArray();
+            Status = "decision";
+            FinishRolloutTiming();
+            throw new PolicyStopException("branch_decision");
+        }
+
+        private void SnapshotPlayerMetrics(RunContext ctx)
+'@
+$shadow = Replace-ExactOnce $shadow $decisionMethodAnchor $decisionMethods "branch decision snapshot methods"
+
 $shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
 
 $stateAnchor = @'
