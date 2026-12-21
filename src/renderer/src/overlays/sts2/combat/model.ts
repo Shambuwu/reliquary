@@ -15,7 +15,8 @@ export type UnknownReason =
   | "metadata-unavailable"
   | "pile-unavailable"
   | "incomplete-data"
-  | "inconsistent-data";
+  | "inconsistent-data"
+  | "exact-state-unavailable";
 
 export type Knowledge<T> =
   | { kind: "known"; value: T }
@@ -182,6 +183,12 @@ export interface CombatEnemy {
 
 export type CombatTurnPhase = "player" | "enemy" | "awaiting-observation";
 
+export interface CombatRngState {
+  /** Exact, branch-reproducible stream snapshots only. Seeds/counters alone do not qualify. */
+  streams: Array<{ id: string; state: string }>;
+  exact: true;
+}
+
 export interface CombatState {
   schemaVersion: 1;
   combatActive: Knowledge<boolean>;
@@ -189,6 +196,8 @@ export interface CombatState {
   player: CombatPlayer;
   enemies: Knowledge<CombatEnemy[]>;
   roundNumber: Knowledge<number>;
+  /** Unknown until every RNG consumer and generator state can be cloned exactly. */
+  rng: Knowledge<CombatRngState>;
   piles: {
     draw: CombatPile;
     hand: CombatPile;
