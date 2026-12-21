@@ -23,7 +23,7 @@ function checkPowerList(
   value: CombatState["player"]["powers"] | CombatEnemy["powers"],
   ownerLabel: string
 ): SimulationCheck<readonly CombatPower[]> {
-  if (value.kind === "unknown") {
+  if (value.kind !== "known") {
     return uncertainCheck("power-list-unknown", `${ownerLabel} power list is not completely observed.`);
   }
 
