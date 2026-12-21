@@ -481,3 +481,10 @@ The adapter keeps partial observations explicit. Unknown intent lists no longer 
 
 State availability must remain separate from mechanical support. No mechanic becomes supported solely because its IDs, counters, or state fields are now readable. Unsupported hooks, effects, and transitions continue to withhold deterministic successors. The independent simulator remains isolated from Scry objects and live game references.
 
+
+
+## Optional power lifecycle observation
+
+Power-list completeness is determined by the list version, exact count, and each power's identity and amount. `SkipNextDurationTick` is an optional lifecycle observation: if Scry cannot read it for an individual power, the snapshot preserves `null` and does not misclassify the entire player power list as incomplete. The headless comparison checks that flag only when Scry observed a boolean. Unknown power IDs still remain unsupported by the simulator's verified mechanics registry; this change does not invent power behavior or weaken list completeness.
+
+The reader logs the exact player/enemy power slot and failed member when identity, amount, list access, or list stability fails, so a future real power-list problem has an actionable diagnostic.
