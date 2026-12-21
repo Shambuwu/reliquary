@@ -106,6 +106,11 @@ export class SpireNetManager {
     return { ...this.state }
   }
 
+  dispose(): void {
+    this.buildProcess?.kill()
+    this.buildProcess = null
+  }
+
   async initialize(): Promise<void> {
     await mkdir(join(this.userData, 'spire-net'), { recursive: true })
     try {
@@ -234,12 +239,18 @@ export class SpireNetManager {
     this.buildProcess = child
     let stdoutTail = ''
     let stderrTail = ''
+    let stdoutRemainder = ''
+    let stderrRemainder = ''
     const consume = (chunk: Buffer, isError: boolean): void => {
       const text = chunk.toString('utf8')
       if (isError) stderrTail = (stderrTail + text).slice(-12_000)
       else stdoutTail = (stdoutTail + text).slice(-12_000)
-      const combined = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-      for (const line of combined) {
+      const accumulated = isError ? stderrRemainder + text : stdoutRemainder + text
+      const combined = accumulated.split(/\r?\n/)
+      const remainder = combined.pop() ?? ''
+      if (isError) stderrRemainder = remainder
+      else stdoutRemainder = remainder
+      for (const line of combined.map((value) => value.trim()).filter(Boolean)) {
         if (line.startsWith('PROGRESS:')) {
           this.state = {
             ...this.state,
@@ -374,7 +385,9 @@ export class SpireNetManager {
           typeof info.hostGameDir === 'string' &&
           typeof info.gameVersion === 'string' &&
           typeof info.gameCommit === 'string' &&
-          typeof info.sts2Sha256 === 'string'
+          typeof info.sts2Sha256 === 'string' &&
+          typeof info.hostGameDir === 'string' &&
+          existsSync(info.hostGameDir)
         ) {
           if (this.hasHost(directory)) return info
         }
