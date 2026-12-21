@@ -82,7 +82,7 @@ internal static class ShadowDecisionSnapshot
                 ["current_hp"] = enemy.CurrentHp,
                 ["max_hp"] = enemy.MaxHp,
                 ["block"] = enemy.Block,
-                ["next_move_id"] = enemy.Monster?.NextMove?.Id.Entry,
+                ["next_move_id"] = enemy.Monster?.NextMove?.StateId,
                 ["powers"] = powers
             });
         }
