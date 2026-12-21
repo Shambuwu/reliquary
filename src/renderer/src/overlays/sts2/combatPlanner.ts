@@ -23,7 +23,7 @@ export type CombatEffect =
   | { type: 'discard'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; preventHitCount?: number; hitsFromHandAndExhaust?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -48,12 +48,14 @@ export interface CombatPowerRule {
   shivDamageBonusPerStack?: number
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
+  preventDamageHitCount?: number
   blockPerCardPlayed?: number
   blockPerAttackCard?: number
   preventsDraw?: boolean
   damageCapPerHit?: number
   blockPerExhaustedCard?: number
   strengthPerGeneratedCard?: number
+  preventDamageHitCount?: number
 }
 
 export interface CombatPlanInput {
@@ -372,7 +374,8 @@ function resolvePowers(
       preventsDraw: rule?.preventsDraw,
       damageCapPerHit: rule?.damageCapPerHit,
       blockPerExhaustedCard: rule?.blockPerExhaustedCard,
-      strengthPerGeneratedCard: rule?.strengthPerGeneratedCard
+      strengthPerGeneratedCard: rule?.strengthPerGeneratedCard,
+      preventDamageHitCount: rule?.preventDamageHitCount
     }
   })
 }
@@ -394,7 +397,19 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
           : (effect.amountPerEnergy ? effect.amount * energySpent : effect.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
-        const hits = effect.hitsPerEnergy ? energySpent : effect.hits ?? 1
+        let hits = effect.hitsPerEnergy ? energySpent : effect.hits ?? 1
+        if (effect.hitsFromHandAndExhaust) {
+          hits = next.handSize
+          const feelNoPainBlock = hits * [...next.player.statuses, ...next.player.powers].reduce(
+            (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+            0
+          )
+          next.player.block += feelNoPainBlock
+          next.blockGained += feelNoPainBlock
+          next.handSize = 0
+          if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
+          descriptionParts.push('exhaust ' + hits + ' card(s) from hand')
+        }
         const hpBefore = enemy.hp
         const dealt = damageEnemy(next, enemy, effectAmount, hits, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
@@ -797,6 +812,10 @@ function incomingDamageAfterBlock(
 ): { hpDamage: number; remainingBlock: number } {
   let block = Math.max(0, initialBlock)
   let hpDamage = 0
+  let bufferCharges = [...player.statuses, ...player.powers].reduce(
+    (total, power) => total + (power.preventDamageHitCount ?? 0) * Math.max(0, power.amount),
+    0
+  )
   const caps = [...player.statuses, ...player.powers]
     .filter((power) => power.damageCapPerHit != null && power.amount > 0)
     .map((power) => power.damageCapPerHit as number)
@@ -811,7 +830,11 @@ function incomingDamageAfterBlock(
         const blocked = Math.min(block, parsed.perHit)
         block -= blocked
         const afterBlock = Math.max(0, parsed.perHit - blocked)
-        hpDamage += damageCap == null ? afterBlock : Math.min(afterBlock, damageCap)
+        if (afterBlock > 0 && bufferCharges > 0) {
+          bufferCharges -= 1
+        } else {
+          hpDamage += damageCap == null ? afterBlock : Math.min(afterBlock, damageCap)
+        }
       }
     }
   }
