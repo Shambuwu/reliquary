@@ -486,16 +486,25 @@ $replayMethod = @'
             {
                 if (_replaySelection != null)
                 {
-                    int selected = _replaySelection.Next(decision);
-                    if (selected < 0)
-                    {
-                        throw new InvalidOperationException("The current card-selection frame does not offer the recorded next selection.");
-                    }
-                    if (_replaySelection.Completed)
+                    // Some game selectors auto-close after the last requested pick,
+                    // while others expose an explicit ConfirmSelection action.
+                    if (_replaySelection.AllPicksApplied && decision.Kind != DecisionKind.CardSelect)
                     {
                         _replaySelection = null;
                     }
-                    return selected;
+                    else
+                    {
+                        int selected = _replaySelection.Next(decision);
+                        if (selected < 0)
+                        {
+                            throw new InvalidOperationException("The current card-selection frame does not offer the recorded next selection.");
+                        }
+                        if (_replaySelection.Completed)
+                        {
+                            _replaySelection = null;
+                        }
+                        return selected;
+                    }
                 }
 
                 JsonObject? replayEvent = ShadowReplayMapping.NextRelevantEvent(
