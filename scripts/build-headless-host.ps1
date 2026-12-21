@@ -1,9 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$GameDir,
-
-    [switch]$InstallBridge
+    [string]$GameDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -126,12 +124,6 @@ if (-not $dist) { throw "SpireHost did not produce a reliquary dist directory." 
 $distExe = Join-Path $dist.FullName "SpireHost.exe"
 & $distExe --verify-dist
 if ($LASTEXITCODE -ne 0) { throw "SpireHost distribution verification failed." }
-
-if ($InstallBridge) {
-    $bridgeScript = Join-Path $repoRoot "scripts\build-replay-bridge.ps1"
-    & $bridgeScript -GameDir $gameRoot -Install
-    if ($LASTEXITCODE -ne 0) { throw "Replay bridge build or installation failed." }
-}
 
 Write-Host ""
 Write-Host "Headless host build complete."
