@@ -32,6 +32,9 @@ jobs:
       - name: Combat model self-check
         run: npm run combat:selfcheck
 
+      - name: Scry enemy reader and replay self-check
+        run: npm run scry:replay:selfcheck
+
       - name: SpireNet v1.1 replay patch compatibility
         run: npm run headless:patch:selfcheck
 
