@@ -14,6 +14,10 @@ export function runModelTests(): void {
   assert.notStrictEqual(copy.player, source.player);
   assert.notStrictEqual(copy.piles, source.piles);
   assert.notStrictEqual(copy.piles.hand, source.piles.hand);
+  assert.notStrictEqual(copy.piles.draw.knownCards, source.piles.draw.knownCards);
+  assert.notStrictEqual(copy.piles.play.knownCards, source.piles.play.knownCards);
+  assert.deepEqual(copy.rng, { kind: "unknown", reason: "exact-state-unavailable" });
+  assert.deepEqual(copy.player.maxEnergy, source.player.maxEnergy);
 
   const enemyFixture = createCombatSnapshotFixture();
   enemyFixture.enemies.enemies[0].powers = [{ id: "WEAK_POWER", amount: 1 }];
@@ -48,6 +52,11 @@ export function runModelTests(): void {
   }
 
   assert.equal(copy.piles.hand.knownCards.length, 1);
+  assert.notStrictEqual(copy.piles.draw.knownCards[0], source.piles.draw.knownCards[0]);
+  copy.piles.draw.knownCards[0].upgradeLevel = 3;
+  assert.equal(source.piles.draw.knownCards[0].upgradeLevel, 0);
+  copy.piles.play.knownCards.push({ ...copy.piles.draw.knownCards[0], instanceId: "branch-only" });
+  assert.equal(source.piles.play.knownCards.length, 0);
   assert.notStrictEqual(copy.piles.hand.knownCards, source.piles.hand.knownCards);
   copy.piles.hand.knownCards[0].upgradeLevel = 2;
   assert.equal(source.piles.hand.knownCards[0].upgradeLevel, 0);
