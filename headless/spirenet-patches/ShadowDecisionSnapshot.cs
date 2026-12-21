@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -104,6 +105,20 @@ internal static class ShadowDecisionSnapshot
         {
             potions.Add(potion?.Id.Entry);
         }
+        JsonArray relics = new JsonArray();
+        foreach (RelicModel relic in player.Relics)
+        {
+            object? stackValue = relic.GetType().GetProperty("StackCount", BindingFlags.Instance | BindingFlags.Public)?.GetValue(relic);
+            int stackCount = stackValue is int count ? count : stackValue is IConvertible ? Convert.ToInt32(stackValue) : -1;
+            relics.Add(new JsonObject
+            {
+                ["id"] = relic.Id.Entry,
+                ["status"] = (int)relic.Status,
+                ["stack_count"] = stackCount,
+                ["is_wax"] = relic.IsWax,
+                ["is_melted"] = relic.IsMelted
+            });
+        }
         return new JsonObject
         {
             ["decision_kind"] = decision.Kind.ToString(),
@@ -136,7 +151,8 @@ internal static class ShadowDecisionSnapshot
                     ["play"] = play,
                     ["exhaust"] = exhaust
                 },
-                ["potions"] = potions
+                ["potions"] = potions,
+                ["relics"] = relics
             }
         };
     }
