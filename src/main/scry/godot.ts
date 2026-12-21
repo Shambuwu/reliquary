@@ -37,9 +37,6 @@ export class GodotObject {
   getClassName(): string {
     return this.obj.getClassName()
   }
-  getFieldValue(key: string): any {
-    return asGodotValue(this.obj.getFieldValue(key), this.godot, this.dotnet)
-  }
   getNode(baseAddress: any): GodotNode {
     return new GodotNode(this.godot.getNode(baseAddress), this.godot, this.dotnet)
   }
