@@ -97,7 +97,7 @@ export function runSimulatorTests(): void {
     };
     const kill = simulateCombatAction(lethalTargetState, {
       kind: "play-card",
-      cardInstanceId: card.instanceId,
+      cardInstanceId,
       cardId: card.cardId,
       targetId: "enemy-1"
     });
@@ -116,7 +116,7 @@ export function runSimulatorTests(): void {
     }
   };
   const unknownCardPlay = simulateCombatAction(partialState, {
-    kind: "play-card", cardInstanceId: card.instanceId, cardId: card.cardId, targetId: "enemy-1"
+    kind: "play-card", cardInstanceId, cardId: card.cardId, targetId: "enemy-1"
   });
   assert.equal(unknownCardPlay.kind, "uncertain");
   assert.equal("state" in unknownCardPlay, false);
