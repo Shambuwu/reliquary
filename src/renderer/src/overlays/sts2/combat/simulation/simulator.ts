@@ -29,10 +29,13 @@ function samePlayAction(candidate: CombatAction, action: PlayCardAction): boolea
 
 function simulatePlayCard(state: CombatState, action: PlayCardAction): SimulationResult {
   const card = state.piles.hand.knownCards.find((candidate) =>
-    candidate.instanceId === action.cardInstanceId && candidate.cardId === action.cardId
+    candidate.instanceId.kind === "known" && candidate.instanceId.value === action.cardInstanceId && candidate.cardId === action.cardId
   );
   if (!card) {
     return unsupportedResult([{ code: "card-not-in-known-hand", message: "Selected card is not a known identity in the hand." }]);
+  }
+  if (card.instanceId.kind !== "known") {
+    return uncertainResult([{ code: "card-instance-identity-unknown", message: "Selected card instance identity is unknown." }]);
   }
   const definition = getCardDefinition(card.cardId);
   if (!definition) {
@@ -52,12 +55,12 @@ function simulatePlayCard(state: CombatState, action: PlayCardAction): Simulatio
   if (effects.kind !== "known") {
     return effects.kind === "uncertain" ? uncertainResult(effects.issues) : unsupportedResult(effects.issues);
   }
-  const moved = moveHandCardToDiscard(effects.state, card.instanceId);
+  const moved = moveHandCardToDiscard(effects.state, card.instanceId.value);
   if (moved.kind !== "known") {
     return moved.kind === "uncertain" ? uncertainResult(moved.issues) : unsupportedResult(moved.issues);
   }
 
-  const collected = flushEvents([{ type: "card-played", cardId: card.cardId, instanceId: card.instanceId }, ...effects.events]);
+  const collected = flushEvents([{ type: "card-played", cardId: card.cardId, instanceId: card.instanceId.value }, ...effects.events]);
   if (collected.kind !== "complete") return unsupportedResult([{ code: collected.code, message: collected.message }]);
   return { kind: "deterministic", state: moved.value, events: collected.events };
 }
@@ -67,6 +70,9 @@ function simulateEndTurn(state: CombatState): SimulationResult {
   // every card has a supported definition. This is not a partial hand discard.
   let next = cloneCombatState(state);
   for (const card of [...next.piles.hand.knownCards]) {
+    if (card.instanceId.kind !== "known") {
+      return uncertainResult([{ code: "card-instance-identity-unknown", message: "End turn cannot move a card without its stable instance identity." }]);
+    }
     const definition = getCardDefinition(card.cardId);
     if (!definition) {
       return unsupportedResult([{ code: "unsupported-card-retention", message: "End turn cannot model this card\u0027s retention or pile movement." }]);
@@ -77,7 +83,7 @@ function simulateEndTurn(state: CombatState): SimulationResult {
     if (card.enchantment.value !== null || card.affliction.value !== null) {
       return unsupportedResult([{ code: "card-modifier-unsupported", message: "Modified cards are outside the vertical slice." }]);
     }
-    const moved = moveHandCardToDiscard(next, card.instanceId);
+    const moved = moveHandCardToDiscard(next, card.instanceId.value);
     if (moved.kind !== "known") {
       return moved.kind === "uncertain" ? uncertainResult(moved.issues) : unsupportedResult(moved.issues);
     }
