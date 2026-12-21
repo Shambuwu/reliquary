@@ -1,0 +1,198 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+
+export interface SpireNetShadowSummary {
+  ok: boolean
+  status: string
+  detail: string
+  shadow_hash?: string
+  expected_hash?: string
+  hash_match?: boolean
+  shadow_kind?: number
+  shadow_n_actions?: number
+  replay_events_consumed?: number
+  live_state_match?: boolean
+  live_state_detail?: string
+  live_state_fields_compared?: number
+  total_ms?: number
+  restore_ms?: number
+  rollout_ms?: number
+}
+
+export interface SpireNetShadowRequest {
+  op: 'shadow_run'
+  mode: 'verify_only'
+  exact_replay: true
+  save_json: string
+  replay_actions: []
+  replay_events: unknown[]
+  replay_complete: true
+  replay_event_count: number
+  checkpoint_present: true
+  game_version: string
+  game_commit: string
+  model_id_hash: number
+  replay_header: {
+    next_action_id: number
+    next_checksum_id: number
+    next_hook_id: number
+    choice_ids: number[]
+    reward_ids: number[]
+  }
+  expected_live_state: Record<string, unknown>
+  expected_obs_hash: 0
+  expected_kind: -1
+  expected_n_actions: -1
+  max_steps: number
+}
+
+interface PendingRequest {
+  resolve: (value: SpireNetShadowSummary) => void
+  reject: (error: Error) => void
+  timeout: NodeJS.Timeout
+}
+
+/**
+ * Long-lived SpireNet --shadow-serve process. Requests are serialized because
+ * one HostSession owns the process-wide game singletons. Hypothetical branches
+ * must use separate client processes, never concurrent RunEpisodes here.
+ */
+export class SpireNetHostClient {
+  private child: ChildProcessWithoutNullStreams | null = null
+  private pending: PendingRequest | null = null
+  private output = Buffer.alloc(0)
+  private closed = false
+
+  constructor(
+    private readonly executable: string,
+    private readonly vocabDirectory: string,
+    private readonly timeoutMs = 45_000
+  ) {}
+
+  get isRunning(): boolean {
+    return this.child !== null && !this.child.killed && !this.closed
+  }
+
+  verifyReplay(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+    if (this.closed) return Promise.reject(new Error('SpireNet host client is closed.'))
+    if (this.pending) return Promise.reject(new Error('SpireNet host already has an outstanding request.'))
+    const child = this.ensureProcess()
+
+    return new Promise<SpireNetShadowSummary>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.fail(new Error('SpireNet replay verification timed out.'))
+      }, this.timeoutMs)
+      this.pending = { resolve, reject, timeout }
+
+      try {
+        const json = Buffer.from(JSON.stringify(request), 'utf8')
+        if (json.length === 0 || json.length > 16 * 1024 * 1024) {
+          throw new Error('SpireNet replay request exceeds the 16 MiB protocol limit.')
+        }
+        const packet = Buffer.allocUnsafe(4 + json.length)
+        packet.writeUInt32LE(json.length, 0)
+        json.copy(packet, 4)
+        child.stdin.write(packet)
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  dispose(): void {
+    this.closed = true
+    if (this.pending) {
+      clearTimeout(this.pending.timeout)
+      this.pending.reject(new Error('SpireNet host client disposed.'))
+      this.pending = null
+    }
+    const child = this.child
+    this.child = null
+    child?.kill()
+  }
+
+  private ensureProcess(): ChildProcessWithoutNullStreams {
+    if (this.child && !this.child.killed && !this.closed) return this.child
+
+    const child = spawn(
+      this.executable,
+      ['--shadow-serve', '--vocab-dir', this.vocabDirectory],
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+    )
+    this.child = child
+    this.output = Buffer.alloc(0)
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      this.output = this.output.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.output, chunk])
+      this.readFrames()
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8').trim()
+      if (text) console.log('[SpireNet]', text.slice(0, 2000))
+    })
+    child.on('error', (error) => this.fail(new Error('Could not start SpireNet host: ' + error.message)))
+    child.on('close', (code, signal) => {
+      if (this.child === child) this.child = null
+      if (this.pending) {
+        this.fail(new Error('SpireNet host exited before completing the request (code=' + code + ', signal=' + signal + ').'))
+      }
+    })
+    return child
+  }
+
+  private readFrames(): void {
+    while (this.output.length >= 4) {
+      const payloadLength = this.output.readUInt32LE(0)
+      if (payloadLength < 1 || payloadLength > 32 * 1024 * 1024) {
+        this.fail(new Error('SpireNet returned an invalid frame length: ' + payloadLength))
+        return
+      }
+      if (this.output.length < 4 + payloadLength) return
+
+      const payload = this.output.subarray(4, 4 + payloadLength)
+      this.output = this.output.subarray(4 + payloadLength)
+      const tag = payload[0]
+      if (tag !== 2) {
+        this.fail(new Error('Expected a SpireNet DONE frame during verify_only, received tag ' + tag + '.'))
+        return
+      }
+      if (payload.length < 5) {
+        this.fail(new Error('SpireNet DONE frame is truncated.'))
+        return
+      }
+      const jsonLength = payload.readUInt32LE(1)
+      if (jsonLength <= 0 || 5 + jsonLength > payload.length) {
+        this.fail(new Error('SpireNet DONE frame contains an invalid JSON length.'))
+        return
+      }
+
+      let summary: SpireNetShadowSummary
+      try {
+        summary = JSON.parse(payload.subarray(5, 5 + jsonLength).toString('utf8')) as SpireNetShadowSummary
+      } catch (error) {
+        this.fail(new Error('Could not decode SpireNet DONE summary: ' + String(error)))
+        return
+      }
+      const pending = this.pending
+      if (!pending) {
+        this.fail(new Error('SpireNet returned a response when no request was pending.'))
+        return
+      }
+      clearTimeout(pending.timeout)
+      this.pending = null
+      pending.resolve(summary)
+    }
+  }
+
+  private fail(error: Error): void {
+    const pending = this.pending
+    this.pending = null
+    if (pending) {
+      clearTimeout(pending.timeout)
+      pending.reject(error)
+    }
+    const child = this.child
+    this.child = null
+    child?.kill()
+    this.output = Buffer.alloc(0)
+  }
+}
