@@ -187,6 +187,10 @@ export function CombatAdvisor({
                   <strong>{plan.expectedDamageToPlayer}</strong>
                 </OutcomeRow>
                 <OutcomeRow>
+                  <span>Expected Thorns / Flame Barrier damage</span>
+                  <strong>{plan.expectedRetaliationDamage}</strong>
+                </OutcomeRow>
+                <OutcomeRow>
                   <span>Cards drawn</span>
                   <strong>{plan.cardsDrawn}</strong>
                 </OutcomeRow>
