@@ -215,6 +215,8 @@ function playerPotions(piles: Sts2PileState | null): Observation<CombatPotionSlo
 
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] | null {
   if (enemies.some((enemy) => !enemy.id)) return null;
+  const enemyIds = enemies.map((enemy) => enemy.id as string);
+  if (new Set(enemyIds).size !== enemyIds.length) return null;
   return enemies.map((enemy) => {
     const intents = enemy.intents;
     const currentIntents: Observation<CombatIntent[]> =
