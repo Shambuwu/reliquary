@@ -222,7 +222,7 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] | null 
     const currentIntents: Observation<CombatIntent[]> =
       intents == null
         ? unknownValue("field-not-observed")
-        : enemy.intentsComplete === false
+        : enemy.intentsComplete !== true
           ? { kind: "incomplete", known: intents.map((intent) => ({
               type: intent.type,
               valueLabel: intent.valueLabel,
@@ -283,7 +283,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   const enemiesState = input.enemies;
   const playerState = enemiesState?.player ?? null;
 
-  const adaptedEnemies = enemiesState && enemiesState.enemiesComplete !== false
+  const adaptedEnemies = enemiesState && enemiesState.enemiesComplete === true
     ? enemyState(enemiesState.enemies)
     : null;
 
@@ -313,7 +313,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
     },
     enemies: !enemiesState
       ? unknownValue("snapshot-unavailable")
-      : enemiesState.enemiesComplete === false || adaptedEnemies === null
+      : enemiesState.enemiesComplete !== true || adaptedEnemies === null
         ? unknownValue("incomplete-data")
         : knownValue(adaptedEnemies),
     roundNumber: numberKnowledge(enemiesState?.roundNumber),
