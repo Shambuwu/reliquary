@@ -35,7 +35,7 @@ jobs:
       - name: Scry enemy reader and overlay persistence self-check
         run: npm run scry:reader:selfcheck
 
-      - name: SpireNet v1.1 to STS2 v0.115.0 compatibility
+      - name: SpireNet v1.1 public and beta profile compatibility
         run: npm run headless:patch:selfcheck
 
       - name: Typecheck
