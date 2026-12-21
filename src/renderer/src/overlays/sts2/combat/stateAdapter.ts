@@ -22,8 +22,8 @@ export interface CombatSnapshotInput {
   cardData?: Sts2CardData | null;
 }
 
-type CountedPile = "draw" | "hand" | "discard" | "exhaust";
-type VisiblePile = "hand" | "discard" | "exhaust";
+type CountedPile = "draw" | "hand" | "discard" | "exhaust" | "play";
+type VisiblePile = CountedPile;
 
 function numberKnowledge(value: number | null | undefined): Knowledge<number> {
   return typeof value === "number" && Number.isFinite(value)
@@ -36,7 +36,7 @@ function booleanKnowledge(value: boolean | null | undefined): Knowledge<boolean>
 }
 
 function powerKnowledge(
-  powers: Array<{ id: string; amount: number }> | null | undefined,
+  powers: Array<{ id: string; amount: number; skipNextDurationTick?: boolean | null }> | null | undefined,
   complete: boolean | undefined
 ): Knowledge<CombatPower[]> {
   if (powers == null) return unknownValue("field-not-observed");
@@ -54,7 +54,7 @@ function powerKnowledge(
           : unknownValue("field-not-observed"),
         // SkipNextDurationTick is internal lifecycle state, not player-visible.
         // It must come from verified simulated history, never from Scry.
-        skipNextDurationTick: unknownValue("field-not-observed"),
+        skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
         durationDecrementHooksVerified: false
       }))
   );
@@ -76,6 +76,8 @@ function countFor(piles: Sts2PileState | null, pile: CountedPile): number | null
       return piles?.discardCount;
     case "exhaust":
       return piles?.exhaustCount;
+    case "play":
+      return piles?.playCount;
   }
 }
 
@@ -106,12 +108,12 @@ function cardInstance(
 ): CombatCardInstance {
   const metadata = cardData?.[card.id];
   return {
-    instanceId: pileName + ":" + String(index) + ":" + card.id,
+    instanceId: card.instanceId ?? (pileName + ":" + String(index) + ":" + card.id),
     cardId: card.id,
     upgradeLevel: card.upgradeLevel,
     currentCost: numberKnowledge(card.cost ?? card.defaultCost),
     defaultCost: numberKnowledge(card.defaultCost),
-    costsX: card.costsX,
+    costsX: booleanKnowledge(card.costsX),
     enchantment: knownValue(card.enchantment),
     affliction:
       card.affliction === undefined
@@ -176,10 +178,11 @@ function visiblePile(
   return makePile(count, knownCards, complete);
 }
 
-function drawPile(piles: Sts2PileState | null): CombatPile {
-  // Deliberately do not read or copy piles.draw. Scry can observe draw identities,
-  // but draw-pile composition and ordering are not player information.
-  return makePile(pileCount(piles, "draw"), [], false);
+function drawPile(
+  piles: Sts2PileState | null,
+  cardData: Sts2CardData | null | undefined
+): CombatPile {
+  return visiblePile(piles, "draw", piles?.draw, cardData);
 }
 
 function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
@@ -191,36 +194,43 @@ function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
 }
 
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
-  return enemies.map((enemy, index) => ({
-    id: enemy.id ?? "enemy-" + String(index + 1),
-    modelId: enemy.modelId
-      ? knownValue(enemy.modelId)
-      : unknownValue("field-not-observed"),
-    name: enemy.name
-      ? knownValue(enemy.name)
-      : unknownValue("field-not-observed"),
-    hp: numberKnowledge(enemy.currentHp),
-    maxHp: numberKnowledge(enemy.maxHp),
-    block: numberKnowledge(enemy.block),
-    powers: powerKnowledge(enemy.powers, enemy.powersComplete),
-    currentIntents: knownValue(
-      (enemy.intents ?? []).map((intent) => ({
-        type: intent.type,
-        valueLabel: intent.valueLabel,
-        attack: intent.type.endsWith("SingleAttackIntent") || intent.type.endsWith("MultiAttackIntent")
-          ? knownValue({
-              damagePerHit: numberKnowledge(intent.damagePerHit),
-              hitCount: numberKnowledge(intent.hitCount),
-              damageAlreadyModified: booleanKnowledge(intent.damageAlreadyModified),
-              complete: intent.attackDataComplete === true,
-              // The intent is a preview, not the MoveState action body.
-              moveExecutionVerified: false,
-              postDamageHooksVerified: false
-            })
-          : unknownValue("field-not-observed")
-      }))
-    )
-  }));
+  return enemies.map((enemy, index) => {
+    const intents = enemy.intents;
+    const currentIntents: Knowledge<CombatEnemy["currentIntents"] extends Knowledge<infer T> ? T : never> =
+      intents == null
+        ? unknownValue("field-not-observed")
+        : enemy.intentsComplete === false
+          ? unknownValue("incomplete-data")
+          : knownValue(intents.map((intent) => ({
+              type: intent.type,
+              valueLabel: intent.valueLabel,
+              attack: intent.type.endsWith("SingleAttackIntent") || intent.type.endsWith("MultiAttackIntent")
+                ? knownValue({
+                    damagePerHit: numberKnowledge(intent.damagePerHit),
+                    hitCount: numberKnowledge(intent.hitCount),
+                    damageAlreadyModified: booleanKnowledge(intent.damageAlreadyModified),
+                    complete: intent.attackDataComplete === true,
+                    // Intent preview is not the MoveState action body.
+                    moveExecutionVerified: false,
+                    postDamageHooksVerified: false
+                  })
+                : unknownValue("field-not-observed")
+            })));
+    return {
+      id: enemy.id ?? "enemy-" + String(index + 1),
+      modelId: enemy.modelId
+        ? knownValue(enemy.modelId)
+        : unknownValue("field-not-observed"),
+      name: enemy.name
+        ? knownValue(enemy.name)
+        : unknownValue("field-not-observed"),
+      hp: numberKnowledge(enemy.currentHp),
+      maxHp: numberKnowledge(enemy.maxHp),
+      block: numberKnowledge(enemy.block),
+      powers: powerKnowledge(enemy.powers, enemy.powersComplete),
+      currentIntents
+    };
+  });
 }
 
 /**
@@ -253,7 +263,8 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       maxHp: numberKnowledge(playerState?.maxHp),
       block: numberKnowledge(playerState?.block),
       energy: numberKnowledge(playerState?.energy),
-      stars: unknownValue("field-not-observed"),
+      maxEnergy: numberKnowledge(playerState?.maxEnergy),
+      stars: numberKnowledge(playerState?.stars),
       powers: powerKnowledge(playerState?.powers, playerState?.powersComplete),
       relics: playerRelics(piles),
       potions: unknownValue("field-not-observed")
@@ -261,11 +272,13 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
     enemies: enemiesState
       ? knownValue(enemyState(enemiesState.enemies))
       : unknownValue("snapshot-unavailable"),
+    roundNumber: numberKnowledge(enemiesState?.roundNumber),
     piles: {
-      draw: drawPile(piles),
+      draw: drawPile(piles, input.cardData),
       hand: visiblePile(piles, "hand", piles?.hand, input.cardData),
       discard: visiblePile(piles, "discard", piles?.discard, input.cardData),
-      exhaust: visiblePile(piles, "exhaust", piles?.exhaust, input.cardData)
+      exhaust: visiblePile(piles, "exhaust", piles?.exhaust, input.cardData),
+      play: visiblePile(piles, "play", piles?.play, input.cardData)
     }
   };
 }
