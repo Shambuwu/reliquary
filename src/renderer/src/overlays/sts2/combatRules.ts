@@ -210,8 +210,10 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   BATTLE_TRANCE: {
     cardId: 'BATTLE_TRANCE',
     supported: true,
-    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }],
-    limitations: ['Applies No Draw for the rest of the turn; the planner does not model additional card-play restrictions after drawing.']
+    effects: [
+      { type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' },
+      { type: 'applyStatus', target: 'player', status: { id: 'NO_DRAW_POWER', amount: 1, preventsDraw: true } }
+    ]
   },
   BLOODLETTING: {
     cardId: 'BLOODLETTING',
@@ -230,8 +232,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   EXPERTISE: {
     cardId: 'EXPERTISE',
     supported: true,
-    effects: [{ type: 'draw', amount: 6, target: 'player' }],
-    limitations: ['Draw count is dynamic based on hand size. This route uses a six-card upper bound and does not compute the exact post-play hand count.']
+    effects: [{ type: 'drawToHandSize', handSize: 6, upgradeAmount: 1, target: 'player' }]
   },
   HEMOKINESIS: {
     cardId: 'HEMOKINESIS',
@@ -317,6 +318,17 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'gainEnergy', amount: 2, upgradeAmount: 1, target: 'player' }],
     limitations: ['Creates a Void curse in the discard pile; the eventual draw/exhaust consequence is not simulated.']
+  },
+  ACROBATICS: {
+    cardId: 'ACROBATICS',
+    supported: true,
+    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }],
+    limitations: ['Requires discarding one card after drawing; the selected discard and its side effects are not simulated.']
+  },
+  SCRAWL: {
+    cardId: 'SCRAWL',
+    supported: true,
+    effects: [{ type: 'drawToHandSize', handSize: 10, target: 'player' }]
   },
   BACKFLIP: {
     cardId: 'BACKFLIP',
@@ -551,6 +563,10 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   RAGE_POWER: {
     id: 'RAGE_POWER',
     blockPerAttackCard: 1
+  },
+  NO_DRAW_POWER: {
+    id: 'NO_DRAW_POWER',
+    preventsDraw: true
   }
 }
 
