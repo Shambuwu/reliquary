@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.30', 'app version should be bumped for the SpireNet v0.115.0 stats compatibility fix');
+assert.equal(pkg.version, '0.10.31', 'app version should be bumped for SpireNet v0.115.0 reward ID compatibility');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
