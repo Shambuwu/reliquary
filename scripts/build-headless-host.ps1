@@ -15,7 +15,7 @@ $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
 $expectedVersion = "v0.113.1"
 $expectedCommit = "d09d48e5"
 # SHA-256 from SpireNet v1.1 GameAssemblies.cs.
-$expectedHash = "62ecbe91093e1fa862de432dfcb0a9c3"
+$expectedHash = "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3"
 if ($releaseInfo.version -ne $expectedVersion -or $releaseInfo.commit -ne $expectedCommit) {
     throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
 }
