@@ -371,7 +371,9 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       const creature = localPlayer.Creature
       const combatState = localPlayer.PlayerCombatState
       player = {
-        energy: combatState ? readNumber(() => combatState.Energy) : null,
+        energy: combatState
+          ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
+          : null,
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),
         block: readNumber(() => creature._block),
