@@ -160,7 +160,9 @@ export function runSimulationTests(): void {
     assert.equal(generated.actions.filter((action) => action.kind === "play-card").length, 1);
   }
 
-  const moved = moveHandCardToDiscard(state, "hand:0:STRIKE");
+  const handIdentity = state.piles.hand.knownCards[0].instanceId;
+  if (handIdentity.kind !== "known") throw new Error("Expected fixture instance identity.");
+  const moved = moveHandCardToDiscard(state, handIdentity.value);
   assert.equal(moved.kind, "known");
   if (moved.kind === "known") {
     assert.equal(moved.value.piles.hand.knownCards.length, 0);
