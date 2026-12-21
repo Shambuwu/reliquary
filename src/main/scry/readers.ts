@@ -644,10 +644,10 @@ function replayEvent(event: import('./models').CombatReplayEventModel, index: nu
         const value = action.field('card', true)
         return value ? new ScryObject(value).number('CombatCardIndex', true) : null
       }, null)
-      targetId = safeReplay(() => action.number('targetId', true), null)
-      potionIndex = safeReplay(() => action.number('potionIndex', true), null)
-      potionSlotIndex = safeReplay(() => action.number('potionSlotIndex', true), null)
-      combatRound = safeReplay(() => action.number('combatRound', true), null)
+      targetId = safeReplay(() => action.field('targetId', true) as number | null, null)
+      potionIndex = safeReplay(() => action.field('potionIndex', true) as number | null, null)
+      potionSlotIndex = safeReplay(() => action.field('potionSlotIndex', true) as number | null, null)
+      combatRound = safeReplay(() => action.field('combatRound', true) as number | null, null)
     }
   }
 
