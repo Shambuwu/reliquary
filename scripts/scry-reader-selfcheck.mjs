@@ -74,6 +74,13 @@ if (!/get IsWax\(\): boolean \{\r?\n\s*return this\.boolean\('_isWax'\) as boole
   throw new Error('Scry RelicModel wax and melted readers must use _isWax and _isMelted backing fields.');
 }
 
+if (!readerSource.includes("power list incomplete: slot ") ||
+    !readerSource.includes("power list changed while being read") ||
+    !readerSource.includes("skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)") ||
+    !readerSource.includes("const powers = readPowers(creature, 'Player')")) {
+  throw new Error('Scry power reader must diagnose exact slot failures and keep lifecycle observations optional.');
+}
+
 if (!readerSource.includes('combat inventory incomplete:') ||
     !readerSource.includes('Player.Relics list access:') ||
     !readerSource.includes('Player.PotionSlots list access:') ||
