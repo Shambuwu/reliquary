@@ -87,6 +87,8 @@ function isPlausibleMeta(meta: RawCardMeta): boolean {
 
 /** A card as read from memory, plus its base address for cycle de-duplication. */
 export interface RawCard {
+  /** Stable while this live model instance exists; stringified address only, never a wrapper. */
+  instanceId: string
   id: string
   upgradeLevel: number
   enchantment: string | null
@@ -140,6 +142,7 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
   const energyCost = card._energyCost
   const id = card.Id.Entry
   return {
+    instanceId: String(card.baseAddress),
     id,
     meta: cardMeta(card, id),
     upgradeLevel: card._currentUpgradeLevel,
@@ -172,6 +175,7 @@ export interface RawPileState {
   availability: {
     counts: {
       draw: boolean
+      play: boolean
       hand: boolean
       discard: boolean
       exhaust: boolean
@@ -185,6 +189,7 @@ export interface RawPileState {
   }
   /** Native list sizes, independent of successfully materialised card identities. */
   drawCount: number | null
+  playCount: number | null
   handCount: number | null
   discardCount: number | null
   exhaustCount: number | null
@@ -282,16 +287,18 @@ export function readPileState(context: GodotContext): RawPileState | null {
     return {
       draw: [],
       discard: [],
+      play: [],
       hand: [],
       exhaust: [],
       deck,
       relics,
       availability: {
-        counts: { draw: false, hand: false, discard: false, exhaust: false },
-        compositions: { hand: false, discard: false, exhaust: false },
+        counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+        compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
         relics: relics !== null && relicsComplete
       },
       drawCount: null,
+      playCount: null,
       handCount: null,
       discardCount: null,
       exhaustCount: null,
@@ -300,34 +307,42 @@ export function readPileState(context: GodotContext): RawPileState | null {
     }
   }
 
-  const combatRoom = currentRoom as NCombatRoom
-  const piles = combatRoom.Ui._combatPilesContainer
-  const draw = piles._drawPile._pile?._cards
-  const discard = piles._discardPile._pile?._cards
-  const exhaust = piles._exhaustPile._pile?._cards
-  const hand = findLocalPlayer(context, run)?.PlayerCombatState?.Hand._cards
+  const localPlayer = findLocalPlayer(context, run)
+  const combatState = localPlayer?.PlayerCombatState
+  // Read the model-owned CardPile lists, not UI pile containers. These are the
+  // exact ordered lists consumed by game mechanics, including the hidden draw pile.
+  const draw = combatState?.DrawPile._cards ?? null
+  const hand = combatState?.Hand._cards ?? null
+  const discard = combatState?.DiscardPile._cards ?? null
+  const exhaust = combatState?.ExhaustPile._cards ?? null
+  const play = combatState?.PlayPile._cards ?? null
 
   const drawCards = cards(draw)
-  const discardCards = cards(discard)
   const handCards = cards(hand)
+  const discardCards = cards(discard)
   const exhaustCards = cards(exhaust)
+  const playCards = cards(play)
 
   return {
     draw: drawCards,
-    discard: discardCards,
     hand: handCards,
+    discard: discardCards,
     exhaust: exhaustCards,
+    play: playCards,
     deck,
     relics,
     availability: {
       // Counts remain known when a card slot fails to materialize.
       counts: {
         draw: draw != null,
+        play: play != null,
         hand: hand != null,
         discard: discard != null,
         exhaust: exhaust != null
       },
       compositions: {
+        draw: draw != null && drawCards.length === draw.length,
+        play: play != null && playCards.length === play.length,
         hand: hand != null && handCards.length === hand.length,
         discard: discard != null && discardCards.length === discard.length,
         exhaust: exhaust != null && exhaustCards.length === exhaust.length
@@ -335,6 +350,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       relics: relics !== null && relicsComplete
     },
     drawCount: draw == null ? null : draw.length,
+    playCount: play == null ? null : play.length,
     handCount: hand == null ? null : hand.length,
     discardCount: discard == null ? null : discard.length,
     exhaustCount: exhaust == null ? null : exhaust.length,
@@ -346,6 +362,8 @@ export function readPileState(context: GodotContext): RawPileState | null {
 export interface RawCombatPower {
   id: string
   amount: number
+  /** Public PowerModel lifecycle getter, nullable when this field cannot be read. */
+  skipNextDurationTick: boolean | null
 }
 
 export interface RawEnemiesState {
@@ -365,16 +383,20 @@ export interface RawEnemiesState {
       damagePerHit: null
       damageAlreadyModified: boolean | null
       attackDataComplete: false
-    }>
+    }> | null
+    intentsComplete: boolean
   }>
   player: {
     energy: number | null
+    maxEnergy: number | null
+    stars: number | null
     currentHp: number | null
     maxHp: number | null
     block: number | null
     powers: RawCombatPower[] | null
     powersComplete: boolean
   } | null
+  roundNumber: number | null
   isCombatInProgress: boolean
   currentSide: number
 }
@@ -398,13 +420,22 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       return null
     }
   }
+  const readBoolean = (read: () => boolean): boolean | null => {
+    try {
+      const value = read()
+      return typeof value === 'boolean' ? value : null
+    } catch {
+      return null
+    }
+  }
   const readPowers = (
     creature: any
   ): { powers: RawCombatPower[] | null; complete: boolean } => {
     try {
       const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
         id: power.Id.Entry,
-        amount: power.Amount
+        amount: power.Amount,
+        skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
       }))
       // Preserve the filtered powers array used by the existing advisor while
       // recording whether the new engine may treat the list as complete.
@@ -447,27 +478,41 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     } catch {
       // The stable fallback name is enough to identify this target in the panel.
     }
-    const intents: RawEnemiesState['enemies'][number]['intents'] = []
+    let intents: RawEnemiesState['enemies'][number]['intents'] = null
+    let intentsComplete = false
     if (enemy) {
-      for (const intent of enemy.getIntents()) {
-        const type = intent._intent.className
-        const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
-        intents.push({
-          type,
-          valueLabel: intent.getIntentLabelText(),
-          // Repeats is a public game-model getter. DamageCalc is a delegate
-          // and GetSingleDamage is a hook-aware method, neither of which the
-          // Scry property reader can safely invoke.
-          hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
-          damagePerHit: null,
-          damageAlreadyModified: isAttack ? true : null,
-          attackDataComplete: false
-        })
+      try {
+        intents = []
+        intentsComplete = true
+        for (const intent of enemy.getIntents()) {
+          try {
+            const type = intent._intent.className
+            const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
+            intents.push({
+              type,
+              valueLabel: intent.getIntentLabelText(),
+              // Repeats is a public game-model getter. DamageCalc is a delegate
+              // and GetSingleDamage is a hook-aware method, neither of which the
+              // Scry property reader can safely invoke.
+              hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
+              damagePerHit: null,
+              damageAlreadyModified: isAttack ? true : null,
+              attackDataComplete: false
+            })
+          } catch {
+            // Retain the successfully read prefix but never call it complete.
+            intentsComplete = false
+            break
+          }
+        }
+      } catch {
+        intents = null
+        intentsComplete = false
       }
     }
     const powers = readPowers(entity)
     enemies.push({
-      id: 'enemy-' + (index + 1),
+      id: 'enemy@' + String(entity.baseAddress),
       modelId,
       name,
       currentHp,
@@ -475,7 +520,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       block: readNumber(() => entity._block),
       powers: powers.powers,
       powersComplete: powers.complete,
-      intents
+      intents,
+      intentsComplete
     })
   }
 
@@ -490,6 +536,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         energy: combatState
           ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
           : null,
+        maxEnergy: readNumber(() => localPlayer.MaxEnergy),
+        stars: combatState ? readNumber(() => combatState.Stars) : null,
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),
         block: readNumber(() => creature._block),
@@ -504,6 +552,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   return {
     enemies,
     player,
+    roundNumber: readNumber(() => room._visuals.CombatState.RoundNumber),
     isCombatInProgress: combatManager?.isInProgress() ?? false,
     currentSide: room._visuals.CombatState.CurrentSide
   }
