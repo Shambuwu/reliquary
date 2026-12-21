@@ -1,7 +1,7 @@
 diff --git a/host/SpireHost.Replay/McrReplayer.cs b/host/SpireHost.Replay/McrReplayer.cs
 --- a/host/SpireHost.Replay/McrReplayer.cs
 +++ b/host/SpireHost.Replay/McrReplayer.cs
-@@ -460,10 +460,10 @@
+@@ -463,4 +463,4 @@
 -        if (r.version != "v0.113.0" || r.gitCommit != "16ac0fe3")
 +        if (r.version != GameAssemblies.PinnedVersion || r.gitCommit != GameAssemblies.PinnedCommit)
          {
