@@ -61,7 +61,11 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
     hp: cloneKnowledge(enemy.hp, (value) => value),
     maxHp: cloneKnowledge(enemy.maxHp, (value) => value),
     block: cloneKnowledge(enemy.block, (value) => value),
-    powers: cloneKnowledge(enemy.powers, (powers) => powers.map((power) => ({ ...power }))),
+    powers: cloneKnowledge(enemy.powers, (powers) => powers.map((power) => ({
+      ...power,
+      duration: cloneKnowledge(power.duration, (value) => value),
+      skipNextDurationTick: cloneKnowledge(power.skipNextDurationTick, (value) => value)
+    }))),
     currentIntents: cloneKnowledge(enemy.currentIntents, (intents) =>
       intents.map((intent) => ({
         ...intent,

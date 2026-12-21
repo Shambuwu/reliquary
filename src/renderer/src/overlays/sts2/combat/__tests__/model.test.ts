@@ -15,6 +15,26 @@ export function runModelTests(): void {
   assert.notStrictEqual(copy.piles, source.piles);
   assert.notStrictEqual(copy.piles.hand, source.piles.hand);
 
+  const enemyFixture = createCombatSnapshotFixture();
+  enemyFixture.enemies.enemies[0].powers = [{ id: "WEAK_POWER", amount: 1 }];
+  const enemySource = adaptCombatSnapshot(enemyFixture);
+  const enemyCopy = cloneCombatState(enemySource);
+  assert.equal(enemySource.enemies.kind, "known");
+  assert.equal(enemyCopy.enemies.kind, "known");
+  if (enemySource.enemies.kind === "known" && enemyCopy.enemies.kind === "known") {
+    const sourcePowers = enemySource.enemies.value[0].powers;
+    const copiedPowers = enemyCopy.enemies.value[0].powers;
+    assert.equal(sourcePowers.kind, "known");
+    assert.equal(copiedPowers.kind, "known");
+    if (sourcePowers.kind === "known" && copiedPowers.kind === "known") {
+      assert.notStrictEqual(sourcePowers.value[0], copiedPowers.value[0]);
+      copiedPowers.value[0].duration = { kind: "known", value: 2 };
+      assert.deepEqual(sourcePowers.value[0].duration, {
+        kind: "unknown", reason: "field-not-observed"
+      });
+    }
+  }
+
   assert.equal(copy.player.powers.kind, "known");
   assert.equal(source.player.powers.kind, "known");
   if (copy.player.powers.kind === "known" && source.player.powers.kind === "known") {
@@ -75,6 +95,15 @@ export function runModelTests(): void {
       { state: 5, probability: 0.75 }
     ]
   };
+  const uncertainTransition: StateTransition<number> = {
+    kind: "uncertain", issues: [{ code: "hidden-draw", message: "Draw identity is unknown." }]
+  };
+  const unsupportedTransition: StateTransition<number> = {
+    kind: "unsupported", issues: [{ code: "unmodeled-rule", message: "No verified rule exists." }]
+  };
+  assert.equal("state" in uncertainTransition, false);
+  assert.equal("state" in unsupportedTransition, false);
+
   const problem: SearchProblem<number, string> = {
     actions: () => ["advance"],
     transition: (_state, _action) => deterministic,

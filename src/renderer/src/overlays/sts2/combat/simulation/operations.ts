@@ -134,7 +134,12 @@ export function applyPower(
   const powers = powersKnowledge.value.map((power) => ({ ...power }));
   const existing = powers.find((power) => power.id === powerId);
   if (existing) existing.amount += amount;
-  else powers.push({ id: powerId, amount });
+  else powers.push({
+    id: powerId,
+    amount,
+    duration: { kind: "unknown", reason: "field-not-observed" },
+    skipNextDurationTick: { kind: "unknown", reason: "field-not-observed" }
+  });
 
   if (target.side === "player") {
     next.player.powers = knownValue(powers);

@@ -12,9 +12,17 @@ export interface WeightedOutcome<State> {
   probability: number;
 }
 
+export interface TransitionIssue {
+  code: string;
+  message: string;
+}
+
+/** Failed transitions have no successor state and cannot feed later search steps. */
 export type StateTransition<State> =
   | { kind: "deterministic"; state: State }
-  | { kind: "stochastic"; outcomes: readonly WeightedOutcome<State>[] };
+  | { kind: "stochastic"; outcomes: readonly WeightedOutcome<State>[] }
+  | { kind: "uncertain"; issues: readonly TransitionIssue[] }
+  | { kind: "unsupported"; issues: readonly TransitionIssue[] };
 
 export interface SearchProblem<State, Action> {
   actions(state: State): readonly Action[];
