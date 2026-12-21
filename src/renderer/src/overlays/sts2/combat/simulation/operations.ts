@@ -26,6 +26,20 @@ export function validatePileAccounting(state: CombatState): SimulationCheck<null
       message: `${name} pile: ${issue.message}`
     }))
   );
+  const seenInstances = new Set<string>();
+  for (const [pileName, pile] of piles) {
+    for (const card of pile.knownCards) {
+      if (card.instanceId.kind !== "known") continue;
+      if (seenInstances.has(card.instanceId.value)) {
+        errors.push({
+          code: "duplicate-card-instance-id",
+          message: `Card instance ${card.instanceId.value} appears more than once across observed piles.`
+        });
+      } else {
+        seenInstances.add(card.instanceId.value);
+      }
+    }
+  }
   return errors.length > 0
     ? unsupportedCheck("invalid-pile-accounting", errors.map((issue) => issue.message).join(" "))
     : knownCheck(null);
