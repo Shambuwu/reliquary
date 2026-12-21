@@ -331,12 +331,6 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     effects: [{ type: 'gainEnergy', amount: 2, upgradeAmount: 1, target: 'player' }],
     limitations: ['Creates a Void curse in the discard pile; the eventual draw/exhaust consequence is not simulated.']
   },
-  ACROBATICS: {
-    cardId: 'ACROBATICS',
-    supported: true,
-    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }],
-    limitations: ['Requires discarding one card after drawing; the selected discard and its side effects are not simulated.']
-  },
   SCRAWL: {
     cardId: 'SCRAWL',
     supported: true,
