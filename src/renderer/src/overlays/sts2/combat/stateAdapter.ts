@@ -53,7 +53,7 @@ function powerKnowledge(
         // decrements Amount through PowerCmd.TickDownDuration.
         duration: power.id === "WEAK_POWER" || power.id === "VULNERABLE_POWER"
           ? knownValue(power.amount)
-          : unknownValue("field-not-observed"),
+          : unknownValue<number>("field-not-observed"),
         // This is read directly from the game's public PowerModel property.
         skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
         durationDecrementHooksVerified: false
@@ -211,7 +211,7 @@ function playerPotions(piles: Sts2PileState | null): Observation<CombatPotionSlo
   if (piles?.potionSlots == null) return unknownValue("field-not-observed");
   const slots = piles.potionSlots.map((slot, slotIndex) => ({
     slotIndex,
-    potionId: slot.readable ? knownValue(slot.id) : unknownValue("field-not-observed")
+    potionId: slot.readable ? knownValue(slot.id) : unknownValue<string | null>("field-not-observed")
   }));
   return piles.potionSlotsComplete === true && piles.potionSlots.every((slot) => slot.readable)
     ? knownValue(slots)
