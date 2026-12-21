@@ -372,6 +372,17 @@ $phaseCReplacement = @'
             SnapshotPlayerMetrics(ctx);
             if (_mode == "branch")
             {
+                bool stillSameFight = ctx.Run.CurrentRoom is CombatRoom branchRoom
+                    && ctx.CombatManager.IsInProgress
+                    && ReferenceEquals(branchRoom, _forkRoom);
+                if (!stillSameFight)
+                {
+                    _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                    TrailingObs = _enc.Payload.ToArray();
+                    Status = "won";
+                    FinishRolloutTiming();
+                    throw new PolicyStopException("branch_combat_won");
+                }
                 if (_branchActionIndex >= _branchActions.Length)
                 {
                     StopAtDecision(ctx, decision);
