@@ -40,7 +40,7 @@ export interface CombatPowerRule {
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
   blockPerCardPlayed?: number
-}
+  blockPerAttackCard?: number}
 
 export interface CombatPlanInput {
   hand: Sts2Card[]
@@ -116,6 +116,7 @@ interface CandidateCard {
   name: string
   cost: number
   costsX?: boolean
+  cardType?: string | null
   /** Original hand-card index that must be played before this generated card exists. */
   generatedBy?: number
 }
@@ -164,7 +165,8 @@ export function planCombat(
       rule,
       name: input.cardData?.[card.id]?.name ?? card.id,
       cost: rawCost ?? 0,
-      costsX: card.costsX
+      costsX: card.costsX,
+      cardType: input.cardData?.[card.id]?.type?.toLowerCase() ?? null
     })
   })
 
@@ -199,6 +201,7 @@ export function planCombat(
           rule: generatedRule,
           name: input.cardData?.[effect.cardId]?.name ?? effect.cardId,
           cost: effect.cost,
+          cardType: effect.cardId === 'SHIV' ? 'attack' : input.cardData?.[effect.cardId]?.type?.toLowerCase() ?? null,
           generatedBy: sourceIndex
         })
       }
@@ -348,7 +351,8 @@ function resolvePowers(
       shivDamageBonusPerStack: rule?.shivDamageBonusPerStack,
       blockBonusPerStack: rule?.blockBonusPerStack,
       poisonDamagePerStack: rule?.poisonDamagePerStack,
-      blockPerCardPlayed: rule?.blockPerCardPlayed
+      blockPerCardPlayed: rule?.blockPerCardPlayed,
+      blockPerAttackCard: rule?.blockPerAttackCard
     }
   })
 }
@@ -438,7 +442,9 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
   }
 
   const afterimageBlock = [...next.player.statuses, ...next.player.powers].reduce(
-    (total, power) => total + (power.blockPerCardPlayed ?? 0) * Math.max(0, power.amount),
+    (total, power) => total +
+      (power.blockPerCardPlayed ?? 0) * Math.max(0, power.amount) +
+      (candidate.cardType === 'attack' ? (power.blockPerAttackCard ?? 0) * Math.max(0, power.amount) : 0),
     0
   )
   if (afterimageBlock > 0) {
