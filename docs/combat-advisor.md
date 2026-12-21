@@ -196,7 +196,8 @@ Source inspection confirms the following lifecycle rules:
 - `StrengthPower` is a Counter power with negative values allowed. It contributes additively to powered attacks when its owner is the damage dealer. It has no `AfterTurnEnd` duration decrement, so this implementation does not tick Strength down.
 - `WeakPower` and `VulnerablePower` are Counter powers. Their `AfterTurnEnd` overrides call `PowerCmd.TickDownDuration` only when the ending side is Enemy.
 - `PowerCmd.TickDownDuration` first checks `SkipNextDurationTick`. If set, it clears the flag without decrementing. Otherwise it calls `Decrement`, which changes the power amount by -1. For these two powers, the current Amount is therefore the countdown value.
-- The reader now captures the public `SkipNextDurationTick` property. The adapter treats observed Weak/Vulnerable Amount as their countdown and preserves an unknown skip flag if the property could not be read. The lifecycle simulator only ticks when both values are known.
+- The reader now captures the public `SkipNextDurationTick` property. The adapter treats observed Weak/Vulnerable Amount as their countdown and preserves an unknown skip flag if the property could not be read.
+- A true skip flag can be advanced safely by clearing it without decrementing. A false skip flag is not enough to prove the next amount: `PowerCmd.ModifyAmount` always calls `Hook.ModifyPowerAmountReceived` before applying the decrement. The live adapter does not claim that hook set is fully modeled, so ordinary decrements remain uncertain unless that hook behavior is explicitly verified.
 - Applying or reapplying a power still does not fabricate a new duration or skip flag. The final amount can be affected by the game's power-application and amount-modification hooks; the simulator leaves those lifecycle values unknown until observed.
 
 Source references:
