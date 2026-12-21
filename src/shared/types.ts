@@ -246,7 +246,7 @@ export interface Sts2CombatPlayerState {
 }
 
 export interface Sts2Enemy {
-  id?: string
+  id?: string | null
   /** Stable game model ID, e.g. the enemy model entry. */
   modelId?: string | null
   /** Current MonsterModel.NextMove.StateId, not the action implementation. */
