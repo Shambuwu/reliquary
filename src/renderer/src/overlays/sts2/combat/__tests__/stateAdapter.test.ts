@@ -148,7 +148,7 @@ export function runStateAdapterTests(): void {
 
 
   assert.deepEqual(state.player.potions, { kind: "unknown", reason: "field-not-observed" });
-  assert.equal(typeof state.piles.draw.knownCards[0].instanceId, "string");
+  assert.equal(state.piles.draw.knownCards[0].instanceId.kind, "known");
   assert.equal("baseAddress" in state.piles.draw.knownCards[0], false);
 
   const localOnlyCostFixture = createCombatSnapshotFixture();
@@ -258,7 +258,7 @@ export function runStateAdapterTests(): void {
   movedFixture.piles.handCount = 2;
   const movedState = adaptCombatSnapshot(movedFixture);
   if (movedState.piles.draw.knownCards.length !== 1) throw new Error("Expected one draw card.");
-  assert.equal(movedState.piles.hand.knownCards[1].instanceId, moving.instanceId);
+  assert.deepEqual(movedState.piles.hand.knownCards[1].instanceId, { kind: "known", value: moving.instanceId });
 
   // Draw identities are retained even if the materialized list is incomplete.
   const partialDrawFixture = createCombatSnapshotFixture();
