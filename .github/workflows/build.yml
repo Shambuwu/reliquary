@@ -32,6 +32,9 @@ jobs:
       - name: Combat model self-check
         run: npm run combat:selfcheck
 
+      - name: SpireNet v1.1 replay patch compatibility
+        run: npm run headless:patch:selfcheck
+
       - name: Typecheck
         run: npm run typecheck
 
