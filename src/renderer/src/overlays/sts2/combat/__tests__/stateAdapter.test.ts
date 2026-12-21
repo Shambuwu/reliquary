@@ -66,16 +66,16 @@ export function runStateAdapterTests(): void {
   ]);
 
   // Weak/Vulnerable Amount is the countdown decremented by TickDownDuration.
-  // The reader can separately observe SkipNextDurationTick.
+  // SkipNextDurationTick is internal state and is not read from Scry.
   const powerFixture = createCombatSnapshotFixture();
-  powerFixture.enemies.player!.powers = [{
-    id: "WEAK_POWER", amount: 2, skipNextDurationTick: true
-  }];
+  powerFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 2 }];
   const powerState = adaptCombatSnapshot(powerFixture);
   assert.equal(powerState.player.powers.kind, "known");
   if (powerState.player.powers.kind === "known") {
     assert.deepEqual(powerState.player.powers.value[0].duration, { kind: "known", value: 2 });
-    assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, { kind: "known", value: true });
+    assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, {
+      kind: "unknown", reason: "field-not-observed"
+    });
     assert.equal(powerState.player.powers.value[0].durationDecrementHooksVerified, false);
   }
 
