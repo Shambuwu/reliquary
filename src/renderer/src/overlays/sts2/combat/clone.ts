@@ -69,7 +69,12 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
     currentIntents: cloneKnowledge(enemy.currentIntents, (intents) =>
       intents.map((intent) => ({
         ...intent,
-        attack: cloneKnowledge(intent.attack, (attack) => ({ ...attack }))
+        attack: cloneKnowledge(intent.attack, (attack) => ({
+          ...attack,
+          damagePerHit: cloneKnowledge(attack.damagePerHit, (value) => value),
+          hitCount: cloneKnowledge(attack.hitCount, (value) => value),
+          damageAlreadyModified: cloneKnowledge(attack.damageAlreadyModified, (value) => value)
+        }))
       }))
     )
   };
