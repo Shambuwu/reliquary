@@ -63,11 +63,92 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     effects: [{ type: 'applyStatus', target: 'player', status: { id: 'AFTERIMAGE_POWER', amount: 1, blockPerCardPlayed: 1 } }],
     explanation: 'Gain 1 Block whenever you play a card this turn.'
   },
+  ABRASIVE: {
+    cardId: 'ABRASIVE',
+    supported: true,
+    effects: [
+      { type: 'applyStatus', target: 'player', status: { id: 'DEXTERITY_POWER', amount: 1, blockBonusPerStack: 1 } },
+      { type: 'applyStatus', target: 'player', status: { id: 'THORNS_POWER', amount: 4, retaliationDamagePerHit: 1 } }
+    ],
+    limitations: ['Thorns retaliation is forecast against displayed enemy attack intents; it assumes all shown hits occur.']
+  },
+  ACCURACY: {
+    cardId: 'ACCURACY',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'ACCURACY_POWER', amount: 4, shivDamageBonusPerStack: 1 }, upgradeAmount: 2 }]
+  },
+  BLADE_DANCE: {
+    cardId: 'BLADE_DANCE',
+    supported: true,
+    effects: [{ type: 'createCard', cardId: 'SHIV', amount: 3, upgradeAmount: 1, cost: 0, target: 'player' }]
+  },
+  SHIV: {
+    cardId: 'SHIV',
+    supported: true,
+    effects: [{ type: 'damage', amount: 4, upgradeAmount: 2, target: 'selectedEnemy' }],
+    limitations: ['Fan of Knives can change Shiv targeting to all enemies; this conditional target mode is not modeled.']
+  },
   ANGER: {
     cardId: 'ANGER',
     supported: true,
     effects: [{ type: 'damage', amount: 6, upgradeAmount: 2, target: 'selectedEnemy' }],
     limitations: ['Creates a copy in the discard pile; the generated copy is not part of this turn sequence.']
+  },
+  BALL_LIGHTNING: {
+    cardId: 'BALL_LIGHTNING',
+    supported: true,
+    effects: [{ type: 'damage', amount: 7, upgradeAmount: 3, target: 'selectedEnemy' }],
+    limitations: ['Channels a Lightning orb; passive and evoke damage are not simulated.']
+  },
+  BLUDGEON: {
+    cardId: 'BLUDGEON',
+    supported: true,
+    effects: [{ type: 'damage', amount: 32, upgradeAmount: 10, target: 'selectedEnemy' }]
+  },
+  FINESSE: {
+    cardId: 'FINESSE',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 4, upgradeAmount: 3, target: 'player' },
+      { type: 'draw', amount: 1, target: 'player' }
+    ]
+  },
+  FUEL: {
+    cardId: 'FUEL',
+    supported: true,
+    effects: [
+      { type: 'gainEnergy', amount: 1, target: 'player' },
+      { type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' }
+    ]
+  },
+  LEAP: {
+    cardId: 'LEAP',
+    supported: true,
+    effects: [{ type: 'block', amount: 9, upgradeAmount: 3, target: 'player' }]
+  },
+  METEOR_SHOWER: {
+    cardId: 'METEOR_SHOWER',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 14, upgradeAmount: 7, target: 'allEnemies' },
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'WEAK_POWER', amount: 2, damageDealtMultiplier: 0.75 } },
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'VULNERABLE_POWER', amount: 2, damageReceivedMultiplier: 1.5 } }
+    ]
+  },
+  SKIM: {
+    cardId: 'SKIM',
+    supported: true,
+    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }]
+  },
+  SLICE: {
+    cardId: 'SLICE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 6, upgradeAmount: 3, target: 'selectedEnemy' }]
+  },
+  SOW: {
+    cardId: 'SOW',
+    supported: true,
+    effects: [{ type: 'damage', amount: 8, upgradeAmount: 3, target: 'allEnemies' }]
   },
   BACKFLIP: {
     cardId: 'BACKFLIP',
@@ -188,8 +269,8 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     cardId: 'SHOCKWAVE',
     supported: true,
     effects: [
-      { type: 'applyStatus', target: 'allEnemies', status: { id: 'WEAK_POWER', amount: 3, damageDealtMultiplier: 0.75 } },
-      { type: 'applyStatus', target: 'allEnemies', status: { id: 'VULNERABLE_POWER', amount: 3, damageReceivedMultiplier: 1.5 } }
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'WEAK_POWER', amount: 3, damageDealtMultiplier: 0.75 }, upgradeAmount: 2 },
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'VULNERABLE_POWER', amount: 3, damageReceivedMultiplier: 1.5 }, upgradeAmount: 2 }
     ],
     explanation: 'Apply 3 Weak and 3 Vulnerable to all enemies.'
   },
@@ -282,6 +363,18 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   POISON_POWER: {
     id: 'POISON_POWER',
     poisonDamagePerStack: 1
+  },
+  THORNS_POWER: {
+    id: 'THORNS_POWER',
+    retaliationDamagePerHit: 1
+  },
+  FLAME_BARRIER_POWER: {
+    id: 'FLAME_BARRIER_POWER',
+    retaliationDamagePerHit: 1
+  },
+  ACCURACY_POWER: {
+    id: 'ACCURACY_POWER',
+    shivDamageBonusPerStack: 1
   },
   AFTERIMAGE_POWER: {
     id: 'AFTERIMAGE_POWER',
