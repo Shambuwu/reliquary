@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { adaptCombatSnapshot } from "../stateAdapter";
 import { createCombatSnapshotFixture } from "./fixtures";
 import { simulateCombatAction } from "../simulation/simulator";
+import { drawUnknownCards } from "../simulation/operations";
 import { parseDisplayedAttackIntent, resolveCurrentEnemyTurn } from "../simulation/enemyTurn";
 import { knownValue, unknownValue, type CombatPower, type CombatState } from "../model";
 
@@ -39,6 +40,35 @@ export function runSimulatorTests(): void {
   fixture.piles.relics = [];
   const state = adaptCombatSnapshot(fixture);
   const card = state.piles.hand.knownCards[0];
+  // A complete hidden draw pile is simulated in observed top-to-bottom order.
+  const drawnBranch = drawUnknownCards(state, 1);
+  assert.equal(drawnBranch.kind, "known");
+  if (drawnBranch.kind === "known") {
+    assert.equal(drawnBranch.value.piles.draw.knownCards.length, 1);
+    assert.equal(drawnBranch.value.piles.draw.knownCards[0].cardId, "HIDDEN_DRAW_CARD_B");
+    assert.equal(drawnBranch.value.piles.hand.knownCards.at(-1)?.cardId, "HIDDEN_DRAW_CARD_A");
+    assert.deepEqual(state.piles.draw.knownCards.map((item) => item.cardId), [
+      "HIDDEN_DRAW_CARD_A", "HIDDEN_DRAW_CARD_B"
+    ]);
+    const secondBranch = drawUnknownCards(state, 2);
+    assert.equal(secondBranch.kind, "known");
+    if (secondBranch.kind === "known") {
+      assert.deepEqual(secondBranch.value.piles.hand.knownCards.slice(-2).map((item) => item.cardId), [
+        "HIDDEN_DRAW_CARD_A", "HIDDEN_DRAW_CARD_B"
+      ]);
+    }
+  }
+
+  const partialDraw = drawUnknownCards({
+    ...state,
+    piles: {
+      ...state.piles,
+      draw: { ...state.piles.draw, compositionComplete: false, unidentifiedCount: knownValue(1) }
+    }
+  }, 1);
+  assert.equal(partialDraw.kind, "uncertain");
+  assert.equal("value" in partialDraw, false);
+
 
   const played = simulateCombatAction(state, {
     kind: "play-card", cardInstanceId: card.instanceId, cardId: card.cardId, targetId: "enemy-1"
