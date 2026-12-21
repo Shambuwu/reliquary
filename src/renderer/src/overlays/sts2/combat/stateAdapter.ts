@@ -244,6 +244,9 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
       modelId: enemy.modelId
         ? knownValue(enemy.modelId)
         : unknownValue("field-not-observed"),
+      nextMoveId: enemy.nextMoveId
+        ? knownValue(enemy.nextMoveId)
+        : unknownValue("field-not-observed"),
       name: enemy.name
         ? knownValue(enemy.name)
         : unknownValue("field-not-observed"),
