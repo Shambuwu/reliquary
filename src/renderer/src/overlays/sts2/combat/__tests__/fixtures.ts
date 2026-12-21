@@ -56,7 +56,14 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
           block: 0,
           powers: [],
           powersComplete: true,
-          intents: [{ type: "SingleAttackIntent", valueLabel: "6" }]
+          intents: [{
+            type: "SingleAttackIntent",
+            valueLabel: "6",
+            hitCount: 1,
+            damagePerHit: null,
+            damageAlreadyModified: true,
+            attackDataComplete: false
+          }]
         }
       ],
       player: {
