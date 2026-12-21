@@ -27,6 +27,9 @@ function result(actions: CombatAction[], issues: ActionIssueWithKind[]): ActionG
 
 function cardIssues(card: CombatCardInstance): { code: string; message: string; kind: "uncertain" | "unsupported" }[] {
   const definition = getCardDefinition(card.cardId);
+  if (card.instanceId.kind === "unknown") {
+    return [{ kind: "uncertain", code: "card-instance-identity-unknown", message: `Card ${card.cardId} instance identity is unknown.` }];
+  }
   if (!definition) {
     return [{
       kind: "unsupported",
@@ -112,7 +115,7 @@ export function generateCombatActions(state: CombatState): ActionGeneration {
   for (const card of state.piles.hand.knownCards) {
     const currentIssues = cardIssues(card);
     issues.push(...currentIssues);
-    if (currentIssues.length > 0) continue;
+    if (currentIssues.length > 0 || card.instanceId.kind !== "known") continue;
     if (energy.kind !== "known" || card.currentCost.kind !== "known") continue;
     if (card.currentCost.value > energy.value) continue;
 
@@ -122,7 +125,7 @@ export function generateCombatActions(state: CombatState): ActionGeneration {
     if (definition.target === "self") {
       const action: PlayCardAction = {
         kind: "play-card",
-        cardInstanceId: card.instanceId,
+        cardInstanceId: card.instanceId.value,
         cardId: card.cardId,
         targetId: null
       };
