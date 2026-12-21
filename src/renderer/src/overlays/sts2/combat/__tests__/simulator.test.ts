@@ -133,7 +133,7 @@ export function runSimulatorTests(): void {
       damageAlreadyModified: knownValue(true),
       complete: false,
       moveExecutionVerified: false,
-          postDamageHooksVerified: false
+      postDamageHooksVerified: false
     })
   });
   assert.equal("kind" in incompleteStructured && incompleteStructured.kind, "uncertain");
