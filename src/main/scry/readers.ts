@@ -302,31 +302,27 @@ export function readPileState(context: GodotContext): RawPileState | null {
     const player = findLocalPlayer(context, run)
     try {
       if (player) {
+        const relicList = player.Relics
+        const relicVersion = relicList.version
         relics = []
         relicsComplete = true
-        for (const relic of player.Relics) {
-          if (!relic) {
-            relicsComplete = false
-            break
-          }
-          relics.push(relic.Id.Entry)
-        }
-      }
-    } catch {
-      // Relics are optional context. A transient relic-list read must not
-      // invalidate the owned-deck snapshot used by draft recommendations.
-      relics = null
-      relicsComplete = false
-    }
-    try {
-      if (player) {
         relicInstances = []
         relicInstancesComplete = true
-        for (const relic of player.Relics) {
+        for (const relic of relicList) {
           if (!relic) {
+            relicsComplete = false
             relicInstancesComplete = false
             break
           }
+          let id: string
+          try {
+            id = relic.Id.Entry
+          } catch {
+            relicsComplete = false
+            relicInstancesComplete = false
+            break
+          }
+          relics.push(id)
           let status: number | null = null
           let stackCount: number | null = null
           let isWax: boolean | null = null
@@ -335,7 +331,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
           try { stackCount = relic.StackCount } catch { relicInstancesComplete = false }
           try { isWax = relic.IsWax } catch { relicInstancesComplete = false }
           try { isMelted = relic.IsMelted } catch { relicInstancesComplete = false }
-          relicInstances.push({ id: relic.Id.Entry, status, stackCount, isWax, isMelted })
+          relicInstances.push({ id, status, stackCount, isWax, isMelted })
         }
         if (relicList.version !== relicVersion) {
           relicsComplete = false
@@ -343,6 +339,8 @@ export function readPileState(context: GodotContext): RawPileState | null {
         }
       }
     } catch {
+      relics = null
+      relicsComplete = false
       relicInstances = null
       relicInstancesComplete = false
     }
