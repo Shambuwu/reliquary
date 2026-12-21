@@ -17,6 +17,7 @@ import type { RawSnapshot } from './scry/readerProtocol'
 import { RunStore, resolveRunsDir, serializeRun } from './journal/RunStore'
 import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
+import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import {
   AnalysisRunner,
   type AnalysisAdvisor,
@@ -51,6 +52,7 @@ import {
   type DiagnosticsState,
   type KeyedSnapshot,
   type Sts2Key,
+  type Sts2CombatReplayState,
   type Sts2Settings,
   type StubScenario,
   type TrackerState,
@@ -136,6 +138,7 @@ let saveScribe: SaveScribe | null = null
 let settingsStore: SettingsStore | null = null
 let updater: UpdateManager | null = null
 let usingScry = false
+let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
 let journalDemo: JournalDemoDriver | null = null
 
 /**
@@ -407,6 +410,9 @@ function pushJournal(message: JournalPushMessage): void {
 function wireScry(): void {
   scryProvider = new Sts2ScryProvider({
     emit: emitSnapshot,
+    onCombatReplay: (replay, save) => {
+      latestLiveCombatCheckpoint = { replay, save }
+    },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
     onRaw: (raw: RawSnapshot, ctx: RawTapContext) => recorder?.observe(raw, ctx),
@@ -445,7 +451,7 @@ function wireScry(): void {
       broadcast(IPC.Tracker, trackerState)
       pushDiagnostics()
     }
-  })
+  }, app.getPath('appData'))
   scryProvider.start()
 }
 
