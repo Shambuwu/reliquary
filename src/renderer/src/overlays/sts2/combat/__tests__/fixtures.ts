@@ -55,6 +55,7 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
           maxHp: 20,
           block: 0,
           powers: [],
+          powersComplete: true,
           intents: [{ type: "SingleAttackIntent", valueLabel: "6" }]
         }
       ],
@@ -63,7 +64,8 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
         currentHp: 40,
         maxHp: 50,
         block: 2,
-        powers: []
+        powers: [],
+        powersComplete: true
       },
       isCombatInProgress: true,
       currentSide: 1

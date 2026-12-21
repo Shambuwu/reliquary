@@ -231,15 +231,17 @@ export function readPileState(context: GodotContext): RawPileState | null {
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
   let relics: string[] | null = null
+  let relicsComplete = false
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
     try {
       if (player) {
         relics = []
+        relicsComplete = true
         for (const relic of player.Relics) {
           if (!relic) {
-            relics = null
+            relicsComplete = false
             break
           }
           relics.push(relic.Id.Entry)
@@ -249,6 +251,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       // Relics are optional context. A transient relic-list read must not
       // invalidate the owned-deck snapshot used by draft recommendations.
       relics = null
+      relicsComplete = false
     }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
@@ -286,7 +289,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       availability: {
         counts: { draw: false, hand: false, discard: false, exhaust: false },
         compositions: { hand: false, discard: false, exhaust: false },
-        relics: relics !== null
+        relics: relics !== null && relicsComplete
       },
       drawCount: null,
       handCount: null,
@@ -329,7 +332,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
         discard: discard != null && discardCards.length === discard.length,
         exhaust: exhaust != null && exhaustCards.length === exhaust.length
       },
-      relics: relics !== null
+      relics: relics !== null && relicsComplete
     },
     drawCount: draw == null ? null : draw.length,
     handCount: hand == null ? null : hand.length,
@@ -354,6 +357,7 @@ export interface RawEnemiesState {
     maxHp: number | null
     block: number | null
     powers: RawCombatPower[] | null
+    powersComplete: boolean
     intents: Array<{ type: string; valueLabel: string }>
   }>
   player: {
@@ -362,6 +366,7 @@ export interface RawEnemiesState {
     maxHp: number | null
     block: number | null
     powers: RawCombatPower[] | null
+    powersComplete: boolean
   } | null
   isCombatInProgress: boolean
   currentSide: number
@@ -386,18 +391,22 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       return null
     }
   }
-  const readPowers = (creature: any): RawCombatPower[] | null => {
+  const readPowers = (
+    creature: any
+  ): { powers: RawCombatPower[] | null; complete: boolean } => {
     try {
       const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
         id: power.Id.Entry,
         amount: power.Amount
       }))
-      // A filtered/partial list is not a known-empty or complete powers list.
-      return powers.every((power) => !!power.id && Number.isFinite(power.amount))
-        ? powers
-        : null
+      // Preserve the filtered powers array used by the existing advisor while
+      // recording whether the new engine may treat the list as complete.
+      return {
+        powers: powers.filter((power) => !!power.id && Number.isFinite(power.amount)),
+        complete: powers.every((power) => !!power.id && Number.isFinite(power.amount))
+      }
     } catch {
-      return null
+      return { powers: null, complete: false }
     }
   }
 
@@ -422,6 +431,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     for (const intent of enemy.getIntents()) {
       intents.push({ type: intent._intent.className, valueLabel: intent.getIntentLabelText() })
     }
+    const powers = readPowers(entity)
     enemies.push({
       id: 'enemy-' + (index + 1),
       modelId,
@@ -429,7 +439,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       currentHp,
       maxHp: readNumber(() => entity._maxHp),
       block: readNumber(() => entity._block),
-      powers: readPowers(entity),
+      powers: powers.powers,
+      powersComplete: powers.complete,
       intents
     })
   }
@@ -440,6 +451,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     if (localPlayer) {
       const creature = localPlayer.Creature
       const combatState = localPlayer.PlayerCombatState
+      const powers = readPowers(creature)
       player = {
         energy: combatState
           ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
@@ -447,7 +459,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),
         block: readNumber(() => creature._block),
-        powers: readPowers(creature)
+        powers: powers.powers,
+        powersComplete: powers.complete
       }
     }
   } catch {

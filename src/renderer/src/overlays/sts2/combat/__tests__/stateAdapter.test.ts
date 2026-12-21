@@ -32,6 +32,36 @@ export function runStateAdapterTests(): void {
     assert.equal(state.piles.hand.composition.value[0].cardId, "STRIKE");
   }
 
+  // A filtered powers list is retained for legacy UI consumers but marked unknown
+  // to the new engine when the reader reports an incomplete collection.
+  const partialPowers = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: {
+      ...fixture.enemies,
+      player: {
+        ...fixture.enemies.player!,
+        powers: [{ id: "KNOWN_PREFIX_ONLY", amount: 1 }],
+        powersComplete: false
+      },
+      enemies: fixture.enemies.enemies.map((enemy) => ({
+        ...enemy,
+        powers: [{ id: "KNOWN_PREFIX_ONLY", amount: 1 }],
+        powersComplete: false
+      }))
+    }
+  });
+  assert.deepEqual(partialPowers.player.powers, {
+    kind: "unknown",
+    reason: "incomplete-data"
+  });
+  assert.equal(partialPowers.enemies.kind, "known");
+  if (partialPowers.enemies.kind === "known") {
+    assert.deepEqual(partialPowers.enemies.value[0].powers, {
+      kind: "unknown",
+      reason: "incomplete-data"
+    });
+  }
+
   // No current Scry fields exist for Stars or potions. They remain unknown.
   assert.deepEqual(state.player.stars, {
     kind: "unknown",

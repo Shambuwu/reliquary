@@ -597,6 +597,7 @@ export class Sts2ScryProvider {
             maxHp: enemy.maxHp,
             block: enemy.block,
             powers: enemy.powers,
+            powersComplete: enemy.powersComplete,
             intents: enemy.intents
           })),
           player: raw.player,

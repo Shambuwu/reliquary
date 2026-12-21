@@ -13,7 +13,8 @@ export type UnknownReason =
   | "count-not-reported"
   | "field-not-observed"
   | "metadata-unavailable"
-  | "pile-unavailable";
+  | "pile-unavailable"
+  | "incomplete-data";
 
 export type Knowledge<T> =
   | { kind: "known"; value: T }

@@ -131,6 +131,7 @@ function combatEnemies(phase = 0): Sts2EnemiesState {
       maxHp: 30,
       block: 0,
       powers: [],
+      powersComplete: true,
       intents: cycle[phase % cycle.length]
     }],
     player: {
@@ -138,7 +139,8 @@ function combatEnemies(phase = 0): Sts2EnemiesState {
       currentHp: 45,
       maxHp: 45,
       block: 0,
-      powers: []
+      powers: [],
+      powersComplete: true
     },
     isCombatInProgress: true,
     currentSide: 1

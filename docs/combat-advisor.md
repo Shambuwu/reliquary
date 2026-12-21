@@ -72,7 +72,9 @@ Stars and potion inventory are currently absent from the combat Scry snapshot
 and therefore remain unknown. Current displayed enemy intents are observations;
 future enemy moves are not predicted or fabricated by the adapter. Missing
 enemy/player fields and unreadable power lists remain unknown rather than
-defaulting to zero or an empty list.
+defaulting to zero or an empty list. Power-list completeness is tracked
+separately so the existing UI can retain its historical partial-list behavior
+while the new engine treats an incomplete list as unknown.
 
 ### Phase 1 validation
 

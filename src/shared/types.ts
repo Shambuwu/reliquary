@@ -202,6 +202,8 @@ export interface Sts2CombatPlayerState {
   block: number | null
   /** null means the powers list could not be read, not that it was empty. */
   powers: Sts2CombatPower[] | null
+  /** False when one or more list entries could not be materialized. */
+  powersComplete?: boolean
 }
 
 export interface Sts2Enemy {
@@ -214,6 +216,8 @@ export interface Sts2Enemy {
   block?: number | null
   /** null means the powers list could not be read, not that it was empty. */
   powers?: Sts2CombatPower[] | null
+  /** False when one or more list entries could not be materialized. */
+  powersComplete?: boolean
   intents: Sts2Intent[]
 }
 

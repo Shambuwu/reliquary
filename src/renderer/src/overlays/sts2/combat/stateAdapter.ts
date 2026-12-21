@@ -32,9 +32,11 @@ function numberKnowledge(value: number | null | undefined): Knowledge<number> {
 }
 
 function powerKnowledge(
-  powers: Array<{ id: string; amount: number }> | null | undefined
+  powers: Array<{ id: string; amount: number }> | null | undefined,
+  complete: boolean | undefined
 ): Knowledge<CombatPower[]> {
   if (powers == null) return unknownValue("field-not-observed");
+  if (complete !== true) return unknownValue("incomplete-data");
   return knownValue(
     powers
       .filter((power) => !!power.id && Number.isFinite(power.amount))
@@ -159,7 +161,7 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
     hp: numberKnowledge(enemy.currentHp),
     maxHp: numberKnowledge(enemy.maxHp),
     block: numberKnowledge(enemy.block),
-    powers: powerKnowledge(enemy.powers),
+    powers: powerKnowledge(enemy.powers, enemy.powersComplete),
     currentIntents: knownValue(
       (enemy.intents ?? []).map((intent) => ({
         type: intent.type,
@@ -200,7 +202,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       block: numberKnowledge(playerState?.block),
       energy: numberKnowledge(playerState?.energy),
       stars: unknownValue("field-not-observed"),
-      powers: powerKnowledge(playerState?.powers),
+      powers: powerKnowledge(playerState?.powers, playerState?.powersComplete),
       relics: playerRelics(piles),
       potions: unknownValue("field-not-observed")
     },
