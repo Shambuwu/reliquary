@@ -267,7 +267,7 @@ export interface Sts2Enemy {
 
 export interface Sts2EnemiesState {
   enemies: Sts2Enemy[]
-  /** False when one or more CombatState.Enemies entries failed to materialize. */
+  /** False when one or more visible NCreature enemy nodes failed to materialize. */
   enemiesComplete?: boolean
   /** null means the local player's combat state could not be read. */
   player?: Sts2CombatPlayerState | null
