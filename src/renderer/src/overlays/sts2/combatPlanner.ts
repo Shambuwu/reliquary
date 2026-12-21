@@ -38,7 +38,6 @@ export interface CombatPowerRule {
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
   blockPerCardPlayed?: number
-  shivDamageBonusPerStack?: number
 }
 
 export interface CombatPlanInput {
