@@ -37,7 +37,8 @@ export function SpireNet(): JSX.Element {
 
   const busy = runtime?.status === 'installing'
   const supported = PROFILES.some((p) => p.version === runtime?.gameVersion && p.commit === runtime?.gameCommit)
-  const installed = runtime?.hostAvailable === true &&
+  const installed = runtime?.status === 'ready' &&
+    runtime.hostAvailable === true &&
     runtime.hostGameVersion === runtime.gameVersion &&
     runtime.hostGameCommit === runtime.gameCommit
 
