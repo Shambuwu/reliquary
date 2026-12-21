@@ -5,7 +5,17 @@ import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 
 const PANEL_HEIGHT_STORAGE_KEY = 'reliquary.run-intelligence.height.v1'
+const PANEL_COLLAPSE_STORAGE_KEY = 'reliquary.run-intelligence.collapsed.v1'
 const MIN_PANEL_HEIGHT = 240
+
+function initialCollapsed(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(PANEL_COLLAPSE_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function defaultPanelHeight(): number {
   if (typeof window === 'undefined') return 420
@@ -40,7 +50,7 @@ export function WatchlistPanel({
   topPx?: number | null
   smithing?: { items: Sts2SmithingRecommendation[]; pending: boolean; characterSpecific: boolean }
 }): JSX.Element | null {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoveredSourceKey, setHoveredSourceKey] = useState<string | null>(null)
   const [detailTop, setDetailTop] = useState(0)
@@ -218,7 +228,13 @@ export function WatchlistPanel({
             <Toggle
               type="button"
               onClick={() => {
-                setCollapsed((value) => !value)
+                const next = !collapsed
+                setCollapsed(next)
+                try {
+                  window.localStorage.setItem(PANEL_COLLAPSE_STORAGE_KEY, String(next))
+                } catch {
+                  // The panel remains usable for this session without storage.
+                }
                 setHoveredId(null)
                 setHoveredSourceKey(null)
               }}
