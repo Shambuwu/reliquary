@@ -2,7 +2,6 @@ import type { CombatState } from "../model";
 import { applyPower, damageEnemy, gainBlock } from "./operations";
 import { playerAttackDamage } from "./powers";
 import type { CombatEvent } from "./events";
-import type { SimulationCheck } from "./types";
 import { knownCheck, unsupportedCheck, uncertainCheck } from "./types";
 
 export type CardEffect =
