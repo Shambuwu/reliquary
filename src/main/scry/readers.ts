@@ -727,29 +727,15 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
     const eventCount = events.length
     const replayReset = replayToken !== lastCombatReplayToken || eventCount < lastCombatReplayEventCount
     const eventsFrom = replayReset ? 0 : lastCombatReplayEventCount
-    const deltaCount = eventCount - eventsFrom
-    const MAX_REPLAY_DELTA = 2048
-    if (deltaCount > MAX_REPLAY_DELTA) {
-      return {
-        status: 'recording',
-        replayToken,
-        version: safeReplay(() => replay.Version, null),
-        gitCommit: safeReplay(() => replay.GitCommit, null),
-        modelIdHash: safeReplay(() => replay.ModelIdHash, null),
-        checkpointPresent: safeReplay(() => replay.Checkpoint !== null, false),
-        eventCount,
-        eventsFrom,
-        events: [],
-        deltaComplete: false,
-        replayReset,
-        checksumCount: safeReplay(() => replay.ChecksumCount, 0),
-        diag: `replay delta exceeded safety limit (${deltaCount} > ${MAX_REPLAY_DELTA})`
-      }
-    }
+    // Drain in bounded batches. Refusing a delta larger than the batch limit
+    // would deadlock after a reader restart on a long combat: the cursor would
+    // never advance far enough for the next poll to become readable.
+    const MAX_REPLAY_BATCH = 2048
+    const batchEnd = Math.min(eventCount, eventsFrom + MAX_REPLAY_BATCH)
 
     const decoded: RawCombatReplayEvent[] = []
     let readComplete = true
-    for (let index = eventsFrom; index < eventCount; index++) {
+    for (let index = eventsFrom; index < batchEnd; index++) {
       try {
         const event = events.at(index)
         if (!event) {
@@ -773,7 +759,7 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
 
     if (deltaComplete) {
       lastCombatReplayToken = replayToken
-      lastCombatReplayEventCount = eventCount
+      lastCombatReplayEventCount = batchEnd
     }
 
     return {
