@@ -53,6 +53,14 @@ export function playerAttackDamage(
   const enemyPowers = checkPowerList(target.powers, "Target enemy");
   if (enemyPowers.kind !== "known") return enemyPowers;
 
+  if (state.enemies.kind === "unknown") {
+    return uncertainCheck("enemy-list-unknown", "Combat participants are not completely observed.");
+  }
+  for (const enemy of state.enemies.value) {
+    const hookPowers = checkPowerList(enemy.powers, `Enemy ${enemy.id}`);
+    if (hookPowers.kind !== "known") return hookPowers;
+  }
+
   if (state.player.relics.kind === "unknown") {
     return uncertainCheck("relic-list-unknown", "Player relic list is not completely observed.");
   }

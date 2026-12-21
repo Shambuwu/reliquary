@@ -67,6 +67,24 @@ function validatePlayerHooks(state: CombatState): SimulationCheck<null> {
       "Power-application and Block-gain hooks from equipped relics are outside the simulator vertical slice."
     );
   }
+  if (state.enemies.kind === "unknown") {
+    return uncertainCheck("enemy-list-unknown", "Combat participants are not completely observed.");
+  }
+  for (const enemy of state.enemies.value) {
+    if (enemy.powers.kind === "unknown") {
+      return uncertainCheck("enemy-power-list-unknown", "Enemy " + enemy.id + " power hooks are not completely observed.");
+    }
+    const unsupportedEnemyPowers = enemy.powers.value.filter((power) =>
+      !["STRENGTH_POWER", "WEAK_POWER", "VULNERABLE_POWER"].includes(power.id)
+    );
+    if (unsupportedEnemyPowers.length > 0) {
+      return unsupportedCheck(
+        "unsupported-enemy-power",
+        "Enemy " + enemy.id + " has unsupported power hook(s): " +
+          unsupportedEnemyPowers.map((power) => power.id).join(", ")
+      );
+    }
+  }
   return knownCheck(null);
 }
 
