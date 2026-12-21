@@ -1,0 +1,418 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$HostRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$PatchRoot
+)
+
+$ErrorActionPreference = "Stop"
+
+function Replace-ExactOnce {
+    param(
+        [string]$Source,
+        [string]$Before,
+        [string]$After,
+        [string]$Label
+    )
+    $count = ([regex]::Matches($Source, [regex]::Escape($Before))).Count
+    if ($count -ne 1) {
+        throw "$Label: expected one upstream match, found $count."
+    }
+    return $Source.Replace($Before, $After)
+}
+
+$bootstrapSource = Join-Path $PatchRoot "ShadowReplayBootstrap.cs"
+$mappingSource = Join-Path $PatchRoot "ShadowReplayMapping.cs"
+foreach ($source in @($bootstrapSource, $mappingSource)) {
+    if (-not (Test-Path $source)) {
+        throw "Reliquary SpireNet replay source is missing: $source"
+    }
+}
+
+Copy-Item -Force $bootstrapSource (Join-Path $HostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
+Copy-Item -Force $mappingSource (Join-Path $HostRoot "SpireHost.Search\ShadowReplayMapping.cs")
+
+# Register the replay bootstrap after all production modules. It is inert for
+# ordinary SpireNet requests and only consumes a header explicitly armed by an
+# exact_replay request.
+$sessionPath = Join-Path $HostRoot "SpireHost.Driver\HostSession.cs"
+$session = (Get-Content -Raw -Path $sessionPath) -replace "\r\n", "\n"
+$moduleRegistration = @'
+        foreach (IDriverModule module in options.Modules)
+        {
+            Registry.Register(module);
+        }
+'@
+$registeredLifecycle = @'
+        foreach (IDriverModule module in options.Modules)
+        {
+            Registry.Register(module);
+        }
+        Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());
+'@
+$session = Replace-ExactOnce $session $moduleRegistration $registeredLifecycle "HostSession lifecycle registration"
+Set-Content -Path $sessionPath -Value $session -NoNewline -Encoding utf8
+
+$shadowPath = Join-Path $HostRoot "SpireHost.Search\ShadowServe.cs"
+$shadow = (Get-Content -Raw -Path $shadowPath) -replace "\r\n", "\n"
+
+# Parse and validate the event-based request. The legacy replay_actions route
+# remains available, but typed events and integer replay indexes are mutually
+# exclusive to prevent accidentally applying two competing histories.
+$readMacro = 'bool resampleMacro = ReadBool(req, "resample_macro", false);'
+$readTyped = @'
+bool resampleMacro = ReadBool(req, "resample_macro", false);
+        bool exactReplay = ReadBool(req, "exact_replay", false);
+        bool hasReplayEvents = req["replay_events"] != null;
+        JsonArray? replayEvents = req["replay_events"] as JsonArray;
+        ShadowReplayHeader? replayHeader = null;
+        if (hasReplayEvents && replayEvents == null)
+        {
+            throw new InvalidOperationException("replay_events must be a JSON array.");
+        }
+        if (replayEvents != null)
+        {
+            if (!exactReplay)
+            {
+                throw new InvalidOperationException("typed replay_events require exact_replay=true.");
+            }
+            if (replayActions.Length != 0)
+            {
+                throw new InvalidOperationException("replay_events and replay_actions cannot be supplied together.");
+            }
+            ValidateReplayEvents(replayEvents);
+            replayHeader = ReadReplayHeader(req["replay_header"]);
+        }
+'@
+$shadow = Replace-ExactOnce $shadow $readMacro $readTyped "typed replay request parser"
+
+# Pass the event stream into the same episode driver used by SpireNet shadow
+# search. No alternate combat simulator or policy engine is introduced.
+$callBefore = @'
+            episodeId,
+            replayActions,
+            expectedHash,
+'@
+$callAfter = @'
+            episodeId,
+            replayActions,
+            replayEvents,
+            expectedHash,
+'@
+$shadow = Replace-ExactOnce $shadow $callBefore $callAfter "shadow driver typed replay argument"
+
+$fieldBefore = '        private readonly int[] _replayActions;'
+$fieldAfter = @'
+        private readonly int[] _replayActions;
+        private readonly JsonArray? _replayEvents;
+        private ShadowReplaySelection? _replaySelection;
+        private int _replayEventIdx;
+'@
+$shadow = Replace-ExactOnce $shadow $fieldBefore $fieldAfter "shadow driver event fields"
+
+$paramBefore = @'
+            int episodeId,
+            int[] replayActions,
+            ulong expectedHash,
+'@
+$paramAfter = @'
+            int episodeId,
+            int[] replayActions,
+            JsonArray? replayEvents,
+            ulong expectedHash,
+'@
+$shadow = Replace-ExactOnce $shadow $paramBefore $paramAfter "shadow driver event constructor parameter"
+
+$assignBefore = '            _replayActions = replayActions;'
+$assignAfter = @'
+            _replayActions = replayActions;
+            _replayEvents = replayEvents;
+'@
+$shadow = Replace-ExactOnce $shadow $assignBefore $assignAfter "shadow driver event constructor assignment"
+
+# Arm the replay header before RunEpisode. RunDriver consumes it from
+# OnRunSetUp after SetUpSavedSingleplayer and before Launch. Always clear it
+# afterwards, including aborts, to prevent cross-request state leakage.
+$runStartBefore = @'
+        Stopwatch totalSw = Stopwatch.StartNew();
+        EpisodeResult res;
+        try
+'@
+$runStartAfter = @'
+        if (replayHeader != null)
+        {
+            ShadowReplayBootstrap.Arm(replayHeader);
+        }
+        Stopwatch totalSw = Stopwatch.StartNew();
+        EpisodeResult res;
+        try
+'@
+$shadow = Replace-ExactOnce $shadow $runStartBefore $runStartAfter "replay bootstrap arming"
+
+$catchEndBefore = @'
+            return;
+        }
+
+        string status = driver.Status;
+'@
+$catchEndAfter = @'
+            return;
+        }
+        finally
+        {
+            ShadowReplayBootstrap.Clear();
+        }
+
+        string status = driver.Status;
+'@
+$shadow = Replace-ExactOnce $shadow $catchEndBefore $catchEndAfter "replay bootstrap cleanup"
+
+$policyCapBefore = '            MaxPolicyDecisions = replayActions.Length + maxSteps + 32,'
+$policyCapAfter = '            MaxPolicyDecisions = (replayEvents?.Count ?? replayActions.Length) + maxSteps + 32,'
+$shadow = Replace-ExactOnce $shadow $policyCapBefore $policyCapAfter "typed replay policy decision cap"
+
+# The typed replay adapter resolves each event only against the production
+# host's legal actions. Card selections are advanced across all decisions in
+# their frame, including an explicit final confirmation.
+$decideBefore = @'
+            // Phase A: replay recorded room actions up to the live target decision point.
+            if (_replayIdx < _replayActions.Length)
+            {
+                int act = _replayActions[_replayIdx++];
+                if ((uint)act >= (uint)decision.Actions.Count)
+                {
+                    Status = "replay_diverged";
+                    Detail = $"replay step {_replayIdx - 1}: action {act} out of [0,{decision.Actions.Count}) on kind={decision.Kind}";
+                    throw new PolicyStopException("replay_diverged");
+                }
+                return act;
+            }
+'@
+$decideAfter = @'
+            // Phase A: consume typed live MCR events until the target decision.
+            // If no event remains, this decision is the reconstruction boundary.
+            if (_replayEvents != null)
+            {
+                int? replayAction = ReplayTypedEvent(decision, ctx);
+                if (replayAction.HasValue)
+                {
+                    return replayAction.Value;
+                }
+            }
+            // Backwards-compatible SpireNet path for callers using integer action indexes.
+            else if (_replayIdx < _replayActions.Length)
+            {
+                int act = _replayActions[_replayIdx++];
+                if ((uint)act >= (uint)decision.Actions.Count)
+                {
+                    Status = "replay_diverged";
+                    Detail = $"replay step {_replayIdx - 1}: action {act} out of [0,{decision.Actions.Count}) on kind={decision.Kind}";
+                    throw new PolicyStopException("replay_diverged");
+                }
+                return act;
+            }
+'@
+$shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
+
+$methodAnchor = @'
+        private void SnapshotPlayerMetrics(RunContext ctx)
+'@
+$replayMethod = @'
+        public int ReplayEventsConsumed => _replayEventIdx;
+
+        private int? ReplayTypedEvent(Decision decision, RunContext ctx)
+        {
+            try
+            {
+                if (_replaySelection != null)
+                {
+                    int selected = _replaySelection.Next(decision);
+                    if (selected < 0)
+                    {
+                        throw new InvalidOperationException("The current card-selection frame does not offer the recorded next selection.");
+                    }
+                    if (_replaySelection.Completed)
+                    {
+                        _replaySelection = null;
+                    }
+                    return selected;
+                }
+
+                JsonObject? replayEvent = ShadowReplayMapping.NextRelevantEvent(
+                    _replayEvents!, ref _replayEventIdx, decision);
+                if (replayEvent == null)
+                {
+                    return null;
+                }
+
+                string? kind = replayEvent["kind"]?.GetValue<string>();
+                if (kind == "player-choice")
+                {
+                    _replaySelection = ShadowReplayMapping.CreateSelection(decision, ctx, replayEvent);
+                    int selected = _replaySelection.Next(decision);
+                    if (selected < 0)
+                    {
+                        throw new InvalidOperationException("The host did not offer the recorded first card-selection action.");
+                    }
+                    if (_replaySelection.Completed)
+                    {
+                        _replaySelection = null;
+                    }
+                    return selected;
+                }
+
+                int mapped = ShadowReplayMapping.FindCombatAction(decision, ctx, replayEvent);
+                if (mapped < 0)
+                {
+                    throw new InvalidOperationException(
+                        "No legal host action matched recorded " +
+                        (replayEvent["actionType"]?.GetValue<string>() ?? kind ?? "<unknown>") +
+                        " at event index " + (_replayEventIdx - 1) + ".");
+                }
+                return mapped;
+            }
+            catch (Exception e)
+            {
+                Status = "replay_diverged";
+                Detail = "typed MCR event " + _replayEventIdx + ": " + e.GetType().Name + ": " + e.Message;
+                throw new PolicyStopException("replay_diverged");
+            }
+        }
+
+        private void SnapshotPlayerMetrics(RunContext ctx)
+'@
+$shadow = Replace-ExactOnce $shadow $methodAnchor $replayMethod "typed replay driver method"
+
+# Parse the replay bootstrap counters with range checks. These are the exact
+# values read from CombatReplayWriter, not derived or guessed counters.
+$cacheAnchor = @'
+    private static void CacheSnapshot(Dictionary<long, string> map, LinkedList<long> order, long sid, string json)
+'@
+$headerHelpers = @'
+    private static ShadowReplayHeader ReadReplayHeader(JsonNode? node)
+    {
+        if (node is not JsonObject header)
+        {
+            throw new InvalidOperationException("typed replay requires a replay_header object.");
+        }
+        return new ShadowReplayHeader(
+            ReadRequiredUInt32(header, "next_action_id"),
+            ReadRequiredUInt32(header, "next_checksum_id"),
+            ReadRequiredUInt32(header, "next_hook_id"),
+            ReadRequiredUInt32Array(header["choice_ids"], "choice_ids"),
+            ReadRequiredUInt32Array(header["reward_ids"], "reward_ids"));
+    }
+
+    private static uint ReadRequiredUInt32(JsonObject obj, string key)
+    {
+        if (obj[key] is not JsonValue value)
+        {
+            throw new InvalidOperationException("replay_header." + key + " is missing.");
+        }
+        if (value.TryGetValue(out uint number)) return number;
+        if (value.TryGetValue(out int signed) && signed >= 0) return (uint)signed;
+        if (value.TryGetValue(out long wide) && wide >= 0 && wide <= uint.MaxValue) return (uint)wide;
+        if (value.TryGetValue(out string? text) && uint.TryParse(text, out uint parsed)) return parsed;
+        throw new InvalidOperationException("replay_header." + key + " is not a uint32.");
+    }
+
+    private static IReadOnlyList<uint> ReadRequiredUInt32Array(JsonNode? node, string key)
+    {
+        if (node is not JsonArray array)
+        {
+            throw new InvalidOperationException("replay_header." + key + " must be an array.");
+        }
+        List<uint> values = new List<uint>(array.Count);
+        foreach (JsonNode? item in array)
+        {
+            if (item is not JsonValue value)
+            {
+                throw new InvalidOperationException("replay_header." + key + " contains a non-number.");
+            }
+            if (value.TryGetValue(out uint number))
+            {
+                values.Add(number);
+            }
+            else if (value.TryGetValue(out int signed) && signed >= 0)
+            {
+                values.Add((uint)signed);
+            }
+            else if (value.TryGetValue(out long wide) && wide >= 0 && wide <= uint.MaxValue)
+            {
+                values.Add((uint)wide);
+            }
+            else
+            {
+                throw new InvalidOperationException("replay_header." + key + " contains a value outside uint32.");
+            }
+        }
+        return values;
+    }
+
+    private static void ValidateReplayEvents(JsonArray events)
+    {
+        for (int i = 0; i < events.Count; i++)
+        {
+            if (events[i] is not JsonObject replayEvent)
+            {
+                throw new InvalidOperationException("replay_events[" + i + "] is not an object.");
+            }
+            if (ReadInt(replayEvent, "index", -1) != i)
+            {
+                throw new InvalidOperationException("replay_events must contain the complete zero-based ordered prefix; mismatch at " + i + ".");
+            }
+            if (!ReadBool(replayEvent, "complete", false))
+            {
+                throw new InvalidOperationException("replay_events[" + i + "] is incomplete.");
+            }
+            string? kind = replayEvent["kind"]?.GetValue<string>();
+            if (kind == null || kind == "unknown")
+            {
+                throw new InvalidOperationException("replay_events[" + i + "] has an unknown event kind.");
+            }
+        }
+    }
+
+    private static void CacheSnapshot(Dictionary<long, string> map, LinkedList<long> order, long sid, string json)
+'@
+$shadow = Replace-ExactOnce $shadow $cacheAnchor $headerHelpers "typed replay header and event validation helpers"
+
+$summaryBefore = '            ["steps"] = driver.RolloutSteps,'
+$summaryAfter = @'
+            ["steps"] = driver.RolloutSteps,
+            ["replay_events_consumed"] = driver.ReplayEventsConsumed,
+'@
+$shadow = Replace-ExactOnce $shadow $summaryBefore $summaryAfter "typed replay response cursor"
+
+# Ensure the normal fair-play path remains the default. exact_replay is
+# explicit, and the typed replay route requires it.
+$resampleBlock = @'
+                bool doMacroResample = _resampleMacro || _mode == "macro";
+                Resampler.Rerandomise(ctx, _enc, _resampleSeed, PileOrder.Canonical, resampleMacroState: doMacroResample);
+                _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                if (!SearchExtension.SameFrame(_enc.Payload, beforeObs))
+                {
+                    Status = "error";
+                    Detail = "resampler altered public OBS frame";
+                    throw new PolicyStopException("resample_invariant");
+                }
+'@
+$resampleBlockPatched = @'
+                if (!_exactReplay)
+                {
+                    bool doMacroResample = _resampleMacro || _mode == "macro";
+                    Resampler.Rerandomise(ctx, _enc, _resampleSeed, PileOrder.Canonical, resampleMacroState: doMacroResample);
+                    _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                    if (!SearchExtension.SameFrame(_enc.Payload, beforeObs))
+                    {
+                        Status = "error";
+                        Detail = "resampler altered public OBS frame";
+                        throw new PolicyStopException("resample_invariant");
+                    }
+                }
+'@
+$shadow = Replace-ExactOnce $shadow $resampleBlock $resampleBlockPatched "exact replay resampler switch"
+
+Set-Content -Path $shadowPath -Value $shadow -NoNewline -Encoding utf8
+Write-Host "SpireNet v1.1 Reliquary typed MCR replay adapter injected and verified."
