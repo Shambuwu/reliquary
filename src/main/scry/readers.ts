@@ -139,21 +139,26 @@ function cardMeta(card: CardModel, id: string): RawCardMeta | null {
  */
 export function toCardData(card: CardModel | null | undefined): RawCard | null {
   if (!card) return null
-  const energyCost = card._energyCost
-  const id = card.Id.Entry
-  const meta = cardMeta(card, id)
-  return {
-    instanceId: String(card.baseAddress),
-    id,
-    meta,
-    upgradeLevel: card._currentUpgradeLevel,
-    enchantment: card.Enchantment?.Id.Entry ?? null,
-    affliction: card.Affliction?.Id.Entry ?? null,
-    costsX: energyCost ? energyCost.CostsX : null,
-    cost: energyCost?.getCurrentCost() ?? null,
-    defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
-    isPermanent: card._deckVersion !== null,
-    baseAddress: card.baseAddress
+  try {
+    const energyCost = card._energyCost
+    const id = card.Id.Entry
+    const meta = cardMeta(card, id)
+    return {
+      instanceId: String(card.baseAddress),
+      id,
+      meta,
+      upgradeLevel: card._currentUpgradeLevel,
+      enchantment: card.Enchantment?.Id.Entry ?? null,
+      affliction: card.Affliction?.Id.Entry ?? null,
+      costsX: energyCost ? energyCost.CostsX : null,
+      cost: energyCost?.getCurrentCost() ?? null,
+      defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
+      isPermanent: card._deckVersion !== null,
+      baseAddress: card.baseAddress
+    }
+  } catch {
+    // One torn card object invalidates only this identity, not the entire pile.
+    return null
   }
 }
 
@@ -239,12 +244,21 @@ export function readPileState(context: GodotContext): RawPileState | null {
   if (!scene || (scene as any).className !== NRun.ClassName) return null
   const run = scene as NRun
 
-  const cards = (list: { map: <R>(fn: (c: CardModel | undefined) => R) => R[] } | undefined | null): RawCard[] =>
-    list
-      ? list
-          .map((c: CardModel | undefined) => toCardData(c))
-          .filter((c: RawCard | null): c is RawCard => c !== null)
-      : []
+  const cards = (list: { length: number; at: (index: number) => CardModel | undefined } | undefined | null): RawCard[] => {
+    if (!list) return []
+    const result: RawCard[] = []
+    let length = 0
+    try { length = list.length } catch { return result }
+    for (let index = 0; index < length; index++) {
+      try {
+        const card = toCardData(list.at(index))
+        if (card) result.push(card)
+      } catch {
+        // Keep reading later slots; composition availability will expose the gap.
+      }
+    }
+    return result
+  }
 
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
