@@ -558,18 +558,20 @@ export interface Sts2CombatReplayState {
   gitCommit: string | null
   modelIdHash: number | null
   checkpointPresent: boolean
+  headerComplete: boolean
   checkpointStartTime: number | null
   checkpointActIndex: number | null
   checkpointPlayerCount: number | null
   checkpointHasPreFinishedRoom: boolean | null
   runStartTime: number | null
-  choiceIds: number[]
+  choiceIds: number[] | null
   nextActionId: number | null
   nextChecksumId: number | null
   nextHookId: number | null
-  rewardIds: number[]
+  rewardIds: number[] | null
   eventCount: number
   events: Sts2CombatReplayEvent[]
+  eventsComplete: boolean
   complete: boolean
   checksumCount: number
   diag: string | null
