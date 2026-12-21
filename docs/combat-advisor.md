@@ -59,9 +59,11 @@ draw-pile UI. Draw-pile count is read separately from the native list size and
 is known only when the provider reports that list as available.
 
 Hand, discard, and exhaust composition are considered known only when the Scry
-provider explicitly reports the corresponding list as available. An empty
-available list is known-empty. An unavailable list, a missing snapshot, or a
-legacy snapshot without availability metadata remains unknown.
+provider explicitly reports the corresponding list as completely materialized.
+If any list entry cannot be read, that pile remains unknown rather than
+presenting a partial list as complete. An empty available list is known-empty.
+An unavailable list, a missing snapshot, or a legacy snapshot without
+availability metadata remains unknown.
 
 Stars and potion inventory are currently absent from the combat Scry snapshot
 and therefore remain unknown. Current displayed enemy intents are observations;

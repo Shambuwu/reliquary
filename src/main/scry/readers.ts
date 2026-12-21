@@ -228,7 +228,11 @@ export function readPileState(context: GodotContext): RawPileState | null {
       if (player) {
         relics = []
         for (const relic of player.Relics) {
-          if (relic) relics.push(relic.Id.Entry)
+          if (!relic) {
+            relics = null
+            break
+          }
+          relics.push(relic.Id.Entry)
         }
       }
     } catch {
@@ -289,18 +293,25 @@ export function readPileState(context: GodotContext): RawPileState | null {
   const exhaust = piles._exhaustPile._pile?._cards
   const hand = findLocalPlayer(context, run)?.PlayerCombatState?.Hand._cards
 
+  const drawCards = cards(draw)
+  const discardCards = cards(discard)
+  const handCards = cards(hand)
+  const exhaustCards = cards(exhaust)
+
   return {
-    draw: cards(draw),
-    discard: cards(discard),
-    hand: cards(hand),
-    exhaust: cards(exhaust),
+    draw: drawCards,
+    discard: discardCards,
+    hand: handCards,
+    exhaust: exhaustCards,
     deck,
     relics,
     availability: {
+      // Draw availability means the native list size was readable. Its card
+      // identities are deliberately not part of the combat-engine contract.
       draw: draw != null,
-      hand: hand != null,
-      discard: discard != null,
-      exhaust: exhaust != null,
+      hand: hand != null && handCards.length === hand.length,
+      discard: discard != null && discardCards.length === discard.length,
+      exhaust: exhaust != null && exhaustCards.length === exhaust.length,
       relics: relics !== null
     },
     drawCount: draw == null ? null : draw.length,

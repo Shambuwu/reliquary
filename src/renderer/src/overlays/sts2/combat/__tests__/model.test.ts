@@ -39,8 +39,15 @@ export function runModelTests(): void {
     assert.notStrictEqual(copy.enemies.value, source.enemies.value);
     assert.notStrictEqual(copy.enemies.value[0], source.enemies.value[0]);
     assert.notStrictEqual(copy.enemies.value[0].currentIntents, source.enemies.value[0].currentIntents);
-    copy.enemies.value[0].currentIntents.value[0].valueLabel = "1";
-    assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
+    assert.equal(copy.enemies.value[0].currentIntents.kind, "known");
+    assert.equal(source.enemies.value[0].currentIntents.kind, "known");
+    if (
+      copy.enemies.value[0].currentIntents.kind === "known" &&
+      source.enemies.value[0].currentIntents.kind === "known"
+    ) {
+      copy.enemies.value[0].currentIntents.value[0].valueLabel = "1";
+      assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
+    }
   }
 
   const deterministic: StateTransition<number> = {

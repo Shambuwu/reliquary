@@ -105,7 +105,11 @@ export interface Sts2CardInfo {
 
 export type Sts2CardData = Record<string, Sts2CardInfo>
 
-/** Availability of each Scry pile/list snapshot. */
+/**
+ * Availability of each Scry pile/list snapshot. For hand/discard/exhaust,
+ * true means every list entry was materialized. For draw, true means its native
+ * count was read; draw identities are not made available to the combat engine.
+ */
 export interface Sts2PileAvailability {
   draw: boolean
   hand: boolean
