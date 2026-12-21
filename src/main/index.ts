@@ -207,6 +207,16 @@ function diagnostics(): DiagnosticsState {
     scenario: stub?.getScenario() ?? 'combat',
     codex: usingScry ? scryProvider?.codexStatus ?? null : null,
     telemetry: telemetry.status(),
+    combatReplay: latestLiveCombatCheckpoint ? {
+      status: latestLiveCombatCheckpoint.replay.status,
+      headerComplete: latestLiveCombatCheckpoint.replay.headerComplete,
+      eventsComplete: latestLiveCombatCheckpoint.replay.eventsComplete,
+      complete: latestLiveCombatCheckpoint.replay.complete,
+      eventCount: latestLiveCombatCheckpoint.replay.eventCount,
+      decodedEvents: latestLiveCombatCheckpoint.replay.events.length,
+      checkpointStatus: latestLiveCombatCheckpoint.save?.status ?? null,
+      checkpointDiag: latestLiveCombatCheckpoint.save?.diag ?? null
+    } : null,
     appVersion: APP_VERSION,
     readerRestarts: usingScry ? scryProvider?.readerRestarts ?? 0 : 0,
     snapshotAgeMs: usingScry ? scryProvider?.snapshotAgeMs ?? null : null,
