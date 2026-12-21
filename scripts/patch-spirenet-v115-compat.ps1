@@ -344,4 +344,17 @@ if (-not $treasure.Contains('new PickRelicAction(client.Player, a.Source.Index, 
 }
 Set-Content -Path $treasurePath -Value $treasure -NoNewline -Encoding utf8
 
+# v0.115.0 RunManager.CleanUp() graceful mode enters the game's abandon UI path.
+# Headless episodes are disposable: use the same non-graceful cleanup already used
+# by RunDriver recovery so teardown does not invoke UI-dependent AbandonInternal().
+$runDriverPath = Join-Path $HostRoot "SpireHost.Driver\RunDriver.cs"
+if (-not (Test-Path $runDriverPath)) { throw "SpireNet RunDriver.cs is missing." }
+$runDriver = Get-Content -Raw -Path $runDriverPath
+$runDriver = Replace-ExactOnce $runDriver 'rm.CleanUp();' 'rm.CleanUp(graceful: false);' "v0.115.0 headless run teardown"
+if ($runDriver.Contains('rm.CleanUp();') -or
+    -not $runDriver.Contains('rm.CleanUp(graceful: false);')) {
+    throw "SpireNet v0.115.0 run teardown still uses graceful game abandonment."
+}
+Set-Content -Path $runDriverPath -Value $runDriver -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
