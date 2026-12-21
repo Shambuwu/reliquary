@@ -135,8 +135,8 @@ function makePile(
     count = knownValue(knownCards.length);
   }
 
-  const unidentifiedCount = countContradictsKnownCards
-    ? unknownValue("inconsistent-data")
+  const unidentifiedCount: Knowledge<number> = countContradictsKnownCards
+    ? unknownValue<number>("inconsistent-data")
     : count.kind === "known"
       ? knownValue(count.value - knownCards.length)
       : complete

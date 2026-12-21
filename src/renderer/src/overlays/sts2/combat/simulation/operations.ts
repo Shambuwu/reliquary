@@ -114,6 +114,11 @@ export function damageEnemy(
     return uncertainCheck("enemy-list-unknown", "Enemy list became unavailable while cloning.");
   }
   const updated = next.enemies.value[index];
+  // Re-check the cloned knowledge values. Narrowing the source object does
+  // not narrow a separately cloned object in TypeScript.
+  if (updated.hp.kind === "unknown" || updated.block.kind === "unknown") {
+    return uncertainCheck("enemy-defence-unknown", `Enemy ${enemyId} HP or Block became unknown while cloning.`);
+  }
   let hp = updated.hp.value;
   let block = updated.block.value;
   for (let hit = 0; hit < hitCount; hit++) {
