@@ -34,7 +34,7 @@ export interface CombatPower {
   amount: number;
   /** Duration is not implied by amount. Current live observation is unknown. */
   duration: Knowledge<number>;
-  /** Some powers skip a duration tick; current live observation is unknown. */
+  /** Public PowerModel lifecycle flag; unknown if the live getter was unreadable. */
   skipNextDurationTick: Knowledge<boolean>;
   /** False unless ModifyPowerAmountReceived hooks for a decrement are modeled. */
   durationDecrementHooksVerified?: boolean;
@@ -47,15 +47,15 @@ export interface CombatPotion {
 
 export interface CombatCardInstance {
   /**
-   * Snapshot-local identity. It is stable within a single adapted state, not
-   * across game polls. A future adapter can use a game identity if available.
+   * Stringified game model address. Stable while the instance remains alive;
+   * never a Scry wrapper or dereferenceable game object.
    */
   instanceId: string;
   cardId: string;
   upgradeLevel: number;
   currentCost: Knowledge<number>;
   defaultCost: Knowledge<number>;
-  costsX: boolean;
+  costsX: Knowledge<boolean>;
   enchantment: Knowledge<string | null>;
   affliction: Knowledge<string | null>;
   isPermanent: boolean;
@@ -160,7 +160,7 @@ export interface CombatPlayer {
   maxHp: Knowledge<number>;
   block: Knowledge<number>;
   energy: Knowledge<number>;
-  /** Stars are not part of the current Scry combat snapshot. */
+  maxEnergy: Knowledge<number>;
   stars: Knowledge<number>;
   powers: Knowledge<CombatPower[]>;
   relics: Knowledge<string[]>;
@@ -188,10 +188,12 @@ export interface CombatState {
   turnPhase: Knowledge<CombatTurnPhase>;
   player: CombatPlayer;
   enemies: Knowledge<CombatEnemy[]>;
+  roundNumber: Knowledge<number>;
   piles: {
     draw: CombatPile;
     hand: CombatPile;
     discard: CombatPile;
     exhaust: CombatPile;
+    play: CombatPile;
   };
 }
