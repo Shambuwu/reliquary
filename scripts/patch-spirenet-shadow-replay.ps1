@@ -24,7 +24,8 @@ function Replace-ExactOnce {
 
 $bootstrapSource = Join-Path $PatchRoot "ShadowReplayBootstrap.cs"
 $mappingSource = Join-Path $PatchRoot "ShadowReplayMapping.cs"
-foreach ($source in @($bootstrapSource, $mappingSource)) {
+$matcherSource = Join-Path $PatchRoot "ShadowLiveStateMatcher.cs"
+foreach ($source in @($bootstrapSource, $mappingSource, $matcherSource)) {
     if (-not (Test-Path $source)) {
         throw "Reliquary SpireNet replay source is missing: $source"
     }
@@ -32,12 +33,13 @@ foreach ($source in @($bootstrapSource, $mappingSource)) {
 
 Copy-Item -Force $bootstrapSource (Join-Path $HostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
 Copy-Item -Force $mappingSource (Join-Path $HostRoot "SpireHost.Search\ShadowReplayMapping.cs")
+Copy-Item -Force $matcherSource (Join-Path $HostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs")
 
 # Register the replay bootstrap after all production modules. It is inert for
 # ordinary SpireNet requests and only consumes a header explicitly armed by an
 # exact_replay request.
 $sessionPath = Join-Path $HostRoot "SpireHost.Driver\HostSession.cs"
-$session = (Get-Content -Raw -Path $sessionPath) -replace "\r\n", "\n"
+$session = (Get-Content -Raw -Path $sessionPath).Replace(([string][char]13 + [string][char]10), [string][char]10)
 $moduleRegistration = @'
         foreach (IDriverModule module in options.Modules)
         {
@@ -55,7 +57,7 @@ $session = Replace-ExactOnce $session $moduleRegistration $registeredLifecycle "
 Set-Content -Path $sessionPath -Value $session -NoNewline -Encoding utf8
 
 $shadowPath = Join-Path $HostRoot "SpireHost.Search\ShadowServe.cs"
-$shadow = (Get-Content -Raw -Path $shadowPath) -replace "\r\n", "\n"
+$shadow = (Get-Content -Raw -Path $shadowPath).Replace(([string][char]13 + [string][char]10), [string][char]10)
 
 $usingBefore = 'using MegaCrit.Sts2.Core.Runs;'
 $usingAfter = 'using MegaCrit.Sts2.Core.Runs;
@@ -71,6 +73,7 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
         bool exactReplay = ReadBool(req, "exact_replay", false);
         bool hasReplayEvents = req["replay_events"] != null;
         JsonArray? replayEvents = req["replay_events"] as JsonArray;
+        JsonObject? expectedLiveState = req["expected_live_state"] as JsonObject;
         ShadowReplayHeader? replayHeader = null;
         if (hasReplayEvents && replayEvents == null)
         {
@@ -111,9 +114,9 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
             {
                 throw new InvalidOperationException("replay model_id_hash does not match the host's initialized model serialization cache.");
             }
-            if (expectedHash == 0UL || expectedKind < 0 || expectedNActions <= 0)
+            if (expectedLiveState == null)
             {
-                throw new InvalidOperationException("typed replay requires expected_obs_hash, expected_kind and expected_n_actions for a verifiable decision boundary.");
+                throw new InvalidOperationException("typed replay requires expected_live_state from a complete Scry combat snapshot.");
             }
             ValidateReplayEvents(replayEvents);
             replayHeader = ReadReplayHeader(req["replay_header"]);
@@ -168,6 +171,7 @@ $callAfter = @'
             episodeId,
             replayActions,
             replayEvents,
+            expectedLiveState,
             expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $callBefore $callAfter "shadow driver typed replay argument"
@@ -176,6 +180,10 @@ $fieldBefore = '        private readonly int[] _replayActions;'
 $fieldAfter = @'
         private readonly int[] _replayActions;
         private readonly JsonArray? _replayEvents;
+        private readonly JsonObject? _expectedLiveState;
+        private bool _liveStateMatched;
+        private string _liveStateDetail = "";
+        private int _liveStateFieldsCompared;
         private ShadowReplaySelection? _replaySelection;
         private int _replayEventIdx;
 '@
@@ -190,6 +198,7 @@ $paramAfter = @'
             int episodeId,
             int[] replayActions,
             JsonArray? replayEvents,
+            JsonObject? expectedLiveState,
             ulong expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $paramBefore $paramAfter "shadow driver event constructor parameter"
@@ -198,6 +207,7 @@ $assignBefore = '            _replayActions = replayActions;'
 $assignAfter = @'
             _replayActions = replayActions;
             _replayEvents = replayEvents;
+            _expectedLiveState = expectedLiveState;
 '@
 $shadow = Replace-ExactOnce $shadow $assignBefore $assignAfter "shadow driver event constructor assignment"
 
@@ -285,11 +295,48 @@ $decideAfter = @'
 '@
 $shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
 
+$shadow = Replace-ExactOnce $shadow $decideBefore $decideAfter "typed replay decision loop"
+
+$stateAnchor = @'
+                SnapshotPlayerMetrics(ctx);
+
+                bool kindOrCountBad = (_expectedKind >= 0 && ShadowKind != _expectedKind)
+'@
+$stateReplacement = @'
+                SnapshotPlayerMetrics(ctx);
+
+                if (_replayEvents != null)
+                {
+                    if (_expectedLiveState == null)
+                    {
+                        Status = "state_mismatch";
+                        Detail = "typed MCR replay has no expected live-state snapshot.";
+                        throw new PolicyStopException("live_state_mismatch");
+                    }
+                    var liveMatch = ShadowLiveStateMatcher.Compare(ctx, _expectedLiveState);
+                    _liveStateMatched = liveMatch.Matched;
+                    _liveStateDetail = liveMatch.Detail;
+                    _liveStateFieldsCompared = liveMatch.ComparedFields;
+                    if (!liveMatch.Matched)
+                    {
+                        Status = "state_mismatch";
+                        Detail = liveMatch.Detail;
+                        throw new PolicyStopException("live_state_mismatch");
+                    }
+                }
+
+                bool kindOrCountBad = (_expectedKind >= 0 && ShadowKind != _expectedKind)
+'@
+$shadow = Replace-ExactOnce $shadow $stateAnchor $stateReplacement "strict live state comparison"
+
 $methodAnchor = @'
         private void SnapshotPlayerMetrics(RunContext ctx)
 '@
 $replayMethod = @'
         public int ReplayEventsConsumed => _replayEventIdx;
+        public bool LiveStateMatched => _liveStateMatched;
+        public string LiveStateDetail => _liveStateDetail;
+        public int LiveStateFieldsCompared => _liveStateFieldsCompared;
 
         private int? ReplayTypedEvent(Decision decision, RunContext ctx)
         {
@@ -452,6 +499,9 @@ $summaryBefore = '            ["steps"] = driver.RolloutSteps,'
 $summaryAfter = @'
             ["steps"] = driver.RolloutSteps,
             ["replay_events_consumed"] = driver.ReplayEventsConsumed,
+            ["live_state_match"] = driver.LiveStateMatched,
+            ["live_state_detail"] = driver.LiveStateDetail,
+            ["live_state_fields_compared"] = driver.LiveStateFieldsCompared,
 '@
 $shadow = Replace-ExactOnce $shadow $summaryBefore $summaryAfter "typed replay response cursor"
 
