@@ -143,6 +143,8 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   blockPerCardPlayed?: number
   /** Block gained after each Attack card is played, e.g. Rage. */
   blockPerAttackCard?: number
+  /** Prevents playing effects from drawing additional cards this turn, e.g. Battle Trance. */
+  preventsDraw?: boolean
 }
 
 /** Combat resources read from the player's live combat state. */
