@@ -60,6 +60,11 @@ try {
     "src/main/headless/__tests__/LiveCombatState.test.ts"
   ).replace(/\\/g, "/");
 
+  const headlessPlannerTest = join(
+    repo,
+    "src/main/headless/__tests__/CombatSearchPlanner.test.ts"
+  ).replace(/\\/g, "/");
+
   await writeFile(
     entry,
     [
@@ -70,6 +75,7 @@ try {
       'export { runEventTests } from ' + JSON.stringify(eventTest),
       'export { runSimulatorTests } from ' + JSON.stringify(simulatorTest),
       'export { runHeadlessStateTests } from ' + JSON.stringify(headlessStateTest),
+      'export { runHeadlessPlannerTests } from ' + JSON.stringify(headlessPlannerTest),
       ""
     ].join("\n"),
     "utf8"
@@ -95,11 +101,12 @@ try {
     ["combat event ordering and event budget", tests.runEventTests],
     ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
     ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests]
+    ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests]
   ];
 
   let passed = 0;
   for (const [label, run] of cases) {
-    run();
+    await run();
     passed++;
     console.log("  ok   " + label);
   }
