@@ -18,10 +18,10 @@ if (-not (Test-Path $releaseInfoPath)) {
     throw "release_info.json not found in $gameRoot"
 }
 $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
-$expectedVersion = "v0.113.1"
-$expectedCommit = "d09d48e5"
+$expectedVersion = "v0.115.0"
+$expectedCommit = "5b7e59a8"
 # SHA-256 from SpireNet v1.1 GameAssemblies.cs.
-$expectedHash = "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3"
+$expectedHash = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
 if ($releaseInfo.version -ne $expectedVersion -or $releaseInfo.commit -ne $expectedCommit) {
     throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
 }
@@ -76,6 +76,12 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 
+# Adapt the pinned v1.1 source against the v0.115.0 managed API before injecting
+# Reliquary exact-replay support. This patches only exact, reviewed source anchors.
+$gameCompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat.ps1"
+& $gameCompatPatch -HostRoot $hostRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.115.0 game API compatibility patch failed." }
+
 # Inject the version-specific replay bootstrap and typed MCR-to-host adapter.
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
 $shadowReplayPatch = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
@@ -90,14 +96,14 @@ if (-not (Test-Path $sourceNotes)) {
 }
 Copy-Item -Recurse -Force $sourceNotes (Join-Path $cacheRoot "notes")
 
-# SpireNet v1.1's runtime boot pin is v0.113.1/d09d48e5, but its replay
+# SpireNet v1.1's runtime boot pin is v0.115.0/5b7e59a8, but its replay
 # preflight retained the v0.113.0/16ac0fe3 literal. Patch only that exact
 # preflight and fail closed if upstream changes the expected source.
 $replayerPath = Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs"
 $replayer = Get-Content -Raw -Path $replayerPath
-$oldCondition = 'r.version != "v0.113.0" || r.gitCommit != "16ac0fe3"'
+$oldCondition = 'r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"'
 $newCondition = 'r.version != "v0.113.1" || r.gitCommit != "d09d48e5"'
-$oldMessage = 'host is v0.113.0/16ac0fe3'
+$oldMessage = 'host is v0.115.0/5b7e59a8'
 $newMessage = 'host is v0.113.1/d09d48e5'
 if (-not $replayer.Contains($oldCondition) -or -not $replayer.Contains($oldMessage)) {
     throw "SpireNet replay preflight changed. Refusing to patch an unrecognized source file."
