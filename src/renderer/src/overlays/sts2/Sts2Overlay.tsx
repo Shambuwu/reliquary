@@ -113,7 +113,7 @@ export function Sts2Overlay(): JSX.Element {
             drawPileCount={pileState?.draw.length ?? 0}
             cardData={cardData}
             enemiesState={enemiesState}
-            currentSide={enemiesState.currentSide}
+            currentSide={enemiesState.currentSide ?? undefined}
             mode={diagnostics?.mode ?? 'live'}
           />
         </ErrorBoundary>
