@@ -48,6 +48,24 @@ Copy-Item -Force $mappingSource (Join-Path $HostRoot "SpireHost.Search\ShadowRep
 Copy-Item -Force $matcherSource (Join-Path $HostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs")
 Copy-Item -Force $decisionSource (Join-Path $HostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs")
 
+
+# The v0.115.0 beta changed RewardsSetSynchronizer.FastForwardRewardIds
+# from List<uint> to List<int>. Keep replay IDs unsigned in the transport
+# header, then checked-convert at this game-API boundary. The stable v0.111.1
+# API still takes List<uint> and therefore keeps the original call unchanged.
+if ($GameVersion -eq "v0.115.0") {
+    $bootstrapPath = Join-Path $HostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs"
+    $bootstrap = Get-Content -Raw -Path $bootstrapPath
+    $afterUsing = 'using System.Collections.Generic;' + [string][char]10 + 'using System.Linq;'
+    $bootstrap = Replace-ExactOnce $bootstrap 'using System.Collections.Generic;' $afterUsing "v0.115.0 reward ID conversion namespace"
+    $bootstrap = Replace-ExactOnce $bootstrap 'new List<uint>(header.RewardIds)' 'header.RewardIds.Select(id => checked((int)id)).ToList()' "v0.115.0 reward ID API conversion"
+    if (-not $bootstrap.Contains('header.RewardIds.Select(id => checked((int)id)).ToList()') -or
+        $bootstrap.Contains('FastForwardRewardIds(new List<uint>')) {
+        throw "SpireNet v0.115.0 reward ID compatibility conversion verification failed."
+    }
+    Set-Content -Path $bootstrapPath -Value $bootstrap -NoNewline -Encoding utf8
+}
+
 # Register the replay bootstrap after all production modules. It is inert for
 # ordinary SpireNet requests and only consumes a header explicitly armed by an
 # exact_replay request.
