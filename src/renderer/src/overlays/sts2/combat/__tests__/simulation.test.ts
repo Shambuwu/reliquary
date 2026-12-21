@@ -184,7 +184,6 @@ export function runSimulationTests(): void {
   const partialHandActions = generateCombatActions(partialHandState);
   assert.equal(partialHandActions.kind, "uncertain", "unidentified hand slots keep the legal action set incomplete");
   assert.ok(partialHandActions.issues.some((issue) => issue.code === "unknown-hand-cards"));
-  }
 
   const handIdentity = state.piles.hand.knownCards[0].instanceId;
   if (handIdentity.kind !== "known") throw new Error("Expected fixture instance identity.");
