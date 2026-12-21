@@ -293,7 +293,7 @@ export function runSimulatorTests(): void {
   // Scry does not expose duration/skip state, so live Weak cannot be ticked.
   const weakFixture = createCombatSnapshotFixture();
   weakFixture.piles.relics = [];
-  weakFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 1, skipNextDurationTick: null }];
+  weakFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 1 }];
   const weakState = adaptCombatSnapshot(weakFixture);
   const weakEndTurn = resolveCurrentEnemyTurn(withVerifiedEnemyAttacks({
     ...weakState,
