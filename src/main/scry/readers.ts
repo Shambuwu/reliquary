@@ -1113,24 +1113,42 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   const enemies: RawEnemiesState['enemies'] = []
   let enemiesComplete = true
   const enemyNodes = room.getEnemyNCreatures()
-  // The live CombatState object exposes round/side data but no Enemies member.
-  // Read the actual NCreature nodes instead.
-  // Their Entity references are the same live creature models used by combat;
-  // node order is used for presentation, never claimed as engine action order.
-  const enemyRecords = enemyNodes.map((node) => {
-    try {
-      const entity = node.Entity
-      return { node, entity, instanceAddress: stableInstanceAddress(entity.baseAddress) }
-    } catch {
+  // The pinned game model stores the ordered enemy list in CombatState._enemies.
+  // This is the same list SpireNet's CombatHandler enumerates. The public
+  // "Enemies" property does not exist on this game build.
+  const orderedEnemies = room._visuals.CombatState._enemies
+  const enemyListVersion = orderedEnemies.version
+  const rawEnemyCount = orderedEnemies.number('_size')
+  const enemyCount = rawEnemyCount !== null && Number.isInteger(rawEnemyCount) && rawEnemyCount >= 0
+    ? rawEnemyCount
+    : 0
+  if (rawEnemyCount === null || !Number.isInteger(rawEnemyCount) || rawEnemyCount < 0) {
+    enemiesComplete = false
+  }
+  let enemyItems: { at: (index: number) => any } | null = null
+  try {
+    enemyItems = orderedEnemies.items
+  } catch {
+    enemiesComplete = false
+  }
+  for (let index = 0; enemyItems && index < enemyCount; index++) {
+    const entity = enemyItems.at(index)
+    if (!entity) {
       enemiesComplete = false
-      return null
+      continue
     }
-  })
-
-  for (let index = 0; index < enemyRecords.length; index++) {
-    const record = enemyRecords[index]
-    if (!record) continue
-    const { node: enemyNode, entity, instanceAddress } = record
+    const enemy = enemyNodes.find((candidate) => {
+      try {
+        return candidate.Entity.baseAddress === entity.baseAddress
+      } catch {
+        return false
+      }
+    })
+    let instanceAddress: string
+    try { instanceAddress = stableInstanceAddress(entity.baseAddress) } catch {
+      enemiesComplete = false
+      continue
+    }
     const currentHp = readNumber(() => entity._currentHp)
     if (currentHp !== null && currentHp <= 0) continue
     let name = 'Enemy ' + (index + 1)
@@ -1147,33 +1165,35 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     }
     let intents: RawEnemiesState['enemies'][number]['intents'] = null
     let intentsComplete = false
-    try {
-      intents = []
-      intentsComplete = true
-      for (const intent of enemyNode.getIntents()) {
-        try {
-          const type = intent._intent.className
-          const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
-          intents.push({
-            type,
-            valueLabel: intent.getIntentLabelText(),
-            // Repeats is a public game-model getter. DamageCalc is a delegate
-            // and GetSingleDamage is a hook-aware method, neither of which the
-            // Scry property reader can safely invoke.
-            hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
-            damagePerHit: null,
-            damageAlreadyModified: isAttack ? true : null,
-            attackDataComplete: false
-          })
-        } catch {
-          // Retain the successfully read prefix but never call it complete.
-          intentsComplete = false
-          break
+    if (enemy) {
+      try {
+        intents = []
+        intentsComplete = true
+        for (const intent of enemy.getIntents()) {
+          try {
+            const type = intent._intent.className
+            const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
+            intents.push({
+              type,
+              valueLabel: intent.getIntentLabelText(),
+              // Repeats is a public game-model getter. DamageCalc is a delegate
+              // and GetSingleDamage is a hook-aware method, neither of which the
+              // Scry property reader can safely invoke.
+              hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
+              damagePerHit: null,
+              damageAlreadyModified: isAttack ? true : null,
+              attackDataComplete: false
+            })
+          } catch {
+            // Retain the successfully read prefix but never call it complete.
+            intentsComplete = false
+            break
+          }
         }
+      } catch {
+        intents = null
+        intentsComplete = false
       }
-    } catch {
-      intents = null
-      intentsComplete = false
     }
     const powers = readPowers(entity)
     enemies.push({
@@ -1191,27 +1211,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     })
   }
 
-  // Detect a room mutation while reading without touching the absent
-  // CombatState.Enemies property.
-  try {
-    const finalEnemyNodes = room.getEnemyNCreatures()
-    if (finalEnemyNodes.length !== enemyRecords.length) {
-      enemiesComplete = false
-    } else {
-      for (let index = 0; index < finalEnemyNodes.length; index++) {
-        const expected = enemyRecords[index]?.instanceAddress ?? null
-        let actual: string | null = null
-        try {
-          actual = stableInstanceAddress(finalEnemyNodes[index]!.Entity.baseAddress)
-        } catch {
-          enemiesComplete = false
-        }
-        if (actual !== expected) enemiesComplete = false
-      }
-    }
-  } catch {
-    enemiesComplete = false
-  }
+  if (orderedEnemies.version !== enemyListVersion) enemiesComplete = false
 
   let player: RawEnemiesState['player'] = null
   try {
