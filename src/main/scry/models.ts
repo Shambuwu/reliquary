@@ -1207,7 +1207,7 @@ export class CombatReplayEventModel extends ScryObject {
   get ChoiceType(): number | null {
     try {
       const result = this.field('playerChoiceResult', true)
-      return result ? new ScryObject(result).number('type', true) : null
+      return result ? new ScryObject(result).field('type', true) as number | null : null
     } catch {
       return null
     }
