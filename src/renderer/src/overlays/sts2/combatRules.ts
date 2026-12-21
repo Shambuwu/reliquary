@@ -267,7 +267,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     cardId: 'MALAISE',
     supported: true,
     effects: [
-      { type: 'applyStatus', target: 'selectedEnemy', amountPerEnergy: true, status: { id: 'STRENGTH_POWER', amount: 1, damageDealtBonusPerStack: 1 }, upgradeAmount: 1 },
+      { type: 'applyStatus', target: 'selectedEnemy', amountPerEnergy: true, amountSign: -1, status: { id: 'STRENGTH_POWER', amount: 1, damageDealtBonusPerStack: 1 }, upgradeAmount: 1 },
       { type: 'applyStatus', target: 'selectedEnemy', amountPerEnergy: true, status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
     ],
     limitations: ['Enemy attack intent values are trusted as already modified by the game. The post-Malaise intent forecast is not recomputed from enemy Strength or Weak.']
