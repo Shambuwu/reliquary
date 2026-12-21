@@ -46,6 +46,10 @@ try {
     repo,
     "src/renderer/src/overlays/sts2/combat/__tests__/simulation.test.ts"
   ).replace(/\\/g, "/");
+  const simulatorTest = join(
+    repo,
+    "src/renderer/src/overlays/sts2/combat/__tests__/simulator.test.ts"
+  ).replace(/\\/g, "/");
   const eventTest = join(
     repo,
     "src/renderer/src/overlays/sts2/combat/__tests__/events.test.ts"
@@ -59,6 +63,7 @@ try {
       'export { runActionTests } from ' + JSON.stringify(actionTest),
       'export { runSimulationTests } from ' + JSON.stringify(simulationTest),
       'export { runEventTests } from ' + JSON.stringify(eventTest),
+      'export { runSimulatorTests } from ' + JSON.stringify(simulatorTest),
       ""
     ].join("\n"),
     "utf8"
@@ -81,7 +86,8 @@ try {
     ["combat snapshot adapter and visibility", tests.runStateAdapterTests],
     ["combat legal action generation", tests.runActionTests],
     ["combat operations and partial piles", tests.runSimulationTests],
-    ["combat event ordering and event budget", tests.runEventTests]
+    ["combat event ordering and event budget", tests.runEventTests],
+    ["combat action execution and enemy uncertainty", tests.runSimulatorTests]
   ];
 
   let passed = 0;
