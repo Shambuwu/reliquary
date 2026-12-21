@@ -377,9 +377,10 @@ export class SpireNetManager {
   private async readInstalledProfile(): Promise<InstalledProfile | null> {
     for (const directory of [this.hostDirectory, this.bundledHostDirectory]) {
       try {
-        const info = JSON.parse(
-          await readFile(join(directory, 'reliquary-profile.json'), 'utf8')
-        ) as InstalledProfile
+        const profileText = await readFile(join(directory, 'reliquary-profile.json'), 'utf8')
+        // Windows PowerShell 5.1's Set-Content -Encoding utf8 writes a UTF-8 BOM.
+        // JSON.parse rejects that leading marker, so tolerate it for installed profiles.
+        const info = JSON.parse(profileText.replace(/^\uFEFF/, '')) as InstalledProfile
         if (
           typeof info.hostGameDir === 'string' &&
           typeof info.gameVersion === 'string' &&
