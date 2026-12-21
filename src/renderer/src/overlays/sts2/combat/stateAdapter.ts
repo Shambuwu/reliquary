@@ -103,8 +103,6 @@ function pileCount(piles: Sts2PileState | null, pile: CountedPile): Knowledge<nu
 
 function cardInstance(
   card: Sts2Card,
-  pileName: VisiblePile,
-  index: number,
   cardData: Sts2CardData | null | undefined
 ): CombatCardInstance {
   const metadata = cardData?.[card.id];
@@ -176,7 +174,7 @@ function visiblePile(
 ): CombatPile {
   const count = pileCount(piles, pileName);
   const knownCards = (cards ?? []).map((card, index) =>
-    cardInstance(card, pileName, index, cardData)
+    cardInstance(card, cardData)
   );
   const complete = compositionAvailability(piles, pileName) && cards != null;
   return makePile(count, knownCards, complete);
@@ -255,7 +253,7 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] | null 
                 : unknownValue("field-not-observed")
             })));
     return {
-      id: enemy.id as string,
+      id: enemy.id!,
       modelId: enemy.modelId
         ? knownValue(enemy.modelId)
         : unknownValue("field-not-observed"),
@@ -285,6 +283,10 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   const enemiesState = input.enemies;
   const playerState = enemiesState?.player ?? null;
 
+  const adaptedEnemies = enemiesState && enemiesState.enemiesComplete !== false
+    ? enemyState(enemiesState.enemies)
+    : null;
+
   const turnPhase =
     enemiesState?.currentSide === 1
       ? knownValue("player" as const)
@@ -311,11 +313,9 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
     },
     enemies: !enemiesState
       ? unknownValue("snapshot-unavailable")
-      : enemiesState.enemiesComplete === false
+      : enemiesState.enemiesComplete === false || adaptedEnemies === null
         ? unknownValue("incomplete-data")
-        : enemyState(enemiesState.enemies) === null
-          ? unknownValue("incomplete-data")
-          : knownValue(enemyState(enemiesState.enemies) as CombatEnemy[]),
+        : knownValue(adaptedEnemies),
     roundNumber: numberKnowledge(enemiesState?.roundNumber),
     // Run/player/monster RNG seed+counter snapshots do not establish exact PRNG state.
     rng: unknownValue("exact-state-unavailable"),
