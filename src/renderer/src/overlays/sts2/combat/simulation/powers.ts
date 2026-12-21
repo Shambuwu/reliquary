@@ -24,14 +24,14 @@ function checkPowerList(
   ownerLabel: string
 ): SimulationCheck<readonly CombatPower[]> {
   if (value.kind === "unknown") {
-    return uncertainCheck("power-list-unknown", \`${ownerLabel} power list is not completely observed.\`);
+    return uncertainCheck("power-list-unknown", `${ownerLabel} power list is not completely observed.`);
   }
 
   const unsupported = value.value.filter((power) => !SUPPORTED_POWER_IDS.has(power.id));
   if (unsupported.length > 0) {
     return unsupportedCheck(
       "unsupported-power",
-      \`${ownerLabel} has unsupported power(s): ${unsupported.map((power) => power.id).join(", ")}.\`
+      `${ownerLabel} has unsupported power(s): ${unsupported.map((power) => power.id).join(", ")}.`
     );
   }
   return knownCheck(value.value);

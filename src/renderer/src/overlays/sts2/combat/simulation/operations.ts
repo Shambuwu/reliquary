@@ -21,8 +21,8 @@ export function validatePileAccounting(state: CombatState): SimulationCheck<null
   const piles = Object.entries(state.piles);
   const errors = piles.flatMap(([name, pile]) =>
     validateCombatPile(pile).map((issue) => ({
-      code: \`${name}-${issue.code}\`,
-      message: \`${name} pile: ${issue.message}\`
+      code: `${name}-${issue.code}`,
+      message: `${name} pile: ${issue.message}`
     }))
   );
   return errors.length > 0
@@ -73,10 +73,10 @@ export function damageEnemy(
   }
 
   const index = state.enemies.value.findIndex((enemy) => enemy.id === enemyId);
-  if (index < 0) return unsupportedCheck("unknown-target", \`Enemy ${enemyId} is not in the observed combat state.\`);
+  if (index < 0) return unsupportedCheck("unknown-target", `Enemy ${enemyId} is not in the observed combat state.`);
   const target = state.enemies.value[index];
   if (target.hp.kind === "unknown" || target.block.kind === "unknown") {
-    return uncertainCheck("enemy-defence-unknown", \`Enemy ${enemyId} HP or Block is unknown.\`);
+    return uncertainCheck("enemy-defence-unknown", `Enemy ${enemyId} HP or Block is unknown.`);
   }
 
   const next = cloneCombatState(state);
@@ -108,14 +108,14 @@ export function applyPower(
   amount: number
 ): SimulationCheck<CombatState> {
   if (!["STRENGTH_POWER", "WEAK_POWER", "VULNERABLE_POWER"].includes(powerId)) {
-    return unsupportedCheck("unsupported-power", \`Power ${powerId} has no verified stacking rule.\`);
+    return unsupportedCheck("unsupported-power", `Power ${powerId} has no verified stacking rule.`);
   }
   if (!Number.isInteger(amount) || amount <= 0) {
     return unsupportedCheck("invalid-power-amount", "Power application must be a positive integer.");
   }
   if (target.side === "enemy" && state.enemies.kind === "known" &&
       !state.enemies.value.some((enemy) => enemy.id === target.enemyId)) {
-    return unsupportedCheck("unknown-target", \`Enemy ${target.enemyId} is not present.\`);
+    return unsupportedCheck("unknown-target", `Enemy ${target.enemyId} is not present.`);
   }
 
   const next = cloneCombatState(state);
@@ -143,7 +143,7 @@ export function applyPower(
       return uncertainCheck("enemy-list-unknown", "Enemy list is not completely observed.");
     }
     const enemy = next.enemies.value.find((candidate) => candidate.id === target.enemyId);
-    if (!enemy) return unsupportedCheck("unknown-target", \`Enemy ${target.enemyId} is not present.\`);
+    if (!enemy) return unsupportedCheck("unknown-target", `Enemy ${target.enemyId} is not present.`);
     enemy.powers = knownValue(powers);
   }
   return knownCheck(next);
