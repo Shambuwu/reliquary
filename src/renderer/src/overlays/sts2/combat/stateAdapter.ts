@@ -52,7 +52,8 @@ function powerKnowledge(
         duration: power.id === "WEAK_POWER" || power.id === "VULNERABLE_POWER"
           ? knownValue(power.amount)
           : unknownValue("field-not-observed"),
-        skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick)
+        skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
+        durationDecrementHooksVerified: false
       }))
   );
 }
