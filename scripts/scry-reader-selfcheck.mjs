@@ -19,10 +19,11 @@ const ts = require('typescript');
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = dirname(here);
 
-const [readerSource, modelSource, scryObjectSource, watchlistSource] = await Promise.all([
+const [readerSource, modelSource, scryObjectSource, godotSource, watchlistSource] = await Promise.all([
   readFile(join(repo, 'src/main/scry/readers.ts'), 'utf8'),
   readFile(join(repo, 'src/main/scry/models.ts'), 'utf8'),
   readFile(join(repo, 'src/main/scry/scryObject.ts'), 'utf8'),
+  readFile(join(repo, 'src/main/scry/godot.ts'), 'utf8'),
   readFile(join(repo, 'src/renderer/src/overlays/sts2/WatchlistPanel.tsx'), 'utf8')
 ]);
 
@@ -30,7 +31,7 @@ if (readerSource.includes('room._visuals.CombatState.Enemies') ||
     modelSource.includes('get Enemies(): List<Creature>')) {
   throw new Error('Scry enemy reader still depends on the nonexistent CombatState.Enemies member.');
 }
-if (!readerSource.includes('room._visuals.CombatState._enemies') ||
+if (scryObjectSource.includes('this.obj.getFieldValue') || godotSource.includes('this.obj.getFieldValue')) {\n  throw new Error('Scry reader must not call getFieldValue(), which the native binding does not expose.');\n}\nif (!readerSource.includes('room._visuals.CombatState._enemies') ||
     !/get _enemies\(\): List<Creature>\s*\{\s*return new List\(this\.object\('_enemies'\), Creature\)/.test(modelSource) ||
     modelSource.includes("this.field('_enemies')")) {
   throw new Error('CombatState._enemies must be read through the supported Scry get()/object() path.');
