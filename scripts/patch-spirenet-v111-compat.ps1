@@ -96,9 +96,9 @@ Set-Content -Path $replayerPath -Value $replayer -NoNewline -Encoding utf8
 $mcrCommandsPath = Join-Path $HostRoot "SpireHost.Replay\McrCommands.cs"
 if (-not (Test-Path $mcrCommandsPath)) { throw "SpireNet McrCommands.cs is missing." }
 $mcrCommands = Get-Content -Raw -Path $mcrCommandsPath
-$oldModes = 'bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Dread || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Blitz;' + $newline +
+$oldModes = '            bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Dread || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Blitz;' + $newline +
             '            bool enough = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Blitz ? entries >= 3 : entries >= 5;'
-$newModes = 'bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard;' + $newline +
+$newModes = '            bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard;' + $newline +
             '            bool enough = entries >= 5;'
 $mcrCommands = Replace-ExactOnce $mcrCommands $oldModes $newModes "v0.111.1 GameMode enum differences"
 Set-Content -Path $mcrCommandsPath -Value $mcrCommands -NoNewline -Encoding utf8
