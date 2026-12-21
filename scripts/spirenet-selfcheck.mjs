@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.34', 'app version should be bumped for SpireNet v0.115.0 host vocabulary fingerprint handoff');
+assert.equal(pkg.version, '0.10.35', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -75,6 +75,10 @@ assert.ok(builder.includes('Copy-Item -Force $exportedVocab (Join-Path $outputVo
 assert.ok(builder.includes('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")'));
 assert.ok(builder.indexOf('Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")') < builder.indexOf('& $exe --boot'));
 assert.ok(builder.indexOf('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")') < builder.indexOf('& $exe --boot'));
+assert.ok(builder.includes('--out $obsReport'));
+assert.ok(builder.includes('$failedObsCases = @($obsResult.cases | Where-Object { -not $_.Ok })'));
+assert.ok(builder.includes('failed cases: {1}'));
+
 
 assert.ok(builder.includes('hostGameDir = (Join-Path $hostRoot "game")'));
 assert.ok(builder.includes('dotnetRoot = (Split-Path -Parent $DotnetExe)'));
