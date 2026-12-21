@@ -1,0 +1,79 @@
+/**
+ * Self-check for the independent combat model and Scry snapshot adapter.
+ *
+ * The repository uses standalone Node self-checks rather than a test runner.
+ * esbuild is already installed transitively with Vite, so this adds no test
+ * dependency or separate test configuration.
+ *
+ *   npm run combat:selfcheck
+ */
+
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = dirname(here);
+const outDir = await mkdtemp(join(tmpdir(), "combat-selfcheck-"));
+const entry = join(outDir, "entry.ts");
+const outFile = join(outDir, "combat-selfcheck.mjs");
+
+try {
+  let build;
+  try {
+    ({ build } = await import("esbuild"));
+  } catch {
+    console.error("esbuild not found. Run npm install first; Vite supplies this dependency.");
+    process.exitCode = 2;
+    process.exit();
+  }
+
+  const modelTest = join(
+    repo,
+    "src/renderer/src/overlays/sts2/combat/__tests__/model.test.ts"
+  ).replace(/\\/g, "/");
+  const adapterTest = join(
+    repo,
+    "src/renderer/src/overlays/sts2/combat/__tests__/stateAdapter.test.ts"
+  ).replace(/\\/g, "/");
+
+  await writeFile(
+    entry,
+    [
+      'export { runModelTests } from ' + JSON.stringify(modelTest),
+      'export { runStateAdapterTests } from ' + JSON.stringify(adapterTest),
+      ""
+    ].join("\n"),
+    "utf8"
+  );
+
+  await build({
+    entryPoints: [entry],
+    outfile: outFile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node20",
+    logLevel: "warning"
+  });
+
+  const tests = await import(pathToFileURL(outFile).href);
+  const cases = [
+    ["combat model and cloning", tests.runModelTests],
+    ["combat snapshot adapter and visibility", tests.runStateAdapterTests]
+  ];
+
+  let passed = 0;
+  for (const [label, run] of cases) {
+    run();
+    passed++;
+    console.log("  ok   " + label);
+  }
+  console.log("\n" + String(passed) + " combat self-check groups passed.");
+} catch (error) {
+  console.error(error && error.stack ? error.stack : error);
+  process.exitCode = 1;
+} finally {
+  await rm(outDir, { recursive: true, force: true });
+}

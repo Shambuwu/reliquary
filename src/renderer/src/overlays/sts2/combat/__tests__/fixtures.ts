@@ -1,0 +1,79 @@
+import type {
+  Sts2Card,
+  Sts2CardData,
+  Sts2EnemiesState,
+  Sts2PileState
+} from "@shared/types";
+
+function card(id: string, cost: number): Sts2Card {
+  return {
+    id,
+    upgradeLevel: 0,
+    enchantment: null,
+    affliction: null,
+    isPermanent: true,
+    hasBeenCycled: false,
+    cost,
+    defaultCost: cost,
+    costsX: false
+  };
+}
+
+export interface CombatSnapshotFixture {
+  piles: Sts2PileState;
+  enemies: Sts2EnemiesState;
+  cardData: Sts2CardData;
+}
+
+export function createCombatSnapshotFixture(): CombatSnapshotFixture {
+  return {
+    piles: {
+      // These identities are intentionally present in the transport fixture.
+      // The state adapter must not copy them into CombatState.
+      draw: [card("HIDDEN_DRAW_CARD_A", 1), card("HIDDEN_DRAW_CARD_B", 2)],
+      drawCount: 2,
+      hand: [card("STRIKE", 1)],
+      discard: [],
+      exhaust: [],
+      relics: ["BURNING_BLOOD"],
+      availability: {
+        draw: true,
+        hand: true,
+        discard: true,
+        exhaust: false,
+        relics: true
+      }
+    },
+    enemies: {
+      enemies: [
+        {
+          id: "enemy-1",
+          modelId: "CULTIST",
+          name: "Cultist",
+          currentHp: 20,
+          maxHp: 20,
+          block: 0,
+          powers: [],
+          intents: [{ type: "SingleAttackIntent", valueLabel: "6" }]
+        }
+      ],
+      player: {
+        energy: 3,
+        currentHp: 40,
+        maxHp: 50,
+        block: 2,
+        powers: []
+      },
+      isCombatInProgress: true,
+      currentSide: 1
+    },
+    cardData: {
+      STRIKE: {
+        name: "Strike",
+        type: "attack",
+        color: "ironclad",
+        rarity: "basic"
+      }
+    }
+  };
+}

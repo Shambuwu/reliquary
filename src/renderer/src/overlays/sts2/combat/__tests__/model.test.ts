@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { cloneCombatState } from "../clone";
+import { adaptCombatSnapshot } from "../stateAdapter";
+import { createCombatSnapshotFixture } from "./fixtures";
+import type { StateTransition, SearchProblem } from "../search/contracts";
+
+export function runModelTests(): void {
+  const fixture = createCombatSnapshotFixture();
+  const source = adaptCombatSnapshot(fixture);
+  const copy = cloneCombatState(source);
+
+  assert.notStrictEqual(copy, source);
+  assert.notStrictEqual(copy.player, source.player);
+  assert.notStrictEqual(copy.piles, source.piles);
+  assert.notStrictEqual(copy.piles.hand, source.piles.hand);
+
+  assert.equal(copy.player.powers.kind, "known");
+  assert.equal(source.player.powers.kind, "known");
+  if (copy.player.powers.kind === "known" && source.player.powers.kind === "known") {
+    assert.notStrictEqual(copy.player.powers.value, source.player.powers.value);
+    copy.player.powers.value.push({ id: "TEST_POWER", amount: 1 });
+    assert.equal(source.player.powers.value.length, 0);
+  }
+
+  assert.equal(copy.piles.hand.composition.kind, "known");
+  assert.equal(source.piles.hand.composition.kind, "known");
+  if (
+    copy.piles.hand.composition.kind === "known" &&
+    source.piles.hand.composition.kind === "known"
+  ) {
+    assert.notStrictEqual(copy.piles.hand.composition.value, source.piles.hand.composition.value);
+    copy.piles.hand.composition.value[0].upgradeLevel = 2;
+    assert.equal(source.piles.hand.composition.value[0].upgradeLevel, 0);
+  }
+
+  assert.equal(copy.enemies.kind, "known");
+  assert.equal(source.enemies.kind, "known");
+  if (copy.enemies.kind === "known" && source.enemies.kind === "known") {
+    assert.notStrictEqual(copy.enemies.value, source.enemies.value);
+    assert.notStrictEqual(copy.enemies.value[0], source.enemies.value[0]);
+    assert.notStrictEqual(copy.enemies.value[0].currentIntents, source.enemies.value[0].currentIntents);
+    copy.enemies.value[0].currentIntents.value[0].valueLabel = "1";
+    assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
+  }
+
+  const deterministic: StateTransition<number> = {
+    kind: "deterministic",
+    state: 4
+  };
+  const stochastic: StateTransition<number> = {
+    kind: "stochastic",
+    outcomes: [
+      { state: 2, probability: 0.25 },
+      { state: 5, probability: 0.75 }
+    ]
+  };
+  const problem: SearchProblem<number, string> = {
+    actions: () => ["advance"],
+    transition: (_state, _action) => deterministic,
+    evaluate: (state) => state
+  };
+
+  assert.equal(deterministic.kind, "deterministic");
+  assert.equal(stochastic.kind, "stochastic");
+  assert.equal(stochastic.outcomes.reduce((sum, outcome) => sum + outcome.probability, 0), 1);
+  assert.deepEqual(problem.actions(0), ["advance"]);
+  assert.equal(problem.evaluate(3), 3);
+}

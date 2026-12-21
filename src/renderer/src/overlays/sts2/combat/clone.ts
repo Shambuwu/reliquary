@@ -1,0 +1,83 @@
+import type {
+  CombatCardInstance,
+  CombatEnemy,
+  CombatPile,
+  CombatPlayer,
+  CombatState,
+  Knowledge
+} from "./model";
+
+function cloneKnowledge<T>(
+  source: Knowledge<T>,
+  cloneValue: (value: T) => T
+): Knowledge<T> {
+  return source.kind === "known"
+    ? { kind: "known", value: cloneValue(source.value) }
+    : { kind: "unknown", reason: source.reason };
+}
+
+function cloneCard(card: CombatCardInstance): CombatCardInstance {
+  return {
+    ...card,
+    currentCost: cloneKnowledge(card.currentCost, (value) => value),
+    defaultCost: cloneKnowledge(card.defaultCost, (value) => value),
+    enchantment: cloneKnowledge(card.enchantment, (value) => value),
+    affliction: cloneKnowledge(card.affliction, (value) => value),
+    cardType: cloneKnowledge(card.cardType, (value) => value)
+  };
+}
+
+function clonePile(pile: CombatPile): CombatPile {
+  return {
+    composition: cloneKnowledge(pile.composition, (cards) => cards.map(cloneCard)),
+    count: cloneKnowledge(pile.count, (count) => count)
+  };
+}
+
+function clonePlayer(player: CombatPlayer): CombatPlayer {
+  return {
+    hp: cloneKnowledge(player.hp, (value) => value),
+    maxHp: cloneKnowledge(player.maxHp, (value) => value),
+    block: cloneKnowledge(player.block, (value) => value),
+    energy: cloneKnowledge(player.energy, (value) => value),
+    stars: cloneKnowledge(player.stars, (value) => value),
+    powers: cloneKnowledge(player.powers, (powers) => powers.map((power) => ({ ...power }))),
+    relics: cloneKnowledge(player.relics, (relics) => [...relics]),
+    potions: cloneKnowledge(player.potions, (potions) => potions.map((potion) => ({ ...potion })))
+  };
+}
+
+function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
+  return {
+    ...enemy,
+    modelId: cloneKnowledge(enemy.modelId, (value) => value),
+    name: cloneKnowledge(enemy.name, (value) => value),
+    hp: cloneKnowledge(enemy.hp, (value) => value),
+    maxHp: cloneKnowledge(enemy.maxHp, (value) => value),
+    block: cloneKnowledge(enemy.block, (value) => value),
+    powers: cloneKnowledge(enemy.powers, (powers) => powers.map((power) => ({ ...power }))),
+    currentIntents: cloneKnowledge(enemy.currentIntents, (intents) =>
+      intents.map((intent) => ({ ...intent }))
+    )
+  };
+}
+
+/**
+ * Returns a fully independent plain-data copy. Mutating nested arrays or
+ * records on the returned state cannot mutate the source state.
+ */
+export function cloneCombatState(state: CombatState): CombatState {
+  return {
+    schemaVersion: 1,
+    combatActive: cloneKnowledge(state.combatActive, (value) => value),
+    turnPhase: cloneKnowledge(state.turnPhase, (value) => value),
+    player: clonePlayer(state.player),
+    enemies: cloneKnowledge(state.enemies, (enemies) => enemies.map(cloneEnemy)),
+    piles: {
+      draw: clonePile(state.piles.draw),
+      hand: clonePile(state.piles.hand),
+      discard: clonePile(state.piles.discard),
+      exhaust: clonePile(state.piles.exhaust)
+    }
+  };
+}
