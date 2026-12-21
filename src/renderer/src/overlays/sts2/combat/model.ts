@@ -142,6 +142,8 @@ export interface CombatAttackIntent {
   complete: boolean;
   /** False until the enemy's MoveState action has also been source-verified. */
   moveExecutionVerified: boolean;
+  /** False until post-ModifyDamage hooks in CreatureCmd.Damage are accounted for. */
+  postDamageHooksVerified: boolean;
 }
 
 export interface CombatIntent {
