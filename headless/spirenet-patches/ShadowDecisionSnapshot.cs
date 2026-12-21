@@ -98,6 +98,18 @@ internal static class ShadowDecisionSnapshot
         {
             potions.Add(potion?.Id.Entry);
         }
+        JsonArray relics = new JsonArray();
+        foreach (RelicModel relic in player.Relics)
+        {
+            relics.Add(new JsonObject
+            {
+                ["id"] = relic.Id.Entry,
+                ["status"] = (int)relic.Status,
+                ["stack_count"] = relic.StackCount,
+                ["is_wax"] = relic.IsWax,
+                ["is_melted"] = relic.IsMelted
+            });
+        }
 
         return new JsonObject
         {
@@ -128,7 +140,8 @@ internal static class ShadowDecisionSnapshot
                     ["play"] = play,
                     ["exhaust"] = exhaust
                 },
-                ["potions"] = potions
+                ["potions"] = potions,
+                ["relics"] = relics
             }
         };
     }
