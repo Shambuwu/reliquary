@@ -635,12 +635,20 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   // than assuming Godot child order is game execution order.
   const orderedEnemies = room._visuals.CombatState.Enemies
   const enemyListVersion = orderedEnemies.version
-  const enemyCount = orderedEnemies.number('_size')
-  if (enemyCount === null || !Number.isInteger(enemyCount) || enemyCount < 0) {
-    return null
+  const rawEnemyCount = orderedEnemies.number('_size')
+  const enemyCount = rawEnemyCount !== null && Number.isInteger(rawEnemyCount) && rawEnemyCount >= 0
+    ? rawEnemyCount
+    : 0
+  if (rawEnemyCount === null || !Number.isInteger(rawEnemyCount) || rawEnemyCount < 0) {
+    enemiesComplete = false
   }
-  const enemyItems = orderedEnemies.items
-  for (let index = 0; index < enemyCount; index++) {
+  let enemyItems: { at: (index: number) => Creature } | null = null
+  try {
+    enemyItems = orderedEnemies.items
+  } catch {
+    enemiesComplete = false
+  }
+  for (let index = 0; enemyItems && index < enemyCount; index++) {
     const entity = enemyItems.at(index)
     if (!entity) {
       enemiesComplete = false
