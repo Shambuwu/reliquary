@@ -91,6 +91,28 @@ export function runSimulatorTests(): void {
     assert.deepEqual(multiHit.state.player.block, { kind: "known", value: 0 });
   }
 
+  const modifiedDamageState = withVerifiedEnemyAttacks({
+    ...enemyPhase,
+    player: {
+      ...enemyPhase.player,
+      block: knownValue(2),
+      powers: knownValue([{
+        id: "VULNERABLE_POWER", amount: 2,
+        duration: knownValue(2),
+        skipNextDurationTick: knownValue(true)
+      }])
+    }
+  }, [{ damage: 9, hits: 1 }]);
+  const noDoubleApply = resolveCurrentEnemyTurn(modifiedDamageState);
+  assert.equal(noDoubleApply.kind, "deterministic");
+  if (noDoubleApply.kind === "deterministic") {
+    // 9 is already hook-modified. The simulator consumes 2 Block and loses 7 HP,
+    // rather than applying Vulnerable a second time.
+    assert.deepEqual(noDoubleApply.state.player.hp, knownValue(33));
+    assert.deepEqual(noDoubleApply.state.player.block, knownValue(0));
+  }
+  assert.deepEqual(enemyPhase.player.hp, knownValue(40));
+
   const endTurn = simulateCombatAction(state, { kind: "end-turn" });
   assert.equal(endTurn.kind, "uncertain");
   assert.equal("state" in endTurn, false);
@@ -113,6 +135,18 @@ export function runSimulatorTests(): void {
     })
   });
   assert.equal("kind" in incompleteStructured && incompleteStructured.kind, "uncertain");
+
+  const unknownHitCount = parseDisplayedAttackIntent({
+    type: "MultiAttackIntent", valueLabel: "4x3",
+    attack: knownValue({
+      damagePerHit: knownValue(4),
+      hitCount: unknownValue("field-not-observed"),
+      damageAlreadyModified: knownValue(true),
+      complete: false,
+      moveExecutionVerified: false
+    })
+  });
+  assert.equal("kind" in unknownHitCount && unknownHitCount.kind, "uncertain");
 
   const structuredSingle = parseDisplayedAttackIntent({
     type: "SingleAttackIntent", valueLabel: "6",
@@ -146,20 +180,26 @@ export function runSimulatorTests(): void {
     const ordered = resolveCurrentEnemyTurn(twoEnemyState);
     assert.equal(ordered.kind, "deterministic");
     if (ordered.kind === "deterministic") {
-      assert.deepEqual(ordered.events.filter((event) => event.type === "damage-dealt").map((event) => event.amount), [3, 5]);
+      assert.deepEqual(
+        ordered.events.filter((event) => event.type === "damage-dealt").map((event) => "amount" in event ? event.amount : null),
+        [3, 5]
+      );
     }
 
     const enemyKilledBeforeAction: CombatState = {
       ...twoEnemyState,
       enemies: knownValue([
-        { ...twoEnemyState.enemies.value[0], hp: knownValue(0) },
-        twoEnemyState.enemies.value[1]
+        { ...state.enemies.value[0], hp: knownValue(0) },
+        { ...state.enemies.value[0], id: "enemy-2" }
       ])
     };
     const afterKill = resolveCurrentEnemyTurn(enemyKilledBeforeAction);
     assert.equal(afterKill.kind, "deterministic");
     if (afterKill.kind === "deterministic") {
-      assert.deepEqual(afterKill.events.filter((event) => event.type === "damage-dealt").map((event) => event.amount), [5]);
+      assert.deepEqual(
+        afterKill.events.filter((event) => event.type === "damage-dealt").map((event) => "amount" in event ? event.amount : null),
+        [5]
+      );
     }
 
     const endsBetweenEnemies: CombatState = {
