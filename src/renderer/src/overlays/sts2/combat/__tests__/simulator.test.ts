@@ -25,7 +25,8 @@ function withVerifiedEnemyAttacks(
             hitCount: knownValue(attack.hits),
             damageAlreadyModified: knownValue(true),
             complete: true,
-            moveExecutionVerified: true
+            moveExecutionVerified: true,
+            postDamageHooksVerified: true
           })
         }])
       };
@@ -131,7 +132,8 @@ export function runSimulatorTests(): void {
       hitCount: knownValue(3),
       damageAlreadyModified: knownValue(true),
       complete: false,
-      moveExecutionVerified: false
+      moveExecutionVerified: false,
+          postDamageHooksVerified: false
     })
   });
   assert.equal("kind" in incompleteStructured && incompleteStructured.kind, "uncertain");
@@ -143,7 +145,8 @@ export function runSimulatorTests(): void {
       hitCount: unknownValue("field-not-observed"),
       damageAlreadyModified: knownValue(true),
       complete: false,
-      moveExecutionVerified: false
+      moveExecutionVerified: false,
+          postDamageHooksVerified: false
     })
   });
   assert.equal("kind" in unknownHitCount && unknownHitCount.kind, "uncertain");
@@ -155,7 +158,8 @@ export function runSimulatorTests(): void {
       hitCount: knownValue(1),
       damageAlreadyModified: knownValue(true),
       complete: true,
-      moveExecutionVerified: true
+      moveExecutionVerified: true,
+            postDamageHooksVerified: true
     })
   });
   assert.deepEqual(structuredSingle, { damagePerHit: 6, hitCount: 1 });
