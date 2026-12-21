@@ -41,6 +41,31 @@ if (-not $catalogExport.Contains("GetWithModifiers(CostModifiers.None)") -or
 }
 
 Copy-Item -Recurse -Force $sourceHost $hostRoot
+
+# Adapt the actual v1.1 host source to the pinned v0.115.0 release before
+# applying Reliquary's exact-replay extension.
+$gameCompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat.ps1"
+& $gameCompatPatch -HostRoot $hostRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.115.0 compatibility patch failed." }
+
+$assemblies = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Core\Boot\GameAssemblies.cs")
+if (-not $assemblies.Contains('PinnedSts2Sha256 = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"') -or
+    -not $assemblies.Contains('PinnedVersion = "v0.115.0"') -or
+    -not $assemblies.Contains('PinnedCommit = "5b7e59a8"')) {
+    throw "Patched SpireNet GameAssemblies does not pin the expected v0.115.0 binary."
+}
+$melody = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Obs\Encoding\ObsEncoder.Combat.cs")
+if ($melody.Contains("MelodyCmd.PlayedThisTurn") -or
+    -not $melody.Contains("MelodyCmd.Walk(p, null).Held")) {
+    throw "SpireNet still uses the removed v0.115.0 MelodyCmd API."
+}
+$replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
+if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
+    -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
+    $replayer.Contains('v0.113.0/16ac0fe3')) {
+    throw "SpireNet replay preflight is not pinned to STS2 v0.115.0."
+}
+
 $patcher = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
 & $patcher -HostRoot $hostRoot -PatchRoot $patchRoot
@@ -63,6 +88,8 @@ foreach ($needle in $requiredSession) {
 $requiredShadow = @(
     'bool exactReplay = ReadBool(req, "exact_replay", false);',
     'JsonArray? replayEvents = req["replay_events"] as JsonArray;',
+    'req["game_version"]?.GetValue<string>() != "v0.115.0"',
+    'req["game_commit"]?.GetValue<string>() != "5b7e59a8"',
     'ShadowReplayMapping.NextRelevantEvent',
     'ShadowLiveStateMatcher.Compare',
     'ShadowDecisionSnapshot.Capture',
@@ -121,4 +148,4 @@ foreach ($needle in @(
     }
 }
 
-Write-Host "OK: SpireNet v1.1 exact-source patch compatibility checks passed."
+Write-Host "OK: SpireNet v1.1 source adapter, STS2 v0.115.0 profile and Reliquary exact-replay patches passed."
