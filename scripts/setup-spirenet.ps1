@@ -45,8 +45,8 @@ if (-not $hasSdk9) {
     $installer = Join-Path $ToolDir 'dotnet-install.ps1'
     Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer -UseBasicParsing
     & $installer -Channel '9.0' -InstallDir $dotnetRoot -NoPath
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $dotnetExe)) {
-        throw '.NET 9 SDK installation did not complete successfully.'
+    if (-not (Test-Path -LiteralPath $dotnetExe)) {
+        throw '.NET 9 SDK installation did not produce dotnet.exe.'
     }
 }
 $env:DOTNET_ROOT = $dotnetRoot
