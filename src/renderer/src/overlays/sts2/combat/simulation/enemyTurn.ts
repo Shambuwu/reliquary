@@ -49,7 +49,7 @@ export function parseDisplayedAttackIntent(intent: CombatIntent): ParsedEnemyAtt
 }
 
 function powerCheck(powers: CombatEnemy["powers"], enemyId: string): SimulationResult | null {
-  if (powers.kind === "unknown") return uncertainResult([{ code: "enemy-powers-unknown", message: "Enemy " + enemyId + " powers are not fully observed." }]);
+  if (powers.kind !== "known") return uncertainResult([{ code: "enemy-powers-unknown", message: "Enemy " + enemyId + " powers are not fully observed." }]);
   const unsupported = powers.value.filter((power) => !SUPPORTED_POWER_IDS.has(power.id));
   return unsupported.length > 0
     ? unsupportedResult([{ code: "unsupported-enemy-power", message: "Enemy " + enemyId + " has unmodeled power(s): " + unsupported.map((power) => power.id).join(", ") }])
