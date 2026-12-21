@@ -161,6 +161,18 @@ export function runStateAdapterTests(): void {
     kind: "known", value: 1
   });
 
+  const missingCardIdentityFixture = createCombatSnapshotFixture();
+  missingCardIdentityFixture.piles.draw[0].instanceId = undefined;
+  const missingCardIdentity = adaptCombatSnapshot(missingCardIdentityFixture);
+  assert.deepEqual(missingCardIdentity.piles.draw.knownCards[0].instanceId, {
+    kind: "unknown", reason: "field-not-observed"
+  });
+
+  const missingEnemyIdentityFixture = createCombatSnapshotFixture();
+  missingEnemyIdentityFixture.enemies.enemies[0].id = null;
+  const missingEnemyIdentity = adaptCombatSnapshot(missingEnemyIdentityFixture);
+  assert.deepEqual(missingEnemyIdentity.enemies, { kind: "unknown", reason: "incomplete-data" });
+
   const unknownCostFixture = createCombatSnapshotFixture();
   unknownCostFixture.piles.hand[0].costsX = null;
   const unknownCostState = adaptCombatSnapshot(unknownCostFixture);
