@@ -93,6 +93,7 @@ export function runHeadlessStateTests(): void {
   assert(full.state.enemies[0]?.model_id === 'SLIME', 'Enemy identity must be preserved.')
   assert(full.state.piles.draw.map(c => c.id).join(',') === 'DEFEND,STRIKE', 'Draw-pile order must be preserved.')
   assert(full.state.piles.hand.map(c => c.id).join(',') === 'BASH,STRIKE', 'Hand order must be preserved.')
+  assert(full.state.piles.hand[0]?.current_cost === 1, 'Current card cost must be preserved.')
   assert(full.state.potion_slots[0] === 'FIRE_POTION', 'Potion slot order must be preserved.')
 
   const partial = snapshot()
@@ -104,6 +105,11 @@ export function runHeadlessStateTests(): void {
   torn.pile!.hand[0]!.enchantmentAmount = null
   const rejectedCard = buildHeadlessLiveState(torn)
   assert(!rejectedCard.ok && rejectedCard.reason.includes('card pile'), 'Unreadable card modifiers must be rejected.')
+
+  const unknownCost = snapshot()
+  unknownCost.pile!.hand[0]!.cost = null
+  const rejectedCost = buildHeadlessLiveState(unknownCost)
+  assert(!rejectedCost.ok && rejectedCost.reason.includes('card pile'), 'Unreadable current card cost must be rejected.')
 
   const failed = snapshot()
   failed.readFailures = { enemies: true }
