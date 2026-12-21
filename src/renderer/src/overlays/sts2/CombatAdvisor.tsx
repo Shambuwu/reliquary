@@ -170,7 +170,7 @@ export function CombatAdvisor({
               {headlessState?.recommendation ? (
                 <>
                   <EngineStatusDetail>
-                    **Recommended next action:** {headlessState.recommendation.label}
+                    <strong>Recommended next action:</strong> {headlessState.recommendation.label}
                   </EngineStatusDetail>
                   {headlessState.recommendation.sequence.length > 1 ? (
                     <EngineStatusDetail>
@@ -219,12 +219,12 @@ export function CombatAdvisor({
             </StateValue>
           </StateGrid>
 
-          {plan ? (
+          {plan && !headlessState?.recommendation ? (
             <>
               <SectionHeading>
-                <span>RECOMMENDED SEQUENCE</span>
-                <Coverage $partial={plan.coverage === 'partial'}>
-                  {plan.coverage === 'complete' ? 'INPUTS COVERED' : 'LIMITED MODEL'}
+                <span>LIMITED RULE-BASED ESTIMATE</span>
+                <Coverage $partial={true}>
+                  LIMITED MODEL
                 </Coverage>
               </SectionHeading>
               {plan.actions.map((action, index) => (
