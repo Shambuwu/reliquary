@@ -153,7 +153,7 @@ export function planCombat(
     }
 
     const rawCost = card.cost ?? card.defaultCost
-    if ((!card.costsX && rawCost == null) || (rawCost != null && (!Number.isFinite(rawCost) || rawCost < 0))) {
+    if (!card.costsX && (rawCost == null || !Number.isFinite(rawCost) || rawCost < 0)) {
       unsupportedCardCount++
       return
     }
@@ -428,7 +428,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
             enemy.powers,
             {
               ...effect.status,
-              amount: effect.status.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+              amount: (effect.amountPerEnergy ? energySpent : effect.status.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
             }
           )
           descriptionParts.push('apply ' + effect.status.id + ' to ' + enemy.name)
