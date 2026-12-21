@@ -282,6 +282,42 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'damage', amount: 5, upgradeAmount: 3, hitsPerEnergy: true, target: 'allEnemies' }]
   },
+  DRAMATIC_ENTRANCE: {
+    cardId: 'DRAMATIC_ENTRANCE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 11, upgradeAmount: 4, target: 'allEnemies' }]
+  },
+  FEAR: {
+    cardId: 'FEAR',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 7, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'VULNERABLE_POWER', amount: 1, damageReceivedMultiplier: 1.5 }, upgradeAmount: 1 }
+    ]
+  },
+  MASTER_OF_STRATEGY: {
+    cardId: 'MASTER_OF_STRATEGY',
+    supported: true,
+    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }]
+  },
+  PREPARED: {
+    cardId: 'PREPARED',
+    supported: true,
+    effects: [{ type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' }],
+    limitations: ['Requires discarding the same number of cards after drawing; the selected discard and its side effects are not simulated.']
+  },
+  RAGE: {
+    cardId: 'RAGE',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'RAGE_POWER', amount: 3, blockPerAttackCard: 1 }, upgradeAmount: 2 }],
+    explanation: 'Gain Block whenever you play an Attack this turn.'
+  },
+  TURBO: {
+    cardId: 'TURBO',
+    supported: true,
+    effects: [{ type: 'gainEnergy', amount: 2, upgradeAmount: 1, target: 'player' }],
+    limitations: ['Creates a Void curse in the discard pile; the eventual draw/exhaust consequence is not simulated.']
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
@@ -511,6 +547,10 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   AFTERIMAGE_POWER: {
     id: 'AFTERIMAGE_POWER',
     blockPerCardPlayed: 1
+  },
+  RAGE_POWER: {
+    id: 'RAGE_POWER',
+    blockPerAttackCard: 1
   }
 }
 
