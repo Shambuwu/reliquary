@@ -20,6 +20,7 @@ import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
 import {
   readEnemiesState,
+  readCombatReplay,
   readGameVersion,
   readHoverTips,
   readNGameState,
