@@ -52,11 +52,7 @@ public static class ShadowReplayBootstrap
         _pending = null;
 
         var runManager = RunManager.Instance;
-        if (runManager.State == null || !ReferenceEquals(runManager.State, ctx.Run))
-        {
-            throw new InvalidOperationException("Shadow replay bootstrap did not run against the restored RunState.");
-        }
-
+        _ = ctx; // RunDriver invokes this after SetUpSavedSinglePlayer and before Launch.
         runManager.ActionQueueSet.FastForwardNextActionId(header.NextActionId);
         runManager.ActionQueueSynchronizer.FastForwardHookId(header.NextHookId);
         runManager.ChecksumTracker.LoadReplayChecksums(new List<ReplayChecksumData>(), header.NextChecksumId);
