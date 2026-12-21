@@ -397,7 +397,7 @@ $phaseCReplacement = @'
                 {
                     StopAtDecision(ctx, decision);
                 }
-                return NextBranchAction(decision);
+                return NextBranchAction(ctx, decision);
             }
 
             // Existing SpireNet rollout modes remain unchanged.
