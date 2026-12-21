@@ -149,16 +149,26 @@ export interface Sts2PileState {
 
 /** One enemy intent (attack/defend/buff/etc). */
 export interface Sts2Intent {
-  /** Fully-qualified node type, e.g. "…SingleAttackIntent". */
+  /** Fully-qualified runtime intent model class. */
   type: string
-  /** Raw label from the game, e.g. "12" or "6x3". */
+  /** Rendered game label retained for diagnostics only, never parsed as mechanics. */
   valueLabel: string
+  /** Runtime Repeats getter for attack intents. Null when not safely readable. */
+  hitCount?: number | null
+  /** Not currently readable without invoking the game's hook-aware method. */
+  damagePerHit?: number | null
+  /** GetSingleDamage applies Hook.ModifyDamage before returning its value. */
+  damageAlreadyModified?: boolean | null
+  /** False until every required structured attack field is read and validated. */
+  attackDataComplete?: boolean
 }
 
 /** A power observed on a player or enemy. Mechanical effects are resolved only by verified rules. */
 export interface Sts2CombatPower {
   id: string
   amount: number
+  /** Public PowerModel property; null means the reader could not observe it. */
+  skipNextDurationTick?: boolean | null
 }
 
 /** Verified mechanical interpretation of a power or a card-applied status. */
