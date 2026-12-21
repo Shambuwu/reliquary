@@ -23,7 +23,7 @@ export type CombatEffect =
   | { type: 'discard'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; preventHitCount?: number; hitsFromHandAndExhaust?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; hitsFromHandAndExhaust?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -48,7 +48,6 @@ export interface CombatPowerRule {
   shivDamageBonusPerStack?: number
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
-  preventDamageHitCount?: number
   blockPerCardPlayed?: number
   blockPerAttackCard?: number
   preventsDraw?: boolean
