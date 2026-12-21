@@ -9,14 +9,14 @@ import type {
 } from '@shared/types'
 
 export type CombatEffect =
-  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
+  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; amountPerEnergy?: boolean; hitsPerEnergy?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
   | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -115,6 +115,7 @@ interface CandidateCard {
   rule: CombatCardRule
   name: string
   cost: number
+  costsX?: boolean
   /** Original hand-card index that must be played before this generated card exists. */
   generatedBy?: number
 }
@@ -146,13 +147,13 @@ export function planCombat(
 
   input.hand.forEach((card, index) => {
     const rule = input.rules[card.id]
-    if (!rule || !rule.supported || rule.effects.length === 0 || card.costsX || card.enchantment != null || card.affliction != null) {
+    if (!rule || !rule.supported || rule.effects.length === 0 || card.enchantment != null || card.affliction != null) {
       unsupportedCardCount++
       return
     }
 
     const rawCost = card.cost ?? card.defaultCost
-    if (rawCost == null || !Number.isFinite(rawCost) || rawCost < 0) {
+    if ((!card.costsX && rawCost == null) || (rawCost != null && (!Number.isFinite(rawCost) || rawCost < 0))) {
       unsupportedCardCount++
       return
     }
@@ -162,7 +163,8 @@ export function planCombat(
       card,
       rule,
       name: input.cardData?.[card.id]?.name ?? card.id,
-      cost: rawCost
+      cost: rawCost ?? 0,
+      costsX: card.costsX
     })
   })
 
@@ -236,11 +238,12 @@ export function planCombat(
       // Do not continue a sequence after retaliation has already killed the player.
       if (node.player.hp != null && node.player.hp <= 0) continue
       for (const candidate of candidates) {
-        if (
-          node.used.includes(candidate.index) ||
-          (candidate.generatedBy != null && !node.used.includes(candidate.generatedBy)) ||
-          candidate.cost > node.player.energy
-        ) continue
+        if (node.used.includes(candidate.index) || (candidate.generatedBy != null && !node.used.includes(candidate.generatedBy))) continue
+        const spendOptions = candidate.costsX
+          ? Array.from({ length: Math.floor(node.player.energy) }, (_, index) => index + 1)
+          : [candidate.cost]
+        for (const energySpent of spendOptions) {
+          if (energySpent > node.player.energy) continue
 
         const selectedTargetEffects = candidate.rule.effects.some(
           (effect) =>
@@ -252,7 +255,7 @@ export function planCombat(
           : [null]
 
         for (const targetId of targets) {
-          const next = applyCard(node, candidate, targetId)
+          const next = applyCard(node, candidate, targetId, energySpent)
           if (!next) continue
           const score = scoreNode(next, input.enemies, input.player, input.powerRules)
           expanded.push({ node: next, score })
@@ -264,6 +267,7 @@ export function planCombat(
             best = next
             bestScore = score
           }
+        }
         }
       }
     }
@@ -349,9 +353,9 @@ function resolvePowers(
   })
 }
 
-function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | null): SimNode {
+function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | null, energySpent: number): SimNode {
   const next = cloneNode(node)
-  next.player.energy -= candidate.cost
+  next.player.energy -= energySpent
   next.used.push(candidate.index)
 
   const descriptionParts: string[] = []
@@ -364,9 +368,10 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       for (const enemy of targets) {
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
-          : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
+          : (effect.amountPerEnergy ? effect.amount * energySpent : effect.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
+        const hits = effect.hitsPerEnergy ? energySpent : effect.hits ?? 1
         const hpBefore = enemy.hp
-        const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1, candidate.card.id)
+        const dealt = damageEnemy(next, enemy, effectAmount, hits, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
         if (hpBefore > 0 && enemy.hp <= 0 && effect.gainEnergyOnKill) {
           next.player.energy += effect.gainEnergyOnKill
@@ -408,7 +413,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
           next.player.powers,
           {
             ...effect.status,
-            amount: effect.status.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+            amount: (effect.amountPerEnergy ? energySpent : effect.status.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
           }
         )
         descriptionParts.push('apply ' + effect.status.id + ' to player')
@@ -452,7 +457,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     cardName: candidate.name,
     targetId,
     targetName: targetId ? next.enemies.find((enemy) => enemy.id === targetId)?.name ?? null : null,
-    energyCost: candidate.cost,
+    energyCost: energySpent,
     explanation
   })
   return next
