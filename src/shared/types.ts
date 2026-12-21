@@ -648,6 +648,17 @@ export interface DiagnosticsState {
   scenario: StubScenario
   /** Spire Codex advisor snapshot status (null until first prime attempt). */
   codex?: CodexStatus | null
+  /** Readiness of the live game-authored combat replay and matching save checkpoint. */
+  combatReplay?: {
+    status: Sts2CombatReplayState['status']
+    headerComplete: boolean
+    eventsComplete: boolean
+    complete: boolean
+    eventCount: number
+    decodedEvents: number
+    checkpointStatus: string | null
+    checkpointDiag: string | null
+  } | null
 }
 
 /** Status of the primed Spire Codex snapshot, surfaced on the dashboard. */
