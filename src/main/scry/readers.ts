@@ -527,17 +527,33 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     creature: any
   ): { powers: RawCombatPower[] | null; complete: boolean } => {
     try {
-      const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
-        id: power.Id.Entry,
-        amount: power.Amount,
-        skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
-      }))
-      // Preserve the filtered powers array used by the existing advisor while
-      // recording whether the new engine may treat the list as complete.
-      return {
-        powers: powers.filter((power) => !!power.id && Number.isFinite(power.amount)),
-        complete: powers.every((power) => !!power.id && Number.isFinite(power.amount))
+      const list = creature._powers
+      const powers: RawCombatPower[] = []
+      let complete = true
+      for (let index = 0; index < list.length; index++) {
+        try {
+          const power = list.at(index)
+          if (!power) {
+            complete = false
+            break
+          }
+          const id = power.Id.Entry
+          const amount = power.Amount
+          if (!id || !Number.isFinite(amount)) {
+            complete = false
+            break
+          }
+          powers.push({
+            id,
+            amount,
+            skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
+          })
+        } catch {
+          complete = false
+          break
+        }
       }
+      return { powers, complete }
     } catch {
       return { powers: null, complete: false }
     }
