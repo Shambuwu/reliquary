@@ -115,14 +115,14 @@ export type Sts2CardData = Record<string, Sts2CardInfo>
 export interface Sts2PileAvailability {
   counts: {
     draw: boolean
-    play: boolean
+    play?: boolean
     hand: boolean
     discard: boolean
     exhaust: boolean
   }
   compositions: {
-    draw: boolean
-    play: boolean
+    draw?: boolean
+    play?: boolean
     hand: boolean
     discard: boolean
     exhaust: boolean
