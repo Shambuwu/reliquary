@@ -67,6 +67,13 @@ if (!/get Status\(\): number \{\r?\n\s*return this\.number\('_status'\) as numbe
   throw new Error('Scry RelicModel.Status reader must use the private _status backing field.');
 }
 
+if (!/get IsWax\(\): boolean \{\r?\n\s*return this\.boolean\('_isWax'\) as boolean/.test(relicModelSource) ||
+    !/get IsMelted\(\): boolean \{\r?\n\s*return this\.boolean\('_isMelted'\) as boolean/.test(relicModelSource) ||
+    relicModelSource.includes("this.boolean('IsWax')") ||
+    relicModelSource.includes("this.boolean('IsMelted')")) {
+  throw new Error('Scry RelicModel wax and melted readers must use _isWax and _isMelted backing fields.');
+}
+
 if (!readerSource.includes('combat inventory incomplete:') ||
     !readerSource.includes('Player.Relics list access:') ||
     !readerSource.includes('Player.PotionSlots list access:') ||
