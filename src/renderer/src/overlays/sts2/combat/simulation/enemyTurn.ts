@@ -22,7 +22,7 @@ export function parseDisplayedAttackIntent(intent: CombatIntent): ParsedEnemyAtt
   }
 
   const attack = intent.attack.value;
-  if (!attack.complete || !attack.moveExecutionVerified) {
+  if (!attack.complete || !attack.moveExecutionVerified || !attack.postDamageHooksVerified) {
     return uncertainResult([{
       code: "enemy-move-execution-unverified",
       message: "An intent preview does not establish the behavior of the enemy MoveState action."
