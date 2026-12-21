@@ -234,12 +234,17 @@ export class Player extends ScryObject {
     const value = this.object('Deck', true)
     return value ? new CardPile(value) : null
   }
-  /** Owned relics for the live run, used as context for synergy recommendations. */
+  /**
+   * Owned relics. Scry's native get() reads instance members, but cannot resolve
+   * these public IReadOnlyList properties on the game Player type. Read the
+   * underlying .NET List backing field directly instead.
+   */
   get Relics(): List<RelicModel> {
-    return new List(this.object('Relics'), RelicModel)
+    return new List(this.object('_relics'), RelicModel)
   }
+  /** PotionSlots is exposed as IReadOnlyList by the game; read its backing List. */
   get PotionSlots(): List<PotionModel> {
-    return new List(this.object('PotionSlots'), PotionModel)
+    return new List(this.object('_potionSlots'), PotionModel)
   }
 }
 
