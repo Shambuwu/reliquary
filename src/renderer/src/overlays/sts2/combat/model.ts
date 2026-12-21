@@ -67,6 +67,8 @@ export interface CombatCardInstance {
   cardId: string;
   upgradeLevel: number;
   currentCost: Knowledge<number>;
+  /** Local cost observation excluding global combat cost hooks. */
+  localCost: Knowledge<number>;
   defaultCost: Knowledge<number>;
   costsX: Knowledge<boolean>;
   enchantment: Knowledge<string | null>;
