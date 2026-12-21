@@ -9,9 +9,10 @@ import type {
 } from '@shared/types'
 
 export type CombatEffect =
-  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; target: 'selectedEnemy' | 'allEnemies' }
+  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; target: 'selectedEnemy' | 'allEnemies' }
   | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
@@ -20,6 +21,8 @@ export interface CombatCardRule {
   supported: boolean
   effects: CombatEffect[]
   explanation?: string
+  /** A known secondary mechanic omitted from this turn-level model. */
+  limitations?: string[]
 }
 
 /** A power is interpreted only after its id and behavior have been verified. */
@@ -30,6 +33,9 @@ export interface CombatPowerRule {
   flatDamageReductionPerStack?: number
   retaliationDamagePerHit?: number
   damageDealtBonusPerStack?: number
+  blockBonusPerStack?: number
+  poisonDamagePerStack?: number
+  blockPerCardPlayed?: number
 }
 
 export interface CombatPlanInput {
@@ -39,6 +45,8 @@ export interface CombatPlanInput {
   enemies: Sts2Enemy[]
   rules: Readonly<Record<string, CombatCardRule>>
   powerRules: Readonly<Record<string, CombatPowerRule>>
+  /** Number of cards remaining in the live draw pile. Draws are valued, but drawn cards are not sequenced yet. */
+  drawPileCount?: number
 }
 
 export interface CombatPlanAction {
@@ -58,6 +66,7 @@ export interface CombatPlanResult {
   expectedIncomingDamage: number
   expectedDamageToPlayer: number
   energyRemaining: number
+  cardsDrawn: number
   killedEnemyIds: string[]
   unsupportedCardCount: number
   coverageWarnings: string[]
@@ -90,6 +99,8 @@ interface SimNode {
   actions: CombatPlanAction[]
   damageToEnemies: number
   blockGained: number
+  cardsDrawn: number
+  drawPileRemaining: number
 }
 
 interface CandidateCard {
@@ -161,7 +172,9 @@ export function planCombat(
     used: [],
     actions: [],
     damageToEnemies: 0,
-    blockGained: 0
+    blockGained: 0,
+    cardsDrawn: 0,
+    drawPileRemaining: Math.max(0, Math.floor(input.drawPileCount ?? 0))
   }
 
   let best = initial
@@ -239,6 +252,7 @@ export function planCombat(
     expectedIncomingDamage: round(incoming.damage),
     expectedDamageToPlayer: round(expectedDamageToPlayer),
     energyRemaining: round(best.player.energy),
+    cardsDrawn: best.cardsDrawn,
     killedEnemyIds,
     unsupportedCardCount,
     coverageWarnings,
@@ -275,7 +289,10 @@ function resolvePowers(
       damageReceivedMultiplier: rule?.damageReceivedMultiplier,
       flatDamageReduction: (rule?.flatDamageReductionPerStack ?? 0) * Math.max(0, power.amount),
       retaliationDamagePerHit: rule?.retaliationDamagePerHit,
-      damageDealtBonusPerStack: rule?.damageDealtBonusPerStack
+      damageDealtBonusPerStack: rule?.damageDealtBonusPerStack,
+      blockBonusPerStack: rule?.blockBonusPerStack,
+      poisonDamagePerStack: rule?.poisonDamagePerStack,
+      blockPerCardPlayed: rule?.blockPerCardPlayed
     }
   })
 }
@@ -293,12 +310,16 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
           ? next.enemies.filter((enemy) => enemy.hp > 0)
           : next.enemies.filter((enemy) => enemy.id === targetId && enemy.hp > 0)
       for (const enemy of targets) {
-        const effectAmount = effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+        const effectAmount = effect.amountFromPlayerBlock
+          ? next.player.block
+          : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
         const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
       }
     } else if (effect.type === 'block') {
-      const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      const base = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      const dexterity = combinedBlockBonus([...next.player.statuses, ...next.player.powers])
+      const amount = Math.max(0, base + dexterity)
       next.player.block += amount
       next.blockGained += amount
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Block')
@@ -306,6 +327,12 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
       next.player.energy += amount
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Energy')
+    } else if (effect.type === 'draw') {
+      const requested = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
+      const amount = Math.min(requested, next.drawPileRemaining)
+      next.cardsDrawn += amount
+      next.drawPileRemaining -= amount
+      if (amount > 0) descriptionParts.push('draw ' + amount + (amount === 1 ? ' card' : ' cards'))
     } else if (effect.type === 'applyStatus') {
       if (effect.target === 'player') {
         next.player.statuses = addAppliedModifier(
@@ -341,6 +368,16 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     descriptionParts.length > 0
       ? descriptionParts.join('; ')
       : candidate.rule.explanation ?? 'Play ' + candidate.name
+
+  const afterimageBlock = [...next.player.statuses, ...next.player.powers].reduce(
+    (total, power) => total + (power.blockPerCardPlayed ?? 0) * Math.max(0, power.amount),
+    0
+  )
+  if (afterimageBlock > 0) {
+    next.player.block += afterimageBlock
+    next.blockGained += afterimageBlock
+    descriptionParts.push('gain ' + afterimageBlock + ' Block from card-play powers')
+  }
 
   next.actions.push({
     cardId: candidate.card.id,
@@ -442,6 +479,7 @@ function scoreNode(
   const lethalPenalty = projectedHp != null && projectedHp <= 0 ? 500 : 0
   const statusValue = scoreStatuses(node)
   const energyValue = Math.min(6, node.player.energy) * 0.12
+  const drawValue = node.cardsDrawn * 4.5
 
   return (
     node.damageToEnemies * 1.15 +
@@ -450,7 +488,8 @@ function scoreNode(
     survivalPenalty -
     lethalPenalty +
     statusValue +
-    energyValue
+    energyValue +
+    drawValue
   )
 }
 
@@ -467,6 +506,9 @@ function scoreStatuses(node: SimNode): number {
       // 3 x 50% damage.
       if (received > 1) value += Math.min(18, (received - 1) * 12)
       if (dealt < 1) value += Math.min(24, (1 - dealt) * threat * 0.8)
+      if (status.poisonDamagePerStack != null) {
+        value += Math.min(enemy.hp, status.poisonDamagePerStack * status.amount) * 0.75
+      }
     }
   }
   for (const status of node.player.statuses) {
@@ -478,6 +520,13 @@ function scoreStatuses(node: SimNode): number {
 
 function collectCoverageWarnings(input: CombatPlanInput, unsupportedCardCount: number): string[] {
   const warnings: string[] = []
+  for (const card of input.hand) {
+    const rule = input.rules[card.id]
+    for (const limitation of rule?.limitations ?? []) warnings.push(card.id + ': ' + limitation)
+  }
+  if (input.hand.some((card) => input.rules[card.id]?.effects.some((effect) => effect.type === 'draw'))) {
+    warnings.push('Cards drawn by the suggested sequence are counted for card advantage, but the drawn cards are not added to the simulated hand or sequenced.')
+  }
   if (input.player.currentHp == null) warnings.push('Player HP is not available.')
   if (input.player.block == null) warnings.push('Player Block is not available.')
   if (input.player.powers == null) warnings.push('Player powers could not be read.')
@@ -543,6 +592,13 @@ function combinedDamageBonus(modifiers: Sts2CombatModifier[]): number {
   return modifiers.reduce(
     (total, modifier) =>
       total + (modifier.damageDealtBonusPerStack ?? 0) * modifier.amount,
+    0
+  )
+}
+
+function combinedBlockBonus(modifiers: Sts2CombatModifier[]): number {
+  return modifiers.reduce(
+    (total, modifier) => total + (modifier.blockBonusPerStack ?? 0) * modifier.amount,
     0
   )
 }
@@ -613,7 +669,9 @@ function cloneNode(node: SimNode): SimNode {
     used: [...node.used],
     actions: [...node.actions],
     damageToEnemies: node.damageToEnemies,
-    blockGained: node.blockGained
+    blockGained: node.blockGained,
+    cardsDrawn: node.cardsDrawn,
+    drawPileRemaining: node.drawPileRemaining
   }
 }
 
@@ -623,6 +681,8 @@ function stateSignature(node: SimNode): string {
     node.player.energy.toFixed(2),
     String(node.player.hp),
     node.player.block.toFixed(2),
+    String(node.cardsDrawn),
+    String(node.drawPileRemaining),
     node.player.statuses.map((status) => status.id + ':' + status.amount).join(','),
     node.player.powers.map((power) => power.id + ':' + power.amount).join(','),
     node.enemies
