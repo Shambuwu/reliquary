@@ -1186,23 +1186,23 @@ export class LocalContext {
  */
 export class CombatReplayEventModel extends ScryObject {
   get EventType(): number {
-    return this.number('eventType') as number
+    return this.field('eventType') as number
   }
   get Action(): ScryObject | null {
     const value = this.field('action', true)
     return value ? new ScryObject(value) : null
   }
   get HookId(): number | null {
-    return this.number('hookId', true)
+    return this.field('hookId', true) as number | null
   }
   get ActionId(): number | null {
-    return this.number('actionId', true)
+    return this.field('actionId', true) as number | null
   }
   get GameActionType(): number | null {
-    return this.number('gameActionType', true)
+    return this.field('gameActionType', true) as number | null
   }
   get ChoiceId(): number | null {
-    return this.number('choiceId', true)
+    return this.field('choiceId', true) as number | null
   }
   get ChoiceType(): number | null {
     try {
@@ -1217,7 +1217,7 @@ export class CombatReplayEventModel extends ScryObject {
       const value = this.field('playerChoiceResult', true)
       if (!value) return null
       const result = new ScryObject(value)
-      const listValue = result.object('indexes', true)
+      const listValue = result.field('indexes', true)
       if (!listValue) return null
       const list = new List<number>(listValue)
       const indexes: number[] = []
@@ -1235,7 +1235,7 @@ export class CombatReplayEventModel extends ScryObject {
       const value = this.field('playerChoiceResult', true)
       if (!value) return null
       const result = new ScryObject(value)
-      const listValue = result.object('combatCards', true)
+      const listValue = result.field('combatCards', true)
       if (!listValue) return null
       const list = new List<ScryObject>(listValue, ScryObject)
       const indexes: number[] = []
@@ -1254,13 +1254,13 @@ export class CombatReplayEventModel extends ScryObject {
 
 export class CombatReplayModel extends ScryObject {
   get Version(): string {
-    return this.string('version') as string
+    return this.field('version') as string
   }
   get GitCommit(): string {
-    return this.string('gitCommit') as string
+    return this.field('gitCommit') as string
   }
   get ModelIdHash(): number {
-    return this.number('modelIdHash') as number
+    return this.field('modelIdHash') as number
   }
   get Checkpoint(): ScryObject | null {
     const value = this.field('serializableRun', true)
