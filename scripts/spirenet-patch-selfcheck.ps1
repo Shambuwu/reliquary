@@ -16,7 +16,9 @@ New-Item -ItemType Directory -Force -Path $downloadRoot | Out-Null
 $archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
 Write-Host "Downloading pinned SpireNet v1.1 source for patch compatibility check."
 Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
-Expand-Archive -LiteralPath $archivePath -DestinationPath $extractRoot -Force
+New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
+& tar.exe -xf $archivePath -C $extractRoot
+if ($LASTEXITCODE -ne 0) { throw "Could not extract pinned SpireNet source archive." }
 
 $sourceRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
 if (-not $sourceRoot) { throw "SpireNet archive did not contain a source directory." }
