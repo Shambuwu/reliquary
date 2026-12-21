@@ -49,8 +49,17 @@ function clonePlayer(player: CombatPlayer): CombatPlayer {
       duration: cloneKnowledge(power.duration, (value) => value),
       skipNextDurationTick: cloneKnowledge(power.skipNextDurationTick, (value) => value)
     }))),
-    relics: cloneKnowledge(player.relics, (relics) => [...relics]),
-    potions: cloneKnowledge(player.potions, (potions) => potions.map((potion) => ({ ...potion })))
+    relics: cloneKnowledge(player.relics, (relics) => relics.map((relic) => ({
+      ...relic,
+      status: cloneKnowledge(relic.status, (value) => value),
+      stackCount: cloneKnowledge(relic.stackCount, (value) => value),
+      isWax: cloneKnowledge(relic.isWax, (value) => value),
+      isMelted: cloneKnowledge(relic.isMelted, (value) => value)
+    }))),
+    potions: cloneKnowledge(player.potions, (potions) => potions.map((potion) => ({
+      ...potion,
+      potionId: cloneKnowledge(potion.potionId, (value) => value)
+    })))
   };
 }
 
