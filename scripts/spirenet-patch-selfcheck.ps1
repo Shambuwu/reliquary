@@ -59,6 +59,28 @@ if ($melody.Contains("MelodyCmd.PlayedThisTurn") -or
     -not $melody.Contains("MelodyCmd.Walk(p, null).Held")) {
     throw "SpireNet still uses the removed v0.115.0 MelodyCmd API."
 }
+$veteranProfile = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Core\Boot\VeteranProfile.cs")
+foreach ($needle in @(
+    'SetStandardModeStat(cs, "TotalWins", 1);',
+    'SetStandardModeStat(cs, "TotalLosses", 1);',
+    'GetProgressRunCount(p)',
+    'GetCharacterRunCount(cs)',
+    'StandardStats',
+    'GetStatsForMode',
+    'GetTotalNumberOfRuns',
+    'GetTotalNumberOfWins',
+    'GetTotalNumberOfLosses'
+)) {
+    if (-not $veteranProfile.Contains($needle)) {
+        throw "SpireNet v0.115.0 VeteranProfile is missing the mode-stat compatibility adapter: $needle"
+    }
+}
+if ($veteranProfile.Contains('cs.TotalWins') -or
+    $veteranProfile.Contains('cs.TotalLosses') -or
+    $veteranProfile.Contains('p.NumberOfRuns')) {
+    throw "SpireNet v0.115.0 VeteranProfile still compiles against removed flat statistics members."
+}
+
 $replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
 if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
     -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
