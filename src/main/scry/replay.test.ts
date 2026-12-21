@@ -187,7 +187,7 @@ export function runCombatReplayTests(): void {
   assert.equal(first.modelIdHash, 123);
 
   // The next poll includes only the newly appended absolute event index.
-  events.append(gameActionEvent(netAction('NetEndPlayerTurnAction', { combatRound: 2 })));
+  events.append(gameActionEvent(netAction('NetEndPlayerTurnAction', { turnNumber: 2 })));
   const appended = readCombatReplay(contextWithReplay(replay));
   assert.equal(appended.replayReset, false);
   assert.equal(appended.deltaComplete, true);
@@ -196,6 +196,15 @@ export function runCombatReplayTests(): void {
   assert.equal(appended.events.length, 1);
   assert.equal(appended.events[0].index, 4);
   assert.equal(appended.events[0].combatRound, 2);
+
+  // The undo variant shares the same v0.115 INetAction field name.
+  const undoReplay = makeReplay('replay-undo-end-turn', new FakeList([
+    gameActionEvent(netAction('NetUndoEndPlayerTurnAction', { turnNumber: 3 }))
+  ]));
+  const undo = readCombatReplay(contextWithReplay(undoReplay));
+  assert.equal(undo.deltaComplete, true);
+  assert.equal(undo.events.length, 1);
+  assert.equal(undo.events[0].combatRound, 3);
 
   // Unknown event kinds block the cursor. Replacing the unreadable entry later
   // must return it at the same index, rather than silently skipping it.
