@@ -20,6 +20,7 @@ import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { SpireNetHostPool, type SpireNetShadowRequest } from './headless/SpireNetHostClient'
+import { SpireNetManager } from './headless/SpireNetManager'
 import { searchCombatWithSpireNet, type EngineDecisionSnapshot } from './headless/CombatSearchPlanner'
 import {
   AnalysisRunner,
@@ -146,6 +147,7 @@ let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSa
 let latestRawCombatSnapshot: RawSnapshot | null = null
 let lastCheckpointTelemetryToken: string | null = null
 let spireNetHostPool: SpireNetHostPool | null = null
+let spireNetManager: SpireNetManager | null = null
 let headlessVerificationInFlight = false
 let lastHeadlessAttemptKey: string | null = null
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
@@ -341,16 +343,23 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
 }
 
 function createSpireNetHostPool(): SpireNetHostPool | null {
-  if (process.platform !== 'win32') return null
-  const root = app.isPackaged
-    ? join(process.resourcesPath, 'resources', 'SpireNet')
-    : join(app.getAppPath(), 'resources', 'SpireNet')
+  if (process.platform !== 'win32' || !spireNetManager) return null
+  const runtime = spireNetManager.snapshot()
+  const root = spireNetManager.hostDir
+  const gameDirectory = spireNetManager.gameHostDirectory
+  if (!runtime.hostAvailable || runtime.status !== 'ready' || !gameDirectory || !existsSync(gameDirectory)) {
+    return null
+  }
   const executable = join(root, 'SpireHost.exe')
   const vocabulary = join(root, 'vocab')
   if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
   const configuredWorkers = Number(process.env['RELIQUARY_SPIRENET_WORKERS'] ?? 3)
   const workers = Number.isFinite(configuredWorkers) ? Math.max(1, Math.min(4, Math.floor(configuredWorkers))) : 3
-  return new SpireNetHostPool(executable, vocabulary, workers)
+  return new SpireNetHostPool(executable, vocabulary, workers, 45_000, {
+    gameDirectory,
+    dotnetRoot: spireNetManager.dotnetRoot,
+    onWorkerCount: (count) => spireNetManager?.setWorkerCount(count)
+  })
 }
 
 function tryVerifyLatestCombat(): void {
