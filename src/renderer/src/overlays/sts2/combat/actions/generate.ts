@@ -3,7 +3,9 @@ import { validateCombatPile } from "../model";
 import { getCardDefinition } from "../simulation/cardDefinitions";
 import type { ActionGeneration, CombatAction, PlayCardAction } from "./types";
 
-function result(actions: CombatAction[], issues: ActionGeneration extends infer _ ? { code: string; message: string; kind: "uncertain" | "unsupported" }[] : never): ActionGeneration {
+interface ActionIssueWithKind { code: string; message: string; kind: "uncertain" | "unsupported" }
+
+function result(actions: CombatAction[], issues: ActionIssueWithKind[]): ActionGeneration {
   const unsupported = issues.filter((issue) => issue.kind === "unsupported");
   const uncertain = issues.filter((issue) => issue.kind === "uncertain");
   if (unsupported.length > 0) {
@@ -29,7 +31,7 @@ function cardIssues(card: CombatCardInstance): { code: string; message: string; 
     return [{
       kind: "unsupported",
       code: "unsupported-card",
-      message: \`Card ${card.cardId} has no verified definition.\`
+      message: `Card ${card.cardId} has no verified definition.`
     }];
   }
 
@@ -38,22 +40,22 @@ function cardIssues(card: CombatCardInstance): { code: string; message: string; 
     issues.push({ kind: "unsupported", code: "invalid-upgrade-level", message: "Card upgrade level is invalid." });
   }
   if (card.costsX) {
-    issues.push({ kind: "unsupported", code: "x-cost-unsupported", message: \`Card ${card.cardId} has an X cost.\` });
+    issues.push({ kind: "unsupported", code: "x-cost-unsupported", message: `Card ${card.cardId} has an X cost.` });
   }
   if (card.defaultCost.kind === "unknown") {
-    issues.push({ kind: "uncertain", code: "default-cost-unknown", message: \`Card ${card.cardId} base cost is unknown.\` });
+    issues.push({ kind: "uncertain", code: "default-cost-unknown", message: `Card ${card.cardId} base cost is unknown.` });
   } else if (card.defaultCost.value !== definition.baseCost) {
-    issues.push({ kind: "unsupported", code: "card-cost-mismatch", message: \`Card ${card.cardId} default cost does not match the verified definition.\` });
+    issues.push({ kind: "unsupported", code: "card-cost-mismatch", message: `Card ${card.cardId} default cost does not match the verified definition.` });
   }
   if (card.enchantment.kind === "unknown" || card.affliction.kind === "unknown") {
-    issues.push({ kind: "uncertain", code: "card-modifier-unknown", message: \`Card ${card.cardId} enchantment or affliction is unknown.\` });
+    issues.push({ kind: "uncertain", code: "card-modifier-unknown", message: `Card ${card.cardId} enchantment or affliction is unknown.` });
   } else if (card.enchantment.value !== null || card.affliction.value !== null) {
-    issues.push({ kind: "unsupported", code: "card-modifier-unsupported", message: \`Card ${card.cardId} has an enchantment or affliction.\` });
+    issues.push({ kind: "unsupported", code: "card-modifier-unsupported", message: `Card ${card.cardId} has an enchantment or affliction.` });
   }
   if (card.currentCost.kind === "unknown") {
-    issues.push({ kind: "uncertain", code: "current-cost-unknown", message: \`Card ${card.cardId} current cost is unknown.\` });
+    issues.push({ kind: "uncertain", code: "current-cost-unknown", message: `Card ${card.cardId} current cost is unknown.` });
   } else if (!Number.isInteger(card.currentCost.value) || card.currentCost.value < 0) {
-    issues.push({ kind: "unsupported", code: "invalid-current-cost", message: \`Card ${card.cardId} current cost is not a non-negative integer.\` });
+    issues.push({ kind: "unsupported", code: "invalid-current-cost", message: `Card ${card.cardId} current cost is not a non-negative integer.` });
   }
   return issues;
 }
@@ -130,7 +132,7 @@ export function generateCombatActions(state: CombatState): ActionGeneration {
       issues.push({
         kind: "uncertain",
         code: "enemy-list-unknown",
-        message: \`Targets for ${card.cardId} are not known.\`
+        message: `Targets for ${card.cardId} are not known.`
       });
       continue;
     }
@@ -153,7 +155,7 @@ export function generateCombatActions(state: CombatState): ActionGeneration {
       issues.push({
         kind: "uncertain",
         code: "enemy-target-knowledge-incomplete",
-        message: \`Some possible targets for ${card.cardId} have unknown HP.\`
+        message: `Some possible targets for ${card.cardId} have unknown HP.`
       });
     }
   }

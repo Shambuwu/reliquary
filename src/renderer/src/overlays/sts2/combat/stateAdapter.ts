@@ -98,7 +98,7 @@ function cardInstance(
     instanceId: pileName + ":" + String(index) + ":" + card.id,
     cardId: card.id,
     upgradeLevel: card.upgradeLevel,
-    currentCost: numberKnowledge(card.cost),
+    currentCost: numberKnowledge(card.cost ?? card.defaultCost),
     defaultCost: numberKnowledge(card.defaultCost),
     costsX: card.costsX,
     enchantment: knownValue(card.enchantment),

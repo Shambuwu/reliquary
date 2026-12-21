@@ -42,6 +42,7 @@ export function runActionTests(): void {
   // A known but unavailable cost cannot become a playable action.
   const unknownCostFixture = createCombatSnapshotFixture();
   unknownCostFixture.piles.hand[0].cost = null;
+  unknownCostFixture.piles.hand[0].defaultCost = null;
   const unknownCost = generateCombatActions(adaptCombatSnapshot(unknownCostFixture));
   assert.equal(unknownCost.kind, "uncertain");
   assert.equal(unknownCost.actions.some((action) => action.kind === "play-card"), false);
