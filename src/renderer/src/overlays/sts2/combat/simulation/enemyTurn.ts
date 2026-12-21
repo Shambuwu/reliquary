@@ -65,6 +65,12 @@ function tickDebuffs(powers: readonly CombatPower[], ownerId: string, events: Co
     }
     if (power.duration.value !== power.amount) return unsupportedResult([{ code: "power-duration-mismatch", message: ownerId + " " + power.id + " amount and duration disagree." }]);
     if (power.skipNextDurationTick.value) { updated.push({ ...power, skipNextDurationTick: knownValue(false) }); continue; }
+    if (power.durationDecrementHooksVerified !== true) {
+      return uncertainResult([{
+        code: "power-decrement-hooks-unverified",
+        message: ownerId + " " + power.id + " decrement may be modified by Hook.ModifyPowerAmountReceived."
+      }]);
+    }
     const remaining = Math.max(0, power.duration.value - 1);
     events.push({ type: "power-ticked", targetId: ownerId, powerId: power.id, amountRemaining: remaining });
     if (remaining > 0) updated.push({ ...power, amount: remaining, duration: knownValue(remaining) });
