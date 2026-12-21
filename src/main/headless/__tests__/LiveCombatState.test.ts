@@ -25,7 +25,7 @@ function card(id: string, upgradeLevel = 0) {
 }
 
 function snapshot(): RawSnapshot {
-  const emptyPowers: never[] = []
+  const testPower = { id: 'TEST_POWER', amount: 2, skipNextDurationTick: true }
   return {
     nGame: { roomType: 'combat' } as unknown as RawSnapshot['nGame'],
     enemies: {
@@ -38,7 +38,7 @@ function snapshot(): RawSnapshot {
         currentHp: 18,
         maxHp: 18,
         block: 0,
-        powers: emptyPowers,
+        powers: [testPower],
         powersComplete: true,
         intents: [],
         intentsComplete: true
@@ -50,7 +50,7 @@ function snapshot(): RawSnapshot {
         currentHp: 50,
         maxHp: 60,
         block: 5,
-        powers: emptyPowers,
+        powers: [testPower],
         powersComplete: true
       },
       roundNumber: 2,
@@ -94,6 +94,10 @@ export function runHeadlessStateTests(): void {
   assert(full.state.piles.draw.map(c => c.id).join(',') === 'DEFEND,STRIKE', 'Draw-pile order must be preserved.')
   assert(full.state.piles.hand.map(c => c.id).join(',') === 'BASH,STRIKE', 'Hand order must be preserved.')
   assert(full.state.piles.hand[0]?.current_cost === 1, 'Current card cost must be preserved.')
+  assert(full.state.piles.hand[0]?.enchantment_status === 0, 'Enchantment status must be preserved.')
+  assert(full.state.piles.hand[0]?.default_cost === 1, 'Canonical card cost must be preserved.')
+  assert(full.state.player.powers[0]?.skip_next_duration_tick === true, 'Player power duration flags must be preserved.')
+  assert(full.state.enemies[0]?.powers[0]?.skip_next_duration_tick === true, 'Enemy power duration flags must be preserved.')
   assert(full.state.potion_slots[0] === 'FIRE_POTION', 'Potion slot order must be preserved.')
 
   const partial = snapshot()
