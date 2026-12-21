@@ -105,10 +105,10 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
             {
                 throw new InvalidOperationException("typed replay requires a matched SerializableRun checkpoint.");
             }
-            if (req["game_version"]?.GetValue<string>() != "v0.113.1" ||
-                req["game_commit"]?.GetValue<string>() != "d09d48e5")
+            if (req["game_version"]?.GetValue<string>() != "v0.115.0" ||
+                req["game_commit"]?.GetValue<string>() != "5b7e59a8")
             {
-                throw new InvalidOperationException("typed replay is pinned to STS2 v0.113.1/d09d48e5.");
+                throw new InvalidOperationException("typed replay is pinned to STS2 v0.115.0/5b7e59a8.");
             }
             if (ReadLong(req, "model_id_hash", -1) != ModelIdSerializationCache.Hash)
             {
