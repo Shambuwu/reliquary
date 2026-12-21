@@ -148,9 +148,6 @@ export class CombatPowerModel extends AbstractModel {
   get Amount(): number {
     return this.number('Amount') as number
   }
-  get SkipNextDurationTick(): boolean {
-    return this.boolean('SkipNextDurationTick') as boolean
-  }
 }
 
 export class Player extends ScryObject {
