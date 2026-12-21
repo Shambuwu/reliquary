@@ -130,6 +130,21 @@ export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
   }
+  get DrawPile(): CardPile {
+    return new CardPile(this.object('DrawPile'))
+  }
+  get DiscardPile(): CardPile {
+    return new CardPile(this.object('DiscardPile'))
+  }
+  get ExhaustPile(): CardPile {
+    return new CardPile(this.object('ExhaustPile'))
+  }
+  get PlayPile(): CardPile {
+    return new CardPile(this.object('PlayPile'))
+  }
+  get Stars(): number {
+    return this.number('_stars') as number
+  }
   /**
    * Current energy is held in the game's private backing field. The public
    * Energy accessor returns this value, but the memory reader should prefer
@@ -148,6 +163,9 @@ export class CombatPowerModel extends AbstractModel {
   get Amount(): number {
     return this.number('Amount') as number
   }
+  get SkipNextDurationTick(): boolean {
+    return this.boolean('SkipNextDurationTick') as boolean
+  }
 }
 
 export class Player extends ScryObject {
@@ -158,6 +176,9 @@ export class Player extends ScryObject {
   }
   get Gold(): number {
     return this.number('Gold') as number
+  }
+  get MaxEnergy(): number {
+    return this.number('MaxEnergy') as number
   }
   get Character(): AbstractModel {
     return new AbstractModel(this.object('Character'))
@@ -214,6 +235,9 @@ export class Creature extends ScryObject {
 }
 
 export class CombatState extends ScryObject {
+  get RoundNumber(): number {
+    return this.number('RoundNumber') as number
+  }
   get CurrentSide(): number {
     return this.number('CurrentSide') as number
   }
