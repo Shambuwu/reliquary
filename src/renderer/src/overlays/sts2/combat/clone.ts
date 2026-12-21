@@ -28,6 +28,7 @@ function cloneCard(card: CombatCardInstance): CombatCardInstance {
     ...card,
     currentCost: cloneKnowledge(card.currentCost, (value) => value),
     defaultCost: cloneKnowledge(card.defaultCost, (value) => value),
+    costsX: cloneKnowledge(card.costsX, (value) => value),
     enchantment: cloneKnowledge(card.enchantment, (value) => value),
     affliction: cloneKnowledge(card.affliction, (value) => value),
     cardType: cloneKnowledge(card.cardType, (value) => value)
