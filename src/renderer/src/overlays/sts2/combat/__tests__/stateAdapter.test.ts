@@ -94,7 +94,8 @@ export function runStateAdapterTests(): void {
           hitCount: { kind: "unknown", reason: "field-not-observed" },
           damageAlreadyModified: { kind: "unknown", reason: "field-not-observed" },
           complete: false,
-          moveExecutionVerified: false
+          moveExecutionVerified: false,
+          postDamageHooksVerified: false
         }
       });
     }
