@@ -10,7 +10,7 @@ import type {
 
 export type CombatEffect =
   | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; amountPerEnergy?: boolean; hitsPerEnergy?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
-  | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'block'; amount: number; upgradeAmount?: number; amountFromPlayerBlock?: boolean; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
@@ -44,6 +44,7 @@ export interface CombatPowerRule {
   blockPerCardPlayed?: number
   blockPerAttackCard?: number
   preventsDraw?: boolean
+  damageCapPerHit?: number
 }
 
 export interface CombatPlanInput {
@@ -303,8 +304,8 @@ export function planCombat(
     input.player.currentHp != null && best.player.hp != null
       ? Math.max(0, input.player.currentHp - best.player.hp)
       : 0
-  const expectedDamageToPlayer =
-    hpLostToRetaliation + Math.max(0, incoming.damage - best.player.block)
+  const incomingAfterBlock = incomingDamageAfterBlock(best.enemies, best.player.block, best.player)
+  const expectedDamageToPlayer = hpLostToRetaliation + incomingAfterBlock.hpDamage
   const killedEnemyIds = best.enemies.filter((enemy) => enemy.hp <= 0).map((enemy) => enemy.id)
 
   return {
@@ -359,7 +360,8 @@ function resolvePowers(
       poisonDamagePerStack: rule?.poisonDamagePerStack,
       blockPerCardPlayed: rule?.blockPerCardPlayed,
       blockPerAttackCard: rule?.blockPerAttackCard,
-      preventsDraw: rule?.preventsDraw
+      preventsDraw: rule?.preventsDraw,
+      damageCapPerHit: rule?.damageCapPerHit
     }
   })
 }
@@ -391,7 +393,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         }
       }
     } else if (effect.type === 'block') {
-      const base = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      const base = Math.max(0, effect.amountFromPlayerBlock ? next.player.block : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
       const dexterity = combinedBlockBonus([...next.player.statuses, ...next.player.powers])
       const amount = Math.max(0, base + dexterity)
       next.player.block += amount
@@ -557,15 +559,13 @@ function scoreNode(
   powerRules: Readonly<Record<string, CombatPowerRule>>
 ): number {
   const incoming = incomingDamage(node.enemies)
+  const incomingAfterBlock = incomingDamageAfterBlock(node.enemies, node.player.block, node.player)
   const hpLostToRetaliation =
     originalPlayer.currentHp != null && node.player.hp != null
       ? Math.max(0, originalPlayer.currentHp - node.player.hp)
       : 0
-  const expectedDamageToPlayer =
-    hpLostToRetaliation + Math.max(0, incoming.damage - node.player.block)
-  const projectedHp = node.player.hp == null
-    ? null
-    : node.player.hp - Math.max(0, incoming.damage - node.player.block)
+  const expectedDamageToPlayer = hpLostToRetaliation + incomingAfterBlock.hpDamage
+  const projectedHp = node.player.hp == null ? null : node.player.hp - incomingAfterBlock.hpDamage
   const initialThreat = new Map<string, number>()
 
   originalEnemies.forEach((enemy, index) => {
@@ -581,7 +581,7 @@ function scoreNode(
     if (enemy.hp <= 0) killBonus += 65 + (initialThreat.get(enemy.id) ?? 0) * 1.8
   }
 
-  const usefulBlock = Math.min(node.player.block, incoming.damage)
+  const usefulBlock = node.player.block - incomingAfterBlock.remainingBlock
   const survivalPenalty = expectedDamageToPlayer * 2.8
   const lethalPenalty = projectedHp != null && projectedHp <= 0 ? 500 : 0
   const statusValue = scoreStatuses(node)
@@ -697,7 +697,7 @@ function collectCoverageWarnings(input: CombatPlanInput, unsupportedCardCount: n
   return [...new Set(warnings)]
 }
 
-function parseAttackIntent(intent: Sts2Intent): number | null {
+function parseAttackIntentComponents(intent: Sts2Intent): { perHit: number; hits: number } | null {
   const type = intent.type
   const isSingle = type.endsWith('SingleAttackIntent') || type.endsWith('DeathBlowIntent')
   const isMulti = type.endsWith('MultiAttackIntent')
@@ -707,10 +707,43 @@ function parseAttackIntent(intent: Sts2Intent): number | null {
   if (isMulti) {
     const match = /^(-?\d+(?:\.\d+)?)\s*[x×]\s*(\d+)$/.exec(label)
     if (!match) return null
-    return Math.max(0, Number(match[1])) * Math.max(0, Number(match[2]))
+    return { perHit: Math.max(0, Number(match[1])), hits: Math.max(0, Number(match[2])) }
   }
   const single = /^-?\d+(?:\.\d+)?$/.exec(label)
-  return single ? Math.max(0, Number(label)) : null
+  return single ? { perHit: Math.max(0, Number(label)), hits: 1 } : null
+}
+
+function parseAttackIntent(intent: Sts2Intent): number | null {
+  const parsed = parseAttackIntentComponents(intent)
+  return parsed ? parsed.perHit * parsed.hits : null
+}
+
+function incomingDamageAfterBlock(
+  enemies: SimEnemy[],
+  initialBlock: number,
+  player: SimPlayer
+): { hpDamage: number; remainingBlock: number } {
+  let block = Math.max(0, initialBlock)
+  let hpDamage = 0
+  const caps = [...player.statuses, ...player.powers]
+    .filter((power) => power.damageCapPerHit != null && power.amount > 0)
+    .map((power) => power.damageCapPerHit as number)
+  const damageCap = caps.length ? Math.min(...caps) : null
+
+  for (const enemy of enemies) {
+    if (enemy.hp <= 0) continue
+    for (const intent of enemy.intents) {
+      const parsed = parseAttackIntentComponents(intent)
+      if (!parsed) continue
+      for (let hit = 0; hit < parsed.hits; hit++) {
+        const blocked = Math.min(block, parsed.perHit)
+        block -= blocked
+        const afterBlock = Math.max(0, parsed.perHit - blocked)
+        hpDamage += damageCap == null ? afterBlock : Math.min(afterBlock, damageCap)
+      }
+    }
+  }
+  return { hpDamage, remainingBlock: block }
 }
 
 function combinedMultiplier(
