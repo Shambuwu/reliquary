@@ -258,12 +258,11 @@ export function runStateAdapterTests(): void {
     assert.equal(partialIntentState.enemies.value[0].currentIntents.known.length, 1);
   }
 
+  const unattestedEmptyEnemy = { ...fixture.enemies.enemies[0], intents: [] };
+  delete unattestedEmptyEnemy.intentsComplete;
   const legacyUnattestedEmptyIntent = adaptCombatSnapshot({
     piles: fixture.piles,
-    enemies: {
-      ...fixture.enemies,
-      enemies: [{ ...fixture.enemies.enemies[0], intents: [], intentsComplete: undefined }]
-    }
+    enemies: { ...fixture.enemies, enemies: [unattestedEmptyEnemy] }
   });
   if (legacyUnattestedEmptyIntent.enemies.kind !== "known") throw new Error("Expected enemy list.");
   assert.equal(legacyUnattestedEmptyIntent.enemies.value[0].currentIntents.kind, "incomplete");
