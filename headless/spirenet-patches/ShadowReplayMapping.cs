@@ -29,7 +29,7 @@ internal static class ShadowReplayMapping
     /// host policy must reproduce. Game-generated hooks/resumptions and
     /// non-policy actions are produced by the actual game engine itself.
     /// </summary>
-    public static JsonObject? NextRelevantEvent(JsonArray events, ref int cursor, Decision decision)
+    public static JsonObject? NextRelevantEvent(JsonArray events, ref int cursor, Decision decision, RunContext ctx)
     {
         while (cursor < events.Count)
         {
@@ -39,6 +39,17 @@ internal static class ShadowReplayMapping
             }
 
             cursor++;
+            string? eventPlayerText = String(replayEvent, "playerId");
+            if (eventPlayerText != null)
+            {
+                ulong? eventPlayerId = UInt64(replayEvent, "playerId");
+                if (!eventPlayerId.HasValue || eventPlayerId.Value != ctx.LocalPlayer.NetId)
+                {
+                    throw new InvalidOperationException(
+                        "The replay event at index " + (cursor - 1) + " belongs to a different or unreadable player.");
+                }
+            }
+
             string? kind = String(replayEvent, "kind");
             if (kind == "hook-action" || kind == "resume-action")
             {
