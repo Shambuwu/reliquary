@@ -425,8 +425,9 @@ function tryVerifyLatestCombat(): void {
     replay.version === 'v0.115.0' ? '5b7e59a8' :
     null
   if (
-    expectedGameCommit === null ||
+    replay.version === null ||
     replay.gitCommit === null ||
+    expectedGameCommit === null ||
     replay.gitCommit !== expectedGameCommit ||
     replay.modelIdHash === null
   ) {
