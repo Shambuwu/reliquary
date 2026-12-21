@@ -22,6 +22,10 @@ export type Knowledge<T> =
   | { kind: "known"; value: T }
   | { kind: "unknown"; reason: UnknownReason };
 
+export type Observation<T> =
+  | Knowledge<T>
+  | { kind: "incomplete"; known: T; reason: UnknownReason };
+
 export function knownValue<T>(value: T): Knowledge<T> {
   return { kind: "known", value };
 }
@@ -173,7 +177,7 @@ export interface CombatPlayer {
   stars: Knowledge<number>;
   powers: Knowledge<CombatPower[]>;
   relics: Knowledge<CombatRelic[]>;
-  potions: Knowledge<CombatPotionSlot[]>;
+  potions: Observation<CombatPotionSlot[]>;
 }
 
 export interface CombatEnemy {
@@ -186,7 +190,7 @@ export interface CombatEnemy {
   block: Knowledge<number>;
   powers: Knowledge<CombatPower[]>;
   /** Current displayed intent only, not a prediction of future enemy moves. */
-  currentIntents: Knowledge<CombatIntent[]>;
+  currentIntents: Observation<CombatIntent[]>;
 }
 
 export type CombatTurnPhase = "player" | "enemy" | "awaiting-observation";
