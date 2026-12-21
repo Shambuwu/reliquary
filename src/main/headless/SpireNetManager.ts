@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcessByStdio } from 'child_process'
+import type { Readable } from 'stream'
 import { createHash } from 'crypto'
 import { existsSync } from 'fs'
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
@@ -51,7 +52,7 @@ export class SpireNetManager {
   private readonly bundledHostDirectory: string
   private config: SpireNetConfig = { gameDir: null }
   private installedProfile: InstalledProfile | null = null
-  private buildProcess: ChildProcessWithoutNullStreams | null = null
+  private buildProcess: ChildProcessByStdio<null, Readable, Readable> | null = null
   private state: SpireNetRuntimeState = {
     status: 'checking',
     detail: 'Checking SpireNet installation.',
