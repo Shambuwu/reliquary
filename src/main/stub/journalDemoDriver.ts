@@ -640,6 +640,15 @@ export class JournalDemoDriver {
       exhaust: this.exhaustPile.map(rawCard),
       deck: this.deck.map(rawCard),
       relics: [],
+      availability: {
+        counts: { draw: true, hand: true, discard: true, exhaust: true },
+        compositions: { hand: true, discard: true, exhaust: true },
+        relics: true
+      },
+      drawCount: this.drawPile.length,
+      handCount: this.hand.length,
+      discardCount: this.discardPile.length,
+      exhaustCount: this.exhaustPile.length,
       deckSize: this.deck.length,
       deckPartial: false
     }
@@ -654,6 +663,7 @@ export class JournalDemoDriver {
             maxHp: 40,
             block: 0,
             powers: [],
+            powersComplete: true,
             intents: INTENTS[this.intentPhase % INTENTS.length]!
           })),
           player: {
@@ -661,7 +671,8 @@ export class JournalDemoDriver {
             currentHp: 70,
             maxHp: 70,
             block: 0,
-            powers: []
+            powers: [],
+            powersComplete: true
           },
           isCombatInProgress: this.inCombat,
           currentSide: this.side
