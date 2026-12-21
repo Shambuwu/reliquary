@@ -157,3 +157,36 @@ enemy-list order, with combat-end checks after each enemy. These source facts
 constrain the later enemy-turn simulator; no enemy-turn transition is added in
 this increment. Unknown card identities remain unidentified slots and are not
 playable actions.
+
+
+## Phase 2 mechanics verification and conservative boundaries
+
+The initial simulation operations are deliberately narrower than the existing
+planner. Pile accounting retains the provider's observed total even when it
+contradicts materialized identities, allowing the validator to report the
+invariant violation rather than masking it. Unknown hand slots never produce
+card-play actions; known card actions can coexist with an uncertainty diagnostic
+for unidentified slots.
+
+The decompiled game source shows that `PowerCmd.Apply` runs amount-given and
+amount-received hooks and marks `SkipNextDurationTick` for debuffs applied to
+the player. Existing powers are changed through `ModifyAmount`, which also
+runs hooks. The current snapshot exposes neither these hook sources nor
+duration-tick metadata. Accordingly, the model preserves duration and
+skip-next-tick as unknown, reapplication invalidates stale lifecycle facts, and
+power applications are rejected when player-side relic/power hooks are unknown
+or outside the modeled subset.
+
+Enemy attack intent code also distinguishes one-hit damage from total
+multi-hit damage. The game applies `Hook.ModifyDamage` while calculating each
+hit. The current Scry reader transports only the runtime intent class and
+rendered label, not the structured per-hit damage or repeat count. The new
+state model therefore stores raw intent observations while keeping structured
+attack data unknown. No incoming enemy attack should be simulated from the
+label alone; an enemy-turn transition must return uncertain until verified
+per-hit data is present.
+
+The source mirror used for these checks is a decompiled community mirror, not
+an official compatibility guarantee. The simulator remains isolated from
+`combatPlanner.ts`, `combatRules.ts`, and the overlay, and this work does not
+introduce or connect a Beam Search implementation.

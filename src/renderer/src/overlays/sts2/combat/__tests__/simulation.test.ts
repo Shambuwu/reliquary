@@ -62,6 +62,17 @@ export function runSimulationTests(): void {
     });
   }
 
+  const relicPowerApplication = applyPower(
+    adaptCombatSnapshot(createCombatSnapshotFixture()),
+    { side: "player" },
+    "WEAK_POWER",
+    1
+  );
+  assert.equal(relicPowerApplication.kind, "unsupported");
+  if (relicPowerApplication.kind === "unsupported") {
+    assert.ok(relicPowerApplication.issues.some((issue) => issue.code === "unsupported-relic"));
+  }
+
   const applied = applyPower(state, { side: "player" }, "WEAK_POWER", 1);
   assert.equal(applied.kind, "known");
   if (applied.kind === "known" && applied.value.player.powers.kind === "known") {

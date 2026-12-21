@@ -64,7 +64,7 @@ function validatePlayerHooks(state: CombatState): SimulationCheck<null> {
   if (state.player.relics.value.length > 0) {
     return unsupportedCheck(
       "unsupported-relic",
-      "Block-gain hooks from equipped relics are outside the simulator vertical slice."
+      "Power-application and Block-gain hooks from equipped relics are outside the simulator vertical slice."
     );
   }
   return knownCheck(null);
@@ -147,6 +147,12 @@ export function applyPower(
       !state.enemies.value.some((enemy) => enemy.id === target.enemyId)) {
     return unsupportedCheck("unknown-target", `Enemy ${target.enemyId} is not present.`);
   }
+
+  // PowerCmd.Apply runs applier/recipient amount hooks. The current model
+  // cannot inspect relic hooks or external applier modifiers, so do not claim
+  // an exact amount update when player-side hook sources are present or unknown.
+  const playerHooks = validatePlayerHooks(state);
+  if (playerHooks.kind !== "known") return playerHooks;
 
   const next = cloneCombatState(state);
   const powersKnowledge: Knowledge<CombatPower[]> =
