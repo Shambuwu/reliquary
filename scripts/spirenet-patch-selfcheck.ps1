@@ -92,6 +92,13 @@ $patcher = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
 & $patcher -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion "v0.115.0" -GameCommit "5b7e59a8"
 if ($LASTEXITCODE -ne 0) { throw "SpireNet replay patcher failed." }
+$v115Bootstrap = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
+if (-not $v115Bootstrap.Contains('using System.Linq;') -or
+    -not $v115Bootstrap.Contains('header.RewardIds.Select(id => checked((int)id)).ToList()') -or
+    $v115Bootstrap.Contains('FastForwardRewardIds(new List<uint>')) {
+    throw "SpireNet v0.115.0 replay bootstrap does not convert reward IDs to the beta API's List<int>."
+}
+
 
 $hostSessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
 $shadowServePath = Join-Path $hostRoot "SpireHost.Search\ShadowServe.cs"
@@ -218,6 +225,12 @@ if ($eventHandler.Contains("FoolPronounGuess") -or -not $eventHandler.Contains("
 }
 & $patcher -HostRoot $stableHostRoot -PatchRoot $patchRoot -GameVersion "v0.111.1" -GameCommit "cc1f9462"
 if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.111.1 replay patcher failed." }
+$stableBootstrap = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
+if (-not $stableBootstrap.Contains('FastForwardRewardIds(new List<uint>(header.RewardIds))') -or
+    $stableBootstrap.Contains('Select(id => checked((int)id))')) {
+    throw "SpireNet v0.111.1 replay bootstrap should retain the stable List<uint> reward ID API."
+}
+
 $stableShadow = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Search\ShadowServe.cs")
 foreach ($needle in @(
     'req["game_version"]?.GetValue<string>() != "v0.111.1"',
