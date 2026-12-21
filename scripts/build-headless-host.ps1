@@ -186,18 +186,38 @@ $vocabExport = Join-Path $hostRoot "out\vocab-export"
 $vocabFile = Join-Path $hostRoot "vocab\vocab.json"
 & $exe --export-vocab $vocabExport --merge $vocabFile
 if ($LASTEXITCODE -ne 0) { throw "SpireHost vocabulary export failed." }
+
+# --export-vocab writes both generated files to vocabExport. Merge preserves
+# the pinned v1.1 token IDs while updating the game fingerprint and version.
+# The build's initial Content copy still contains the original v0.113.1 file,
+# so replace it in source and beside the already-built executable before boot.
+$exportedVocab = Join-Path $vocabExport "vocab.json"
+if (-not (Test-Path $exportedVocab)) { throw "SpireHost did not export vocab.json." }
+$exportedVocabData = Get-Content -Raw -Path $exportedVocab | ConvertFrom-Json
+if ($exportedVocabData.sts2_sha256 -ne $actualHash) {
+    throw "Generated vocab.json fingerprint does not match the selected game's sts2.dll."
+}
+if ($exportedVocabData.game_version -ne $expectedVersion) {
+    throw "Generated vocab.json game version does not match the selected game profile."
+}
+Copy-Item -Force $exportedVocab $vocabFile
+
 $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
 Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
 
-# The executable reads vocab\catalog.json beside itself. The first build ran
-# before this generated file existed, so copy it into that build output before
-# --boot. make-dist rebuilds later and naturally picks up the source vocab copy.
+# The executable reads both vocabulary files beside itself. The first build
+# ran before these generated files existed, so copy them into that output
+# before --boot. make-dist rebuilds later and consumes the source copies.
 $outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"
 New-Item -ItemType Directory -Force -Path $outputVocab | Out-Null
+Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
 Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
-if (-not (Test-Path (Join-Path $outputVocab "catalog.json"))) {
-    throw "Generated catalog.json was not copied beside the SpireHost executable."
+$outputVocabData = Get-Content -Raw -Path (Join-Path $outputVocab "vocab.json") | ConvertFrom-Json
+if ($outputVocabData.sts2_sha256 -ne $actualHash -or
+    $outputVocabData.game_version -ne $expectedVersion -or
+    -not (Test-Path (Join-Path $outputVocab "catalog.json"))) {
+    throw "Generated vocabulary and catalog were not copied correctly beside the SpireHost executable."
 }
 
 Write-Output "PROGRESS:Running SpireNet startup and simulation self-checks"
