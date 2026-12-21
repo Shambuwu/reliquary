@@ -72,7 +72,13 @@ export function resolveCardEffects(
           ? state.enemies.value.find((enemy) => enemy.id === target.id)
           : undefined;
         if (after?.hp.kind === "known" && previousHp > 0 && after.hp.value === 0) {
-          events.push({ type: "enemy-killed", enemyId: target.id });
+          return {
+            kind: "unsupported",
+            issues: [{
+              code: "enemy-death-cleanup-unsupported",
+              message: "Enemy death removal and death-trigger ordering are not modeled."
+            }]
+          };
         }
       }
       continue;

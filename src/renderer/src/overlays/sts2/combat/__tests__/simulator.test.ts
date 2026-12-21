@@ -53,6 +53,29 @@ export function runSimulatorTests(): void {
     assert.deepEqual(played.events.map((event) => event.type), ["card-played", "damage-dealt"]);
   }
 
+
+  // A lethal card hit cannot produce a successor before enemy removal and
+  // death-trigger cleanup semantics have been modeled.
+  if (state.enemies.kind === "known") {
+    const lethalTargetState: CombatState = {
+      ...state,
+      enemies: knownValue(state.enemies.value.map((enemy) =>
+        enemy.id === "enemy-1" ? { ...enemy, hp: knownValue(6) } : enemy
+      ))
+    };
+    const kill = simulateCombatAction(lethalTargetState, {
+      kind: "play-card",
+      cardInstanceId: card.instanceId,
+      cardId: card.cardId,
+      targetId: "enemy-1"
+    });
+    assert.equal(kill.kind, "unsupported");
+    assert.equal("state" in kill, false);
+    if (kill.kind === "unsupported") {
+      assert.ok(kill.issues.some((issue) => issue.code === "enemy-death-cleanup-unsupported"));
+    }
+  }
+
   const partialState = {
     ...state,
     piles: {
