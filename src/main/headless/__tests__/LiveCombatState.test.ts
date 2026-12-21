@@ -1,0 +1,117 @@
+import type { RawSnapshot } from '../../scry/readerProtocol'
+import { buildHeadlessLiveState } from '../LiveCombatState'
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message)
+}
+
+function card(id: string, upgradeLevel = 0) {
+  return {
+    id,
+    instanceId: id + '-instance',
+    upgradeLevel,
+    enchantment: null,
+    enchantmentAmount: 0,
+    enchantmentStatus: 0,
+    affliction: null,
+    afflictionAmount: 0,
+    costsX: false,
+    cost: 1,
+    defaultCost: 1,
+    isPermanent: true,
+    baseAddress: id,
+    meta: null
+  }
+}
+
+function snapshot(): RawSnapshot {
+  const emptyPowers: never[] = []
+  return {
+    nGame: { roomType: 'combat' } as unknown as RawSnapshot['nGame'],
+    enemies: {
+      enemiesComplete: true,
+      enemies: [{
+        id: 'enemy-1',
+        modelId: 'SLIME',
+        nextMoveId: 'SLAM',
+        name: 'Slime',
+        currentHp: 18,
+        maxHp: 18,
+        block: 0,
+        powers: emptyPowers,
+        powersComplete: true,
+        intents: [],
+        intentsComplete: true
+      }],
+      player: {
+        energy: 3,
+        maxEnergy: 3,
+        stars: 0,
+        currentHp: 50,
+        maxHp: 60,
+        block: 5,
+        powers: emptyPowers,
+        powersComplete: true
+      },
+      roundNumber: 2,
+      isCombatInProgress: true,
+      currentSide: 1
+    },
+    pile: {
+      draw: [card('DEFEND'), card('STRIKE')],
+      discard: [],
+      play: [],
+      hand: [card('BASH', 1), card('STRIKE')],
+      exhaust: [],
+      deck: [],
+      relics: [],
+      relicInstances: [],
+      relicInstancesComplete: true,
+      potionSlots: [{ id: 'FIRE_POTION', readable: true }, { id: null, readable: true }],
+      potionSlotsComplete: true,
+      availability: {
+        counts: { draw: true, discard: true, play: true, hand: true, exhaust: true },
+        compositions: { draw: true, discard: true, play: true, hand: true, exhaust: true },
+        relics: true
+      },
+      drawCount: 2,
+      discardCount: 0,
+      playCount: 0,
+      handCount: 2,
+      exhaustCount: 0,
+      deckSize: 4,
+      deckPartial: false
+    },
+    items: null
+  } as unknown as RawSnapshot
+}
+
+export function runHeadlessStateTests(): void {
+  const full = buildHeadlessLiveState(snapshot())
+  assert(full.ok, 'Complete Scry combat snapshot should be accepted.')
+  assert(full.state.player.energy === 3, 'Player energy must be preserved.')
+  assert(full.state.enemies[0]?.model_id === 'SLIME', 'Enemy identity must be preserved.')
+  assert(full.state.piles.draw.map(c => c.id).join(',') === 'DEFEND,STRIKE', 'Draw-pile order must be preserved.')
+  assert(full.state.piles.hand.map(c => c.id).join(',') === 'BASH,STRIKE', 'Hand order must be preserved.')
+  assert(full.state.potion_slots[0] === 'FIRE_POTION', 'Potion slot order must be preserved.')
+
+  const partial = snapshot()
+  partial.pile!.availability.compositions.draw = false
+  const rejectedPile = buildHeadlessLiveState(partial)
+  assert(!rejectedPile.ok && rejectedPile.reason.includes('draw'), 'Incomplete draw pile must be rejected.')
+
+  const torn = snapshot()
+  torn.pile!.hand[0]!.enchantmentAmount = null
+  const rejectedCard = buildHeadlessLiveState(torn)
+  assert(!rejectedCard.ok && rejectedCard.reason.includes('card pile'), 'Unreadable card modifiers must be rejected.')
+
+  const failed = snapshot()
+  failed.readFailures = { enemies: true }
+  const rejectedReader = buildHeadlessLiveState(failed)
+  assert(!rejectedReader.ok && rejectedReader.reason.includes('readers failed'), 'Core reader failure must be rejected.')
+
+  const unknownEnemy = snapshot()
+  unknownEnemy.enemies!.enemies[0]!.nextMoveId = null
+  const rejectedMove = buildHeadlessLiveState(unknownEnemy)
+  assert(!rejectedMove.ok && rejectedMove.reason.includes('move'), 'Unknown enemy move must be rejected.')
+}
