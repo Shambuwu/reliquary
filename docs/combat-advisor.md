@@ -8,7 +8,7 @@ The implementation does not claim that every StS2 card or enemy ability is model
 
 ## Architecture
 
-- **Live reader:** captures player energy, HP, max HP, block and power IDs and current amounts/counters; captures each enemy's model ID, name, current/max HP, block, power IDs and current amounts/counters and existing intent labels.
+- **Live reader:** captures player energy, HP, max HP, block and power IDs and current amounts/counters; captures each enemy's model ID, name, current/max HP, block, power IDs and current amounts/counters and existing intent labels. Player energy is read from the game's `PlayerCombatState._energy` backing field, with the public `Energy` property retained as a fallback for builds that expose it.
 - **Shared contract:** transports those values through the existing `sts2.enemiesState` keyed snapshot.
 - **Rule registries:** `combatRules.ts` separates verified production card/power rules from stub-only sample card rules.
 - **Planner:** `combatPlanner.ts` is a pure TypeScript beam search. It evaluates supported card order and target choices, simulates damage, block, energy gains, card-applied statuses and known incoming attack intents.
