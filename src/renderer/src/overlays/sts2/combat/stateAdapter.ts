@@ -173,9 +173,7 @@ function visiblePile(
   cardData: Sts2CardData | null | undefined
 ): CombatPile {
   const count = pileCount(piles, pileName);
-  const knownCards = (cards ?? []).map((card, index) =>
-    cardInstance(card, cardData)
-  );
+  const knownCards = (cards ?? []).map((card) => cardInstance(card, cardData));
   const complete = compositionAvailability(piles, pileName) && cards != null;
   return makePile(count, knownCards, complete);
 }
