@@ -524,11 +524,15 @@ export interface Sts2CombatReplayEvent {
   index: number
   kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
   actionType: string | null
+  playerId: string | null
   modelId: string | null
   cardIndex: number | null
   targetId: number | null
+  targetPlayerId: string | null
   potionIndex: number | null
+  enqueuedInCombat: boolean | null
   potionSlotIndex: number | null
+  wasEnqueuedInCombat: boolean | null
   combatRound: number | null
   hookId: number | null
   gameActionType: number | null
@@ -537,6 +541,8 @@ export interface Sts2CombatReplayEvent {
   choiceType: number | null
   choiceIndexes: number[] | null
   choiceCombatCardIndexes: number[] | null
+  choiceDeckCardIndexes: number[] | null
+  choiceCanonicalCardIds: string[] | null
   complete: boolean
 }
 
@@ -552,6 +558,16 @@ export interface Sts2CombatReplayState {
   gitCommit: string | null
   modelIdHash: number | null
   checkpointPresent: boolean
+  checkpointStartTime: number | null
+  checkpointActIndex: number | null
+  checkpointPlayerCount: number | null
+  checkpointHasPreFinishedRoom: boolean | null
+  runStartTime: number | null
+  choiceIds: number[]
+  nextActionId: number | null
+  nextChecksumId: number | null
+  nextHookId: number | null
+  rewardIds: number[]
   eventCount: number
   events: Sts2CombatReplayEvent[]
   complete: boolean
