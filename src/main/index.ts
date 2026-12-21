@@ -19,7 +19,8 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { SpireNetHostClient, type SpireNetShadowRequest } from './headless/SpireNetHostClient'
+import { SpireNetHostPool, type SpireNetShadowRequest } from './headless/SpireNetHostClient'
+import { searchCombatWithSpireNet, type EngineDecisionSnapshot } from './headless/CombatSearchPlanner'
 import {
   AnalysisRunner,
   type AnalysisAdvisor,
@@ -144,7 +145,7 @@ let usingScry = false
 let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
 let latestRawCombatSnapshot: RawSnapshot | null = null
 let lastCheckpointTelemetryToken: string | null = null
-let spireNetHostClient: SpireNetHostClient | null = null
+let spireNetHostPool: SpireNetHostPool | null = null
 let headlessVerificationInFlight = false
 let lastHeadlessAttemptKey: string | null = null
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
@@ -156,7 +157,15 @@ let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   gameVersion: null,
   gameCommit: null,
   updatedAt: Date.now(),
-  rngValidation: null
+  rngValidation: null,
+  recommendation: null,
+  alternatives: [],
+  searchNodes: 0,
+  searchDepth: 0,
+  searchBudgetMs: 0,
+  searchElapsedMs: 0,
+  searchComplete: false,
+  confidence: null
 }
 let journalDemo: JournalDemoDriver | null = null
 
@@ -309,12 +318,12 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 }
 
 
-function publishHeadlessAdvisor(update: Omit<Sts2HeadlessAdvisorState, 'updatedAt'>): void {
-  headlessAdvisorState = { ...update, updatedAt: Date.now() }
+function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
+  headlessAdvisorState = { ...headlessAdvisorState, ...update, updatedAt: Date.now() }
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
-function createSpireNetHostClient(): SpireNetHostClient | null {
+function createSpireNetHostPool(): SpireNetHostPool | null {
   if (process.platform !== 'win32') return null
   const root = app.isPackaged
     ? join(process.resourcesPath, 'resources', 'SpireNet')
@@ -322,7 +331,9 @@ function createSpireNetHostClient(): SpireNetHostClient | null {
   const executable = join(root, 'SpireHost.exe')
   const vocabulary = join(root, 'vocab')
   if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
-  return new SpireNetHostClient(executable, vocabulary)
+  const configuredWorkers = Number(process.env['RELIQUARY_SPIRENET_WORKERS'] ?? 3)
+  const workers = Number.isFinite(configuredWorkers) ? Math.max(1, Math.min(4, Math.floor(configuredWorkers))) : 3
+  return new SpireNetHostPool(executable, vocabulary, workers)
 }
 
 function tryVerifyLatestCombat(): void {
@@ -456,8 +467,8 @@ function tryVerifyLatestCombat(): void {
   const attemptKey = replay.replayToken + ':' + replay.eventCount + ':' + JSON.stringify(liveState.state)
   if (attemptKey === lastHeadlessAttemptKey || headlessVerificationInFlight) return
 
-  if (!spireNetHostClient) spireNetHostClient = createSpireNetHostClient()
-  if (!spireNetHostClient) {
+  if (!spireNetHostPool) spireNetHostPool = createSpireNetHostPool()
+  if (!spireNetHostPool) {
     publishHeadlessAdvisor({
       status: 'unavailable',
       detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the pinned STS2 v0.113.1 installation.',
@@ -473,10 +484,12 @@ function tryVerifyLatestCombat(): void {
 
   const request: SpireNetShadowRequest = {
     op: 'shadow_run',
-    mode: 'verify_only',
+    mode: 'decision',
     exact_replay: true,
     save_json: save.saveJson,
     replay_actions: [],
+    branch_actions: [],
+    branch_action_fingerprints: [],
     replay_events: replay.events,
     replay_complete: true,
     replay_event_count: replay.eventCount,
@@ -508,28 +521,82 @@ function tryVerifyLatestCombat(): void {
     liveStateMatch: null,
     gameVersion: replay.version,
     gameCommit: replay.gitCommit,
-    rngValidation: null
+    rngValidation: null,
+    recommendation: null,
+    alternatives: [],
+    searchNodes: 0,
+    searchDepth: 0,
+    searchBudgetMs: 9_000,
+    searchElapsedMs: 0,
+    searchComplete: false,
+    confidence: null
   })
 
-  void spireNetHostClient.verifyReplay(request).then(summary => {
+  void spireNetHostPool.run(request).then(async summary => {
     const verified = summary.ok === true &&
-      summary.status === 'verified' &&
-      summary.live_state_match === true
+      summary.status === 'decision' &&
+      summary.live_state_match === true &&
+      summary.decision_snapshot !== null &&
+      summary.decision_snapshot !== undefined
+    if (!verified) {
+      publishHeadlessAdvisor({
+        status: 'rejected',
+        detail: summary.live_state_detail ?? summary.detail ?? 'SpireNet did not verify the live combat state.',
+        replayEvents: replay.eventCount,
+        comparedFields: summary.live_state_fields_compared ?? 0,
+        liveStateMatch: summary.live_state_match ?? false,
+        gameVersion: replay.version,
+        gameCommit: replay.gitCommit,
+        rngValidation: null,
+        confidence: 'uncertain'
+      })
+      return
+    }
+
     publishHeadlessAdvisor({
-      status: verified ? 'verified' : 'rejected',
-      detail: summary.live_state_detail ?? summary.detail ?? 'SpireNet did not verify the live combat state.',
+      status: 'searching',
+      detail: 'The current combat was reconstructed and matched. Evaluating legal action sequences in independent game-engine branches.',
       replayEvents: replay.eventCount,
       comparedFields: summary.live_state_fields_compared ?? 0,
-      liveStateMatch: summary.live_state_match ?? false,
+      liveStateMatch: true,
       gameVersion: replay.version,
       gameCommit: replay.gitCommit,
-      rngValidation: verified ? 'replayed-not-directly-compared' : null
+      rngValidation: 'replayed-not-directly-compared'
+    })
+
+    const search = await searchCombatWithSpireNet(
+      spireNetHostPool!,
+      request,
+      summary.decision_snapshot as unknown as EngineDecisionSnapshot
+    )
+    publishHeadlessAdvisor({
+      status: search.recommendation ? 'recommended' : 'verified',
+      detail: search.recommendation
+        ? search.reason
+        : 'Live combat state verified, but no branch produced a sufficiently verified action recommendation. ' + search.reason,
+      replayEvents: replay.eventCount,
+      comparedFields: summary.live_state_fields_compared ?? 0,
+      liveStateMatch: true,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: 'replayed-not-directly-compared',
+      recommendation: search.recommendation,
+      alternatives: search.alternatives,
+      searchNodes: search.visitedNodes,
+      searchDepth: search.depthReached,
+      searchBudgetMs: search.budgetMs,
+      searchElapsedMs: search.elapsedMs,
+      searchComplete: search.complete,
+      confidence: search.confidence
     })
     telemetry.capture('headless_combat_replay_result', {
       status: summary.status,
-      live_state_match: summary.live_state_match === true,
+      live_state_match: true,
       replay_events: replay.eventCount,
-      compared_fields: summary.live_state_fields_compared ?? 0
+      compared_fields: summary.live_state_fields_compared ?? 0,
+      search_nodes: search.visitedNodes,
+      search_depth: search.depthReached,
+      recommendation: search.recommendation?.label ?? null
     })
   }).catch(error => {
     publishHeadlessAdvisor({
@@ -1293,7 +1360,7 @@ app.on('will-quit', (e) => {
   globalShortcut.unregisterAll()
   lifecycle.dispose()
   scryProvider?.stop()
-  spireNetHostClient?.dispose()
+  spireNetHostPool?.dispose()
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()
