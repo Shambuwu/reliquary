@@ -188,7 +188,7 @@ foreach ($relative in @(
 $decisionSnapshotPath = Join-Path $hostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs"
 $decisionSnapshot = Get-Content -Raw -Path $decisionSnapshotPath
 $requiredSnapshotFields = @(
-    '["skip_next_duration_tick"] = power.SkipNextDurationTick',
+    '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick',
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
     '["default_cost"] = card.EnergyCost.Canonical',
     '["current_cost"] = (int)card.EnergyCost.GetWithModifiers(CostModifiers.None)',
@@ -198,6 +198,12 @@ foreach ($needle in $requiredSnapshotFields) {
     if (-not $decisionSnapshot.Contains($needle)) {
         throw "Generated ShadowDecisionSnapshot is missing a field required by the live-state matcher: $needle"
     }
+}
+
+$powerLifecycleField = '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick'
+$powerLifecycleOccurrences = ([regex]::Matches($decisionSnapshot, [regex]::Escape($powerLifecycleField))).Count
+if ($powerLifecycleOccurrences -ne 2) {
+    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for both player and enemy powers; found $powerLifecycleOccurrences occurrences."
 }
 
 $matcherPath = Join-Path $hostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs"
