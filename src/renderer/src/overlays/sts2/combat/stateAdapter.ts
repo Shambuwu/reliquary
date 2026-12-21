@@ -9,6 +9,7 @@ import {
   unknownValue,
   type CombatCardInstance,
   type CombatEnemy,
+  type CombatIntent,
   type CombatPile,
   type CombatPower,
   type CombatState,
@@ -196,7 +197,7 @@ function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
   return enemies.map((enemy, index) => {
     const intents = enemy.intents;
-    const currentIntents: Knowledge<CombatEnemy["currentIntents"] extends Knowledge<infer T> ? T : never> =
+    const currentIntents: Knowledge<CombatIntent[]> =
       intents == null
         ? unknownValue("field-not-observed")
         : enemy.intentsComplete === false
