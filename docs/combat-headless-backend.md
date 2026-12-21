@@ -1,45 +1,72 @@
 # Combat advisor: authoritative headless backend
 
-## Live replay bridge
+## Live checkpoint inputs already available in Reliquary
 
-The first integration point is the game's own CombatReplayWriter, not a second TypeScript action recorder.
+The live game already maintains a `CombatReplayWriter` in normal play. Reliquary reads its private `_replay` object through the existing Scry connection. It does not need to install a second game mod or ask the live game to write a file.
 
-headless/replay-bridge is a small Slay the Spire 2 mod. It attaches after RunManager.InitializeShared has constructed the normal game systems, observes the public ActionExecutor.AfterActionExecuted and PlayerChoiceSynchronizer.PlayerChoiceReceived events, and asks the game's existing writer to flush replays/latest.mcr.
+The existing read path is:
 
-The bridge does not add, cancel, reorder, or change game actions. It writes the game's own replay file and a sibling JSON sidecar containing:
-- game version and commit from ReleaseInfoManager;
-- flush generation and reason;
-- replay file length and modification time;
-- whether the action executor and action queues were idle at the captured boundary;
-- an explicit notice that event-triggered fights cannot be reconstructed from the combat replay alone.
+1. `models.ts` wraps `RunManager.CombatReplayWriter._replay`, its `SerializableRun` checkpoint and the replay event records.
+2. `readers.ts` reads the replay header and bounded event deltas. It checks the replay token, event-list version and absolute event indexes so a torn list read is retried rather than accepted.
+3. `readerProcess.ts` sends the raw replay delta through the existing isolated reader protocol.
+4. `provider.ts` accumulates the ordered event stream and associates the current run save.
+5. `currentRunSaveReader.ts` reads the game's current run save from the matching normal or modded profile. The save is associated with the replay by the run start timestamp and checkpoint metadata.
 
-The .mcr is overwritten by the game writer on the next flush. Consumers must read the .mcr and sidecar as a matched pair, verify the recorded file length and modification time, and retry if either changes during the read. The sidecar is metadata, not proof that the replay reaches the current live decision.
+The shared renderer contract is `Sts2CombatReplayState`. Its `complete` flag is only true after the full event prefix has been read in order and the required header is present. This is a read-only input path and does not mutate live game state.
 
-## Build and install
-
-The initial bridge profile is pinned to the same game assembly as SpireNet v1.1:
-- STS2 v0.113.1;
-- game commit d09d48e5;
-- sts2.dll SHA-256 62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3.
-
-Build from PowerShell:
-
-    .\scripts\build-replay-bridge.ps1 -GameDir "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
-
-Add -Install to copy the built assembly and manifest into the game's mods\reliquary_replay_bridge directory. Mod loading is an explicit user-controlled game setting. The game uses a separate modded profile/save root, which Reliquary already discovers when scanning run history.
-
-The script refuses a different or unknown sts2.dll; it does not guess compatibility from release_info.json.
+The reader currently decodes card plays, potion actions, end-turn / undo actions, potion discards, enemy-turn readiness, hook actions, action resumptions and several player-choice payloads. An unrecognized action, unreadable event or unsupported choice must keep the replay incomplete. The mutable-card choice payload is not yet represented by the public transport and is deliberately not treated as complete.
 
 ## Reconstruction constraints
 
-The bridge creates a rolling file copy of the in-memory replay. It does not make the game replay a complete snapshot of every possible combat:
-- the replay checkpoint is taken at map-point entry, before room creation/encounter rolls;
-- an event that starts a combat is not recorded as a replay choice, so event-triggered combats require a different reconstruction path;
-- single-player checksum tracking is disabled by the game, so checksum data may be absent;
-- a flush after an action is a copy of the writer state at that callback. The bridge publishes an isQuiescent flag; consumers must refuse to treat a non-quiescent replay prefix as a decision state.
+A replay is not automatically a valid current-combat checkpoint.
 
-A headless worker must validate the replay's version, commit, model-id hash, checkpoint, and ordered event prefix. Before exposing a reconstructed state to search, it must compare the host's decision boundary with the live Scry snapshot. On mismatch, stale sidecar, unsupported room type, replay gap, or failed replay action, the state must be rejected rather than repaired heuristically.
+- The game's replay checkpoint is captured at map-point entry, before the room/encounter has necessarily been created.
+- Event-triggered combats may depend on an event option that the replay does not record. A replay which enters an event but does not start the combat is not a successful reconstruction.
+- Single-player checksum tracking is disabled by the game. Do not rely on the replay's checksum list as a universal state-verification mechanism.
+- Replay completeness proves that the recorded event prefix was read without gaps. It does not prove that a headless replay has reached the same state as the live game.
+- The current save reader matches the replay and save using run-start time and checkpoint metadata. The headless host must still validate the restored run and compare its decision boundary with the live Scry snapshot.
+- Card-selection choices require matching their result payload to the host's actual `CARD_SELECT` candidates. If a candidate cannot be matched uniquely, stop rather than choosing an arbitrary card.
+- RNG, enemy move state, player and enemy powers, relic counters, potion slots, pile order, resource values, turn phase and pending action/hook state must all agree at the target decision. A partial match is not a usable state.
 
-## SpireNet host bootstrap
+The only accepted outcomes for reconstruction should be an exact verified decision state or a structured rejection reason. Never repair mismatches with guesses.
 
-The headless host is built from the MIT-licensed SpireNet v1.1 source for the pinned game profile. Its replay preflight currently contains a v0.113.0/16ac0fe3 literal despite the boot profile being pinned to v0.113.1/d09d48e5; the bootstrap must patch and assert that exact replay preflight before build. The host still independently SHA-pins sts2.dll at process startup.
+## Headless engine
+
+The chosen engine is the MIT-licensed SpireNet v1.1 host, because it executes the unmodified Slay the Spire 2 assembly in TestMode and already contains combat handlers, a deterministic engine pump, virtual time, network guards, replay tools, an observation encoder and a cross-platform shadow worker.
+
+The initial source profile is pinned to:
+- STS2 v0.113.1;
+- game commit `d09d48e5`;
+- `sts2.dll` SHA-256 `62ecbe91093e1fa862de432dfcb0a9c3`.
+
+Build from PowerShell:
+
+    .\scripts\build-headless-host.ps1 -GameDir "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
+
+The script downloads SpireNet tag `v1.1`, checks the installed assembly fingerprint and release metadata, applies a narrowly asserted correction to the v1.1 replay preflight (which otherwise still expects v0.113.0/`16ac0fe3`), prepares the game references, builds the host, exports the vocabulary/catalog and verifies the immutable distribution.
+
+This repository does not include game binaries. The host build therefore requires the user's exact game installation and .NET 9 SDK. The bootstrap is not proof that the current installed game is v0.113.1; it deliberately refuses any other fingerprint.
+
+## Shadow worker integration still required
+
+SpireNet's `--shadow-serve` is the planned branch-execution interface. It restores a `SerializableRun` in a separate process, replays a prefix to a target decision, verifies the encoded state, executes a candidate and emits subsequent observations. It runs on Windows as well as Linux. Separate worker processes provide practical branch isolation on Windows.
+
+The current SpireNet shadow protocol replays integer decision indexes and normally re-randomizes hidden state for fair-play search. Reliquary still needs an adapter from its ordered MCR event stream to exact SpireNet decision actions, plus an exact-mode option that skips re-randomization when reconstructing the live combat. The adapter must translate card actions using model ID, combat-card index and target NetId; potion and end-turn actions using their typed fields; and player choices using the actual candidate list. Hook and resume events are executed by the real engine as part of the replayed action lifecycle.
+
+The worker must expose structured states and errors, and must be tested for repeatability and isolation: run the same prefix multiple times, compare decision-state observations, branch two different actions, and verify that neither branch changes the live game or its peer worker. Until those checks pass, the TypeScript simulator remains an explicitly limited fallback and must not label a result globally optimal.
+
+## Current implementation status
+
+| Capability | Status |
+|---|---|
+| Read the live in-memory MCR replay | Implemented in Scry |
+| Accumulate ordered replay deltas | Implemented in provider |
+| Match the checkpoint to current run save | Implemented, metadata-level match |
+| Mark incomplete/unsupported replay input | Implemented; unsupported player-choice payloads still need transport work |
+| Build the pinned SpireNet host | Build script added; not run in this environment |
+| Replay Reliquary MCR events in SpireNet shadow worker | Not integrated |
+| Verify exact restored decision state against live snapshot | Not implemented |
+| Branch candidate actions with independent workers | SpireNet infrastructure exists; Reliquary orchestration not integrated |
+| Planner and overlay using authoritative successor states | Not implemented |
+
+The next engineering target is the replay-to-shadow-worker adapter and exact-mode worker. Do not extend the independent TypeScript rules engine to duplicate the full game.
