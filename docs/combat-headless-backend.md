@@ -37,7 +37,7 @@ The chosen engine is the MIT-licensed SpireNet v1.1 host, because it executes th
 The initial source profile is pinned to:
 - STS2 v0.113.1;
 - game commit `d09d48e5`;
-- `sts2.dll` SHA-256 `62ecbe91093e1fa862de432dfcb0a9c3`.
+- `sts2.dll` SHA-256 `62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3`.
 
 Build from PowerShell:
 
