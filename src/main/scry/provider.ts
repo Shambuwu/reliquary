@@ -149,7 +149,7 @@ export class Sts2ScryProvider {
 
   // Transition-only audit logging (fires on change, not every poll).
   private lastRoomType: string | null = null
-  private lastCombatInProgress = false
+  private lastCombatInProgress: boolean | null = false
   private lastObscured = false
   private lastLoggedDeckHash = ''
 
@@ -616,13 +616,13 @@ export class Sts2ScryProvider {
       : { enemies: [], player: null, isCombatInProgress: false, currentSide: 1 }
     if (value.isCombatInProgress !== this.lastCombatInProgress) {
       this.dbg(
-        `combat ${value.isCombatInProgress ? 'START' : 'END'} ` +
+        `combat ${value.isCombatInProgress === true ? 'START' : value.isCombatInProgress === false ? 'END' : 'UNKNOWN'} ` +
           `(enemies=${value.enemies.length}, side=${value.currentSide})`
       )
       // The cycled-address set is per-combat: freed godot addresses get reused for
       // new temporaries next fight, so a stale entry would mis-flag them. Reset it
       // when a combat ends.
-      if (!value.isCombatInProgress) this.cycledCardAddrs.clear()
+      if (value.isCombatInProgress === false) this.cycledCardAddrs.clear()
       this.lastCombatInProgress = value.isCombatInProgress
     }
     const json = JSON.stringify(value)
