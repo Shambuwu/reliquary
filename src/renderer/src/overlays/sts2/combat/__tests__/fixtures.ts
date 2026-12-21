@@ -15,6 +15,7 @@ function card(id: string, cost: number): Sts2Card {
     isPermanent: true,
     hasBeenCycled: false,
     cost,
+    costIsHookComplete: true,
     defaultCost: cost,
     costsX: false
   };
