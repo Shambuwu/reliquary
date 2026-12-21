@@ -49,12 +49,12 @@ The planner does not control the game or play cards automatically. It returns a 
 
 ## Deliberate limitations
 
-The initial source-checked card rules cover the five character Strike variants (6 damage, +3 when upgraded), the five Defend variants (5 Block, +3 when upgraded), Bash (8 damage and 2 Vulnerable, with its source-defined upgrades), Iron Wave (5 Block then 5 damage, with source-defined upgrades), and Twin Strike (two 5-damage hits, with source-defined upgrades). The initial power rules cover Strength, Weak and Vulnerable. This is a starter ruleset, not complete character coverage.
+The registry now includes the five character Strike and Defend variants, Bash, Iron Wave, Twin Strike, Anger, Backflip, Beam Cell, Body Slam, Blur, Cold Snap, Dash, Dagger Spray, Deflect, Flash of Steel, Flame Barrier, Footwork, Headbutt, Leg Sweep, Neutralize, Pommel Strike, Poisoned Stab, Shockwave, Shrug It Off, Sucker Punch, Thunderclap and Uppercut. Added source-backed effects include draw value, Dexterity, Afterimage, Poison, multi-hit AoE damage and damage derived from current Block. These rules were checked against individual C# card-model constructors, OnPlay methods, canonical dynamic variables and upgrade methods in the decompiled source mirror.
 
-The following are not yet modeled completely and must not be inferred from card names or display text:
+The source mirror lists 584 card-model classes, including non-playable tokens, curses, statuses, and mock/test models. The runtime rule registry is still a verified subset, not all 584 classes. The following mechanics remain incomplete and must not be inferred from card names or display text:
 - Most production card definitions, including cards with draw, exhaust, generated cards, retain, X-cost, conditional, relic-triggered and enchantment/affliction interactions. Cards with enchantments or afflictions are excluded even when their base card has a verified rule.
-- The mechanical behavior of powers other than the verified Strength, Weak and Vulnerable effects. Unknown observed powers are reported by ID.
-- Star costs, X-cost scaling, draw/discard/exhaust effects, card creation, retain, random effects, conditional effects, relic triggers, or multiplayer resource rules.
+- The mechanical behavior of most powers beyond Strength, Weak, Vulnerable, Dexterity, Afterimage and Poison. The newly represented Flame Barrier power is displayed with a warning because its incoming-hit retaliation is not yet incorporated into enemy HP forecasts. Unknown observed powers are reported by ID.
+- Star costs, X-cost scaling, discard/exhaust selection, actual drawn-card sequencing, orb capacity/passive/evoke effects, card creation and generated-card sequencing, retain, random effects, conditional effects, relic triggers, or multiplayer resource rules.
 - Enemy move logic beyond the damage represented by recognized current intents.
 - Action-dependent enemy behavior, reactions, or state changes not represented by the registered effect primitives.
 
