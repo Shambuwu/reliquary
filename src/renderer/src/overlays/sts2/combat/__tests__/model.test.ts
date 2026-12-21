@@ -30,7 +30,7 @@ export function runModelTests(): void {
       assert.notStrictEqual(sourcePowers.value[0], copiedPowers.value[0]);
       copiedPowers.value[0].duration = { kind: "known", value: 2 };
       assert.deepEqual(sourcePowers.value[0].duration, {
-        kind: "unknown", reason: "field-not-observed"
+        kind: "known", value: 1
       });
     }
   }
