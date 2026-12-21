@@ -130,6 +130,14 @@ export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
   }
+  /**
+   * Current energy is held in the game's private backing field. The public
+   * Energy accessor returns this value, but the memory reader should prefer
+   * the field that is physically stored on PlayerCombatState.
+   */
+  get _energy(): number {
+    return this.number('_energy') as number
+  }
   get Energy(): number {
     return this.number('Energy') as number
   }
