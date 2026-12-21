@@ -150,6 +150,63 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'damage', amount: 8, upgradeAmount: 3, target: 'allEnemies' }]
   },
+  CALTROPS: {
+    cardId: 'CALTROPS',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'THORNS_POWER', amount: 3, retaliationDamagePerHit: 1 }, upgradeAmount: 2 }],
+    limitations: ['Thorns retaliation is forecast against displayed enemy attack intents; it assumes all shown hits occur.']
+  },
+  CHARGE_BATTERY: {
+    cardId: 'CHARGE_BATTERY',
+    supported: true,
+    effects: [{ type: 'block', amount: 7, upgradeAmount: 3, target: 'player' }],
+    limitations: ['Also grants 1 Energy next turn; delayed Energy is not included in the current-turn route.']
+  },
+  CLOAK_AND_DAGGER: {
+    cardId: 'CLOAK_AND_DAGGER',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 6, target: 'player' },
+      { type: 'createCard', cardId: 'SHIV', amount: 1, upgradeAmount: 1, cost: 0, target: 'player' }
+    ]
+  },
+  CLOAK_OF_STARS: {
+    cardId: 'CLOAK_OF_STARS',
+    supported: true,
+    effects: [{ type: 'block', amount: 7, upgradeAmount: 3, target: 'player' }]
+  },
+  CLAW: {
+    cardId: 'CLAW',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 3, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'increaseCardDamage', cardId: 'CLAW', amount: 2, upgradeAmount: 1, target: 'player' }
+    ],
+    explanation: 'Damage increases for all Claws this combat.'
+  },
+  DEADLY_POISON: {
+    cardId: 'DEADLY_POISON',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'selectedEnemy', status: { id: 'POISON_POWER', amount: 5, poisonDamagePerStack: 1 }, upgradeAmount: 2 }],
+    limitations: ['Poison is valued for one expected tick; its remaining duration and exact end-of-turn timing are not simulated.']
+  },
+  INFLAME: {
+    cardId: 'INFLAME',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'STRENGTH_POWER', amount: 2, damageDealtBonusPerStack: 1 }, upgradeAmount: 1 }]
+  },
+  NOXIOUS_FUMES: {
+    cardId: 'NOXIOUS_FUMES',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'allEnemies', status: { id: 'POISON_POWER', amount: 2, poisonDamagePerStack: 1 } }],
+    limitations: ['Models the next 2 Poison application to each enemy, not the continuing Noxious Fumes power for later turns.']
+  },
+  POUNCE: {
+    cardId: 'POUNCE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 12, upgradeAmount: 6, target: 'selectedEnemy' }],
+    limitations: ['Also grants a Free Skill power; the resulting skill-cost discounts are not simulated.']
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
