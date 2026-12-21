@@ -63,7 +63,7 @@ export interface CombatCardInstance {
    * Stringified game model address. Stable while the instance remains alive;
    * never a Scry wrapper or dereferenceable game object.
    */
-  instanceId: string;
+  instanceId: Knowledge<string>;
   cardId: string;
   upgradeLevel: number;
   currentCost: Knowledge<number>;
