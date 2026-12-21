@@ -173,6 +173,16 @@ export interface RawPileState {
   deck: RawCard[]
   /** IDs of the local player's currently owned relics, read outside combat too. */
   relics: string[] | null
+  relicInstances: Array<{
+    id: string
+    status: number | null
+    stackCount: number | null
+    isWax: boolean | null
+    isMelted: boolean | null
+  }> | null
+  relicInstancesComplete: boolean
+  potionSlots: Array<{ id: string | null; readable: boolean }> | null
+  potionSlotsComplete: boolean
   /** Availability flags preserve the difference between empty and unreadable piles. */
   availability: {
     counts: {
