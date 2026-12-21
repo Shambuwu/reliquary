@@ -122,12 +122,12 @@ function makePile(
   let count = observedCount;
   let complete = compositionComplete;
 
-  // A contradictory native count cannot be used to calculate unidentified
-  // slots. Keep known identities but invalidate the conflicting count.
-  if (count.kind === "known" && count.value < knownCards.length) {
-    count = unknownValue("inconsistent-data");
-    complete = false;
-  }
+  // Preserve contradictory observations instead of hiding the inconsistency.
+  // The validator reports known identities exceeding the native total and
+  // the unavailable unidentified-slot count; downstream simulation must stop.
+  const countContradictsKnownCards =
+    count.kind === "known" && count.value < knownCards.length;
+  if (countContradictsKnownCards) complete = false;
 
   // A complete materialized list itself establishes the total when the native
   // count was unavailable.
@@ -135,8 +135,9 @@ function makePile(
     count = knownValue(knownCards.length);
   }
 
-  const unidentifiedCount =
-    count.kind === "known"
+  const unidentifiedCount = countContradictsKnownCards
+    ? unknownValue("inconsistent-data")
+    : count.kind === "known"
       ? knownValue(count.value - knownCards.length)
       : complete
         ? knownValue(0)

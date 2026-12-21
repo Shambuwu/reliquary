@@ -115,6 +115,10 @@ export function validateCombatPile(pile: CombatPile): PileInvariantIssue[] {
     issues.push({ code: "invalid-unidentified-count", message: "Unidentified slots must be a non-negative integer." });
   }
 
+  if (!pile.compositionComplete && pile.count.kind === "unknown" && pile.unidentifiedCount.kind === "known" && pile.unidentifiedCount.value === 0) {
+    issues.push({ code: "partial-pile-claims-no-unknown-slots", message: "An incomplete pile cannot assert zero unidentified slots when its total is unknown." });
+  }
+
   if (pile.compositionComplete) {
     if (pile.unidentifiedCount.kind !== "known" || pile.unidentifiedCount.value !== 0) {
       issues.push({ code: "complete-pile-has-unknown-slots", message: "A complete pile cannot contain unidentified slots." });

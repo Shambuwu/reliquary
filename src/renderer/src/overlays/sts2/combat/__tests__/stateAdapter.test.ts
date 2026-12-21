@@ -55,12 +55,15 @@ export function runStateAdapterTests(): void {
   assert.deepEqual(inferredCount.piles.hand.count, { kind: "known", value: 1 });
   assert.deepEqual(inferredCount.piles.hand.unidentifiedCount, { kind: "known", value: 0 });
 
-  // Contradictory native counts are not propagated as known totals.
+  // Contradictory native counts remain visible as an invariant violation.
   const inconsistentFixture = createCombatSnapshotFixture();
   inconsistentFixture.piles.handCount = 0;
   const inconsistent = adaptCombatSnapshot(inconsistentFixture);
-  assert.deepEqual(inconsistent.piles.hand.count, { kind: "unknown", reason: "inconsistent-data" });
-  assert.deepEqual(inconsistent.piles.hand.unidentifiedCount, { kind: "unknown", reason: "count-not-reported" });
+  assert.deepEqual(inconsistent.piles.hand.count, { kind: "known", value: 0 });
+  assert.deepEqual(inconsistent.piles.hand.unidentifiedCount, { kind: "unknown", reason: "inconsistent-data" });
+  assert.deepEqual(validateCombatPile(inconsistent.piles.hand).map((issue) => issue.code), [
+    "known-cards-exceed-total", "unidentified-count-required"
+  ]);
 
   // Power amount does not establish duration or tick lifecycle.
   const powerFixture = createCombatSnapshotFixture();
@@ -156,4 +159,5 @@ export function runStateAdapterTests(): void {
     kind: "unknown",
     reason: "count-not-reported"
   });
+  assert.deepEqual(validateCombatPile(countUnavailable.piles.draw), []);
 }
