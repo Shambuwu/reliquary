@@ -133,6 +133,12 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   flatDamageReduction?: number
   retaliationDamagePerHit?: number
   damageDealtBonusPerStack?: number
+  /** Block gained per stack, e.g. Dexterity. */
+  blockBonusPerStack?: number
+  /** Damage per stack applied by poison at the next enemy turn boundary. */
+  poisonDamagePerStack?: number
+  /** Block gained each time the player plays a card, e.g. Afterimage. */
+  blockPerCardPlayed?: number
 }
 
 /** Combat resources read from the player's live combat state. */
