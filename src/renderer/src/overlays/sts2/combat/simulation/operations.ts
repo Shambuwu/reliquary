@@ -46,7 +46,7 @@ export function spendEnergy(state: CombatState, cost: number): SimulationCheck<C
 }
 
 function validatePlayerHooks(state: CombatState): SimulationCheck<null> {
-  if (state.player.powers.kind === "unknown") {
+  if (state.player.powers.kind !== "known") {
     return uncertainCheck("power-list-unknown", "Player power list is not completely observed.");
   }
   const unsupportedPowers = state.player.powers.value.filter((power) =>
@@ -199,7 +199,7 @@ export function applyPower(
           ?? { kind: "unknown", reason: "field-not-observed" }
         : { kind: "unknown", reason: "field-not-observed" };
 
-  if (powersKnowledge.kind === "unknown") {
+  if (powersKnowledge.kind !== "known") {
     return uncertainCheck("power-list-unknown", "Target power list is not completely observed.");
   }
 
