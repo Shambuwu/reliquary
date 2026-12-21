@@ -66,7 +66,8 @@ New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
 $archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
 Write-Host "Downloading SpireNet v1.1 from $archiveUrl"
 Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
-Expand-Archive -LiteralPath $archivePath -DestinationPath $extractRoot -Force
+& tar.exe -xf $archivePath -C $extractRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet source archive extraction failed." }
 $sourceRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
 if (-not $sourceRoot) { throw "SpireNet archive did not contain a source directory." }
 $sourceHost = Join-Path $sourceRoot.FullName "host"
