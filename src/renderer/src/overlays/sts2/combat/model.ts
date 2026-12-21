@@ -175,7 +175,7 @@ export interface CombatPlayer {
   energy: Knowledge<number>;
   maxEnergy: Knowledge<number>;
   stars: Knowledge<number>;
-  powers: Knowledge<CombatPower[]>;
+  powers: Observation<CombatPower[]>;
   relics: Knowledge<CombatRelic[]>;
   potions: Observation<CombatPotionSlot[]>;
 }
@@ -188,7 +188,7 @@ export interface CombatEnemy {
   hp: Knowledge<number>;
   maxHp: Knowledge<number>;
   block: Knowledge<number>;
-  powers: Knowledge<CombatPower[]>;
+  powers: Observation<CombatPower[]>;
   /** Current displayed intent only, not a prediction of future enemy moves. */
   currentIntents: Observation<CombatIntent[]>;
 }
