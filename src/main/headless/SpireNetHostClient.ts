@@ -16,11 +16,32 @@ export interface SpireNetShadowSummary {
   total_ms?: number
   restore_ms?: number
   rollout_ms?: number
+  decision_snapshot?: {
+    decision_kind: string
+    action_count: number
+    actions: Array<{
+      index: number
+      fingerprint: string
+      verb: string
+      source_kind: string
+      source_index: number
+      card_id: string | null
+      card_upgrade: number | null
+      card_cost: number | null
+      card_costs_x: boolean | null
+      target_id: number | null
+      target_model_id: string | null
+      target_hp: number | null
+      target_block: number | null
+    }>
+    state_signature: string
+    state: Record<string, unknown>
+  } | null
 }
 
 export interface SpireNetShadowRequest {
   op: 'shadow_run'
-  mode: 'verify_only'
+  mode: 'verify_only' | 'decision' | 'branch'
   exact_replay: true
   save_json: string
   replay_actions: []
@@ -42,6 +63,8 @@ export interface SpireNetShadowRequest {
   expected_obs_hash: 0
   expected_kind: -1
   expected_n_actions: -1
+  branch_actions?: number[]
+  branch_action_fingerprints?: string[]
   max_steps: number
 }
 
@@ -194,5 +217,38 @@ export class SpireNetHostClient {
     this.child = null
     child?.kill()
     this.output = Buffer.alloc(0)
+  }
+}
+
+
+/**
+ * A fixed pool of independent host processes. Each worker owns its own
+ * process-wide game singletons and serializes requests, so hypothetical
+ * branches never share or mutate one another's game state.
+ */
+export class SpireNetHostPool {
+  private readonly clients: SpireNetHostClient[]
+  private readonly tails: Promise<void>[]
+  private next = 0
+
+  constructor(executable: string, vocabDirectory: string, size = 4, timeoutMs = 45_000) {
+    const count = Math.max(1, Math.min(8, Math.floor(size)))
+    this.clients = Array.from({ length: count }, () => new SpireNetHostClient(executable, vocabDirectory, timeoutMs))
+    this.tails = this.clients.map(() => Promise.resolve())
+  }
+
+  run(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+    const index = this.next++ % this.clients.length
+    const result = this.tails[index].then(() => this.clients[index]!.verifyReplay(request))
+    this.tails[index] = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  dispose(): void {
+    for (const client of this.clients) client.dispose()
+  }
+
+  get workerCount(): number {
+    return this.clients.length
   }
 }
