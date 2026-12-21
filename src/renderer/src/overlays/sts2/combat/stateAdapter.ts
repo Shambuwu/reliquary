@@ -112,7 +112,10 @@ function cardInstance(
     instanceId: card.instanceId ?? (pileName + ":" + String(index) + ":" + card.id),
     cardId: card.id,
     upgradeLevel: card.upgradeLevel,
-    currentCost: numberKnowledge(card.cost ?? card.defaultCost),
+    currentCost: card.costIsHookComplete === true
+      ? numberKnowledge(card.cost)
+      : unknownValue("field-not-observed"),
+    localCost: numberKnowledge(card.cost),
     defaultCost: numberKnowledge(card.defaultCost),
     costsX: booleanKnowledge(card.costsX),
     enchantment: knownValue(card.enchantment),
