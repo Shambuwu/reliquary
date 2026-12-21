@@ -35,7 +35,7 @@ export interface EngineDecisionSnapshot {
       energy: number
       max_energy: number
       stars: number
-      powers: Array<{ id: string; amount: number }>
+      powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
     }
     enemies: Array<{
       combat_id: number | null
@@ -44,7 +44,7 @@ export interface EngineDecisionSnapshot {
       max_hp: number
       block: number
       next_move_id: string | null
-      powers: Array<{ id: string; amount: number }>
+      powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
     }>
     piles: Record<'hand' | 'draw' | 'discard' | 'play' | 'exhaust', Array<{
       id: string
