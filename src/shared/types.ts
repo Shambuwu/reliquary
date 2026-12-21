@@ -578,6 +578,23 @@ export interface Sts2CombatReplayState {
   diag: string | null
 }
 
+/** Runtime, installation and setup health for the isolated SpireNet host. */
+export interface SpireNetRuntimeState {
+  status: 'checking' | 'unsupported' | 'not-installed' | 'installing' | 'ready' | 'error'
+  detail: string
+  progress: string | null
+  gameDir: string | null
+  gameVersion: string | null
+  gameCommit: string | null
+  hostGameVersion: string | null
+  hostGameCommit: string | null
+  hostAvailable: boolean
+  hostRunningWorkers: number
+  hostWorkerCount: number
+  updatedAt: number
+  error: string | null
+}
+
 export interface Sts2HeadlessAdvisorState {
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
@@ -730,6 +747,14 @@ export const IPC = {
   SetScenario: 'spectra:set-scenario',
   /** renderer -> main: patch overlay settings */
   SetSettings: 'spectra:set-settings',
+  /** main -> renderer: SpireNet installation and worker health updates. */
+  SpireNetStatus: 'spectra:spirenet-status',
+  /** renderer -> main: read the current SpireNet runtime snapshot. */
+  SpireNetStatusRequest: 'spectra:spirenet-status-get',
+  /** renderer -> main: install or repair the game-specific SpireNet host. */
+  SpireNetInstall: 'spectra:spirenet-install',
+  /** renderer -> main: ask the user to select the Slay the Spire 2 install directory. */
+  SpireNetChooseGameDir: 'spectra:spirenet-choose-game-dir',
   /** main -> renderer: captured log line(s) for the Logs tab (array; 1 live, N on replay) */
   Log: 'spectra:log',
   /** renderer -> main: perform a window control action on the dashboard window */
@@ -847,6 +872,10 @@ export interface SpectraApi {
   /** Report a renderer error or diagnostic event to the main-process telemetry. */
   report(event: RendererTelemetryEvent): void
 
+  onSpireNetStatus(cb: (state: SpireNetRuntimeState) => void): () => void
+  spireNetStatus(): Promise<SpireNetRuntimeState>
+  spireNetInstall(): Promise<SpireNetRuntimeState>
+  spireNetChooseGameDirectory(): Promise<SpireNetRuntimeState>
   onUpdate(cb: (state: UpdateState) => void): () => void
   updateAction(command: UpdateCommand): void
   onData(cb: (snapshot: KeyedSnapshot) => void): () => void
