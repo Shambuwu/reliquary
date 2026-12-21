@@ -134,6 +134,20 @@ export interface Sts2PileAvailability {
  * Combat pile snapshot. Pile arrays preserve the game's ordered CardPile
  * contents. Composition availability independently certifies every slot.
  */
+export interface Sts2RelicInstance {
+  id: string
+  status: number | null
+  stackCount: number | null
+  isWax: boolean | null
+  isMelted: boolean | null
+}
+
+export interface Sts2PotionSlot {
+  /** null is a known-empty slot only when readable is true. */
+  id: string | null
+  readable: boolean
+}
+
 export interface Sts2PileState {
   draw: Sts2Card[]
   hand: Sts2Card[]
@@ -150,6 +164,10 @@ export interface Sts2PileState {
   exhaustCount?: number | null
   /** Owned local-player relic IDs, or null when their list could not be read. */
   relics?: string[] | null
+  relicInstances?: Sts2RelicInstance[] | null
+  relicInstancesComplete?: boolean
+  potionSlots?: Sts2PotionSlot[] | null
+  potionSlotsComplete?: boolean
   /** Explicitly distinguishes an empty readable list from an unavailable list. */
   availability?: Sts2PileAvailability
 }
