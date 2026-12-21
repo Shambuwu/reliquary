@@ -174,6 +174,23 @@ function poll(): void {
       card: [],
       partial: true,
       diag: 'readHoverTips threw'
+    }),
+    // The game's own action replay is supplemental combat evidence. A failed
+    // replay read must never degrade the four existing core snapshot readers.
+    combatReplay: safe(() => readCombatReplay(context), {
+      status: 'unavailable' as const,
+      replayToken: null,
+      version: null,
+      gitCommit: null,
+      modelIdHash: null,
+      checkpointPresent: false,
+      eventCount: 0,
+      eventsFrom: 0,
+      events: [],
+      deltaComplete: false,
+      replayReset: false,
+      checksumCount: 0,
+      diag: 'readCombatReplay threw'
     })
   }
   send({ type: 'snapshot', ...snapshot, readFailures })
