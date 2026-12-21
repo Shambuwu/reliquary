@@ -484,8 +484,8 @@ export interface RawEnemiesState {
     powersComplete: boolean
   } | null
   roundNumber: number | null
-  isCombatInProgress: boolean
-  currentSide: number
+  isCombatInProgress: boolean | null
+  currentSide: number | null
 }
 
 /** Returns null when not in a combat room. */
@@ -670,8 +670,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     enemiesComplete,
     player,
     roundNumber: readNumber(() => room._visuals.CombatState.RoundNumber),
-    isCombatInProgress: combatManager?.isInProgress() ?? false,
-    currentSide: room._visuals.CombatState.CurrentSide
+    isCombatInProgress: combatManager?.isInProgress() ?? null,
+    currentSide: readNumber(() => room._visuals.CombatState.CurrentSide)
   }
 }
 
