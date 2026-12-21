@@ -426,6 +426,7 @@ function tryVerifyLatestCombat(): void {
     null
   if (
     expectedGameCommit === null ||
+    replay.gitCommit === null ||
     replay.gitCommit !== expectedGameCommit ||
     replay.modelIdHash === null
   ) {
