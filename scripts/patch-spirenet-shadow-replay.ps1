@@ -15,6 +15,13 @@ function Replace-ExactOnce {
         [string]$After,
         [string]$Label
     )
+    # Normalize both upstream source and here-string anchors. PowerShell script
+    # files may be CRLF while downloaded source has LF, even after Get-Content.
+    $newline = [string][char]10
+    $crlf = [string][char]13 + $newline
+    $Source = $Source.Replace($crlf, $newline)
+    $Before = $Before.Replace($crlf, $newline)
+    $After = $After.Replace($crlf, $newline)
     $count = ([regex]::Matches($Source, [regex]::Escape($Before))).Count
     if ($count -ne 1) {
         throw "${Label}: expected one upstream match, found $count."
