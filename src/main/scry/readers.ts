@@ -438,6 +438,7 @@ export interface RawCombatPower {
 }
 
 export interface RawEnemiesState {
+  enemiesComplete: boolean
   enemies: Array<{
     id: string
     modelId: string | null
@@ -529,6 +530,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   }
 
   const enemies: RawEnemiesState['enemies'] = []
+  let enemiesComplete = true
   const enemyNodes = room.getEnemyNCreatures()
   // CombatManager.ExecuteEnemyTurn iterates CombatState.Enemies.ToList().
   // Read that same model list and match visuals by object identity, rather
@@ -536,7 +538,10 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   const orderedEnemies = room._visuals.CombatState.Enemies
   for (let index = 0; index < orderedEnemies.length; index++) {
     const entity = orderedEnemies.at(index)
-    if (!entity) continue
+    if (!entity) {
+      enemiesComplete = false
+      continue
+    }
     const enemy = enemyNodes.find((candidate) => {
       try {
         return candidate.Entity.baseAddress === entity.baseAddress
@@ -632,6 +637,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
 
   return {
     enemies,
+    enemiesComplete,
     player,
     roundNumber: readNumber(() => room._visuals.CombatState.RoundNumber),
     isCombatInProgress: combatManager?.isInProgress() ?? false,
