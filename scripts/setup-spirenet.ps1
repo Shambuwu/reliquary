@@ -66,26 +66,26 @@ if ($systemPython) {
     }
 }
 if (-not $pythonExe) {
-    $pythonRoot = Join-Path $ToolDir 'python-3.13.17'
+    $pythonRoot = Join-Path $ToolDir 'python-3.14.11'
     $embeddedExe = Join-Path $pythonRoot 'python.exe'
     if (-not (Test-Path -LiteralPath $embeddedExe)) {
         Write-ProgressLine 'Downloading the isolated Python 3.13 runtime'
-        $archive = Join-Path $ToolDir 'python-3.13.17-embeddable-amd64.zip'
-        Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip' -OutFile $archive -UseBasicParsing
+        $archive = Join-Path $ToolDir 'python-3.14.11-embed-amd64.zip'
+        Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.14.11-embeddable-amd64.zip' -OutFile $archive -UseBasicParsing
         $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
-        $expectedHash = '0ba1ee4bfcbdc3a559d27e2e9ce76d04a7839947a23f46375872c755c0d463b8'
+        $expectedHash = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
         if ($actualHash -ne $expectedHash) {
             Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-            throw 'Python download SHA-256 did not match the official Python 3.13.17 embeddable package.'
+            throw 'Python download SHA-256 did not match the official Python 3.14.11 embeddable package.'
         }
         New-Item -ItemType Directory -Force -Path $pythonRoot | Out-Null
         Expand-Archive -LiteralPath $archive -DestinationPath $pythonRoot -Force
     }
-    $pth = Join-Path $pythonRoot 'python313._pth'
+    $pth = Join-Path $pythonRoot 'python314._pth'
     if (-not (Test-Path -LiteralPath $pth)) {
-        throw 'The isolated Python runtime is missing python313._pth.'
+        throw 'The isolated Python runtime is missing python314._pth.'
     }
-    @('python313.zip', '.', 'import site') | Set-Content -LiteralPath $pth -Encoding ascii
+    @('python314.zip', '.', 'import site') | Set-Content -LiteralPath $pth -Encoding ascii
     $pythonExe = $embeddedExe
 }
 $pythonVersion = & $pythonExe --version 2>&1
