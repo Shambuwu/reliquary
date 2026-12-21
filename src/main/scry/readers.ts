@@ -11,6 +11,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
+import { ScryObject } from './scryObject'
 import {
   CombatManager,
   NCombatRoom,
@@ -549,6 +550,250 @@ export interface RawEnemiesState {
   roundNumber: number | null
   isCombatInProgress: boolean | null
   currentSide: number | null
+}
+
+/** A single ordered event read from the game's live CombatReplayWriter. */
+export interface RawCombatReplayEvent {
+  index: number
+  kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
+  /** Runtime Net*Action type, e.g. NetPlayCardAction. */
+  actionType: string | null
+  modelId: string | null
+  cardIndex: number | null
+  targetId: number | null
+  potionIndex: number | null
+  potionSlotIndex: number | null
+  combatRound: number | null
+  hookId: number | null
+  gameActionType: number | null
+  actionId: number | null
+  choiceId: number | null
+  choiceType: number | null
+  choiceIndexes: number[] | null
+  choiceCombatCardIndexes: number[] | null
+  complete: boolean
+}
+
+/**
+ * Read-only delta from CombatReplayWriter._replay. Event indexes are absolute
+ * within this replay checkpoint. Consumers must apply a delta only when
+ * deltaComplete is true and must reset when replayReset is true.
+ */
+export interface RawCombatReplay {
+  status: 'recording' | 'inactive' | 'unavailable'
+  replayToken: string | null
+  version: string | null
+  gitCommit: string | null
+  modelIdHash: number | null
+  checkpointPresent: boolean
+  eventCount: number
+  eventsFrom: number
+  events: RawCombatReplayEvent[]
+  deltaComplete: boolean
+  replayReset: boolean
+  checksumCount: number
+  diag: string | null
+}
+
+/** State is local to the isolated reader process and resets when its connection is restarted. */
+let lastCombatReplayToken: string | null = null
+let lastCombatReplayEventCount = 0
+
+function resetCombatReplayCursor(): void {
+  lastCombatReplayToken = null
+  lastCombatReplayEventCount = 0
+}
+
+function safeReplay<T>(read: () => T, fallback: T): T {
+  try {
+    return read()
+  } catch {
+    return fallback
+  }
+}
+
+function replayEvent(event: import('./models').CombatReplayEventModel, index: number): RawCombatReplayEvent {
+  const eventType = event.EventType
+  const kind: RawCombatReplayEvent['kind'] =
+    eventType === 1 ? 'game-action' :
+    eventType === 2 ? 'hook-action' :
+    eventType === 3 ? 'resume-action' :
+    eventType === 4 ? 'player-choice' : 'unknown'
+
+  const action = kind === 'game-action' ? event.Action : null
+  let actionType: string | null = null
+  let modelId: string | null = null
+  let cardIndex: number | null = null
+  let targetId: number | null = null
+  let potionIndex: number | null = null
+  let potionSlotIndex: number | null = null
+  let combatRound: number | null = null
+  let complete = kind !== 'unknown'
+
+  if (kind === 'game-action') {
+    if (!action) {
+      complete = false
+    } else {
+      actionType = safeReplay(() => action.className.split('.').at(-1) ?? null, null)
+      if (!actionType) complete = false
+      modelId = safeReplay(() => {
+        const value = action.object('modelId', true)
+        return value ? new ScryObject(value).string('Entry', true) : null
+      }, null)
+      cardIndex = safeReplay(() => {
+        const value = action.object('card', true)
+        return value ? new ScryObject(value).number('CombatCardIndex', true) : null
+      }, null)
+      targetId = safeReplay(() => action.number('targetId', true), null)
+      potionIndex = safeReplay(() => action.number('potionIndex', true), null)
+      potionSlotIndex = safeReplay(() => action.number('potionSlotIndex', true), null)
+      combatRound = safeReplay(() => action.number('combatRound', true), null)
+    }
+  }
+
+  return {
+    index,
+    kind,
+    actionType,
+    modelId,
+    cardIndex,
+    targetId,
+    potionIndex,
+    potionSlotIndex,
+    combatRound,
+    hookId: safeReplay(() => event.HookId, null),
+    gameActionType: safeReplay(() => event.GameActionType, null),
+    actionId: safeReplay(() => event.ActionId, null),
+    choiceId: safeReplay(() => event.ChoiceId, null),
+    choiceType: safeReplay(() => event.ChoiceType, null),
+    choiceIndexes: safeReplay(() => event.ChoiceIndexes, null),
+    choiceCombatCardIndexes: safeReplay(() => event.ChoiceCombatCardIndexes, null),
+    complete
+  }
+}
+
+/**
+ * Read newly appended game-replay events without walking the entire history
+ * every 250 ms. A list mutation during the read yields an incomplete delta,
+ * which is retried from the same absolute index on the next poll.
+ *
+ * The replay is still only an input log plus a map-point SerializableRun
+ * checkpoint. Event-triggered fights can require an unrecorded event choice,
+ * so consumers must separately validate the restored decision state.
+ */
+export function readCombatReplay(context: GodotContext): RawCombatReplay {
+  const unavailable = (diag: string): RawCombatReplay => ({
+    status: 'unavailable',
+    replayToken: null,
+    version: null,
+    gitCommit: null,
+    modelIdHash: null,
+    checkpointPresent: false,
+    eventCount: 0,
+    eventsFrom: 0,
+    events: [],
+    deltaComplete: false,
+    replayReset: false,
+    checksumCount: 0,
+    diag
+  })
+
+  try {
+    const manager = RunManager.getInstance(context)
+    const writer = manager?.CombatReplayWriter ?? null
+    const replay = writer?.Replay ?? null
+    if (!replay) {
+      resetCombatReplayCursor()
+      return {
+        status: 'inactive',
+        replayToken: null,
+        version: null,
+        gitCommit: null,
+        modelIdHash: null,
+        checkpointPresent: false,
+        eventCount: 0,
+        eventsFrom: 0,
+        events: [],
+        deltaComplete: true,
+        replayReset: true,
+        checksumCount: 0,
+        diag: null
+      }
+    }
+
+    const replayToken = String(replay.baseAddress)
+    const events = replay.Events
+    const versionBefore = events.version
+    const eventCount = events.length
+    const replayReset = replayToken !== lastCombatReplayToken || eventCount < lastCombatReplayEventCount
+    const eventsFrom = replayReset ? 0 : lastCombatReplayEventCount
+    const deltaCount = eventCount - eventsFrom
+    const MAX_REPLAY_DELTA = 2048
+    if (deltaCount > MAX_REPLAY_DELTA) {
+      return {
+        status: 'recording',
+        replayToken,
+        version: safeReplay(() => replay.Version, null),
+        gitCommit: safeReplay(() => replay.GitCommit, null),
+        modelIdHash: safeReplay(() => replay.ModelIdHash, null),
+        checkpointPresent: safeReplay(() => replay.Checkpoint !== null, false),
+        eventCount,
+        eventsFrom,
+        events: [],
+        deltaComplete: false,
+        replayReset,
+        checksumCount: safeReplay(() => replay.ChecksumCount, 0),
+        diag: `replay delta exceeded safety limit (${deltaCount} > ${MAX_REPLAY_DELTA})`
+      }
+    }
+
+    const decoded: RawCombatReplayEvent[] = []
+    let readComplete = true
+    for (let index = eventsFrom; index < eventCount; index++) {
+      try {
+        const event = events.at(index)
+        if (!event) {
+          readComplete = false
+          break
+        }
+        const item = replayEvent(event, index)
+        if (!item.complete) {
+          readComplete = false
+          break
+        }
+        decoded.push(item)
+      } catch {
+        readComplete = false
+        break
+      }
+    }
+    const versionAfter = events.version
+    const stable = versionBefore === versionAfter
+    const deltaComplete = readComplete && stable
+
+    if (deltaComplete) {
+      lastCombatReplayToken = replayToken
+      lastCombatReplayEventCount = eventCount
+    }
+
+    return {
+      status: 'recording',
+      replayToken,
+      version: safeReplay(() => replay.Version, null),
+      gitCommit: safeReplay(() => replay.GitCommit, null),
+      modelIdHash: safeReplay(() => replay.ModelIdHash, null),
+      checkpointPresent: safeReplay(() => replay.Checkpoint !== null, false),
+      eventCount,
+      eventsFrom,
+      events: deltaComplete ? decoded : [],
+      deltaComplete,
+      replayReset,
+      checksumCount: safeReplay(() => replay.ChecksumCount, 0),
+      diag: stable ? (readComplete ? null : 'one or more replay events were not readable') : 'replay event list changed during read'
+    }
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : String(error))
+  }
 }
 
 /** Returns null when not in a combat room. */
