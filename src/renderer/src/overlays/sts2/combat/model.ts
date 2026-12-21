@@ -138,6 +138,8 @@ export interface CombatAttackIntent {
   damageAlreadyModified: Knowledge<boolean>;
   /** True only when all structured fields are complete and trustworthy. */
   complete: boolean;
+  /** False until the enemy's MoveState action has also been source-verified. */
+  moveExecutionVerified: boolean;
 }
 
 export interface CombatIntent {
