@@ -307,9 +307,11 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       relics: playerRelics(piles),
       potions: playerPotions(piles)
     },
-    enemies: enemiesState
-      ? knownValue(enemyState(enemiesState.enemies))
-      : unknownValue("snapshot-unavailable"),
+    enemies: !enemiesState
+      ? unknownValue("snapshot-unavailable")
+      : enemiesState.enemiesComplete === false
+        ? unknownValue("incomplete-data")
+        : knownValue(enemyState(enemiesState.enemies)),
     roundNumber: numberKnowledge(enemiesState?.roundNumber),
     // Run/player/monster RNG seed+counter snapshots do not establish exact PRNG state.
     rng: unknownValue("exact-state-unavailable"),
