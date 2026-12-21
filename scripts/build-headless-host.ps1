@@ -104,6 +104,87 @@ if (-not $sessionSource.Contains("Registry.SetLifecycle(new ShadowReplayBootstra
     throw "SpireNet replay lifecycle registration verification failed."
 }
 Set-Content -Path $sessionPath -Value $sessionSource -NoNewline -Encoding utf8
+
+# Add an explicit exact-replay switch to SpireNet's shadow worker. Normal
+# shadow search keeps fair-play re-randomisation; exact replay skips only that
+# transformation so the restored live RNG and pile order remain untouched.
+$shadowServePath = Join-Path $hostRoot "SpireHost.Search\\ShadowServe.cs"
+$shadowServe = Get-Content -Raw -Path $shadowServePath
+$readMacro = 'bool resampleMacro = ReadBool(req, "resample_macro", false);'
+$readExact = $readMacro + "`r`n        bool exactReplay = ReadBool(req, `"exact_replay`", false);"
+if (-not $shadowServe.Contains($readMacro)) {
+    throw "SpireNet ShadowServe request parser changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($readMacro, $readExact)
+
+$ctorCall = @"
+            resampleSeed,
+            resampleMacro,
+            forcedAction,
+"@
+$ctorCallPatched = @"
+            resampleSeed,
+            resampleMacro,
+            exactReplay,
+            forcedAction,
+"@
+if (-not $shadowServe.Contains($ctorCall)) {
+    throw "SpireNet ShadowServe driver call changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($ctorCall, $ctorCallPatched)
+
+$field = '        private readonly bool _resampleMacro;'
+if (-not $shadowServe.Contains($field)) {
+    throw "SpireNet ShadowServe driver fields changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($field, $field + "`r`n        private readonly bool _exactReplay;")
+
+$ctorParameter = '            bool resampleMacro,'
+if (-not $shadowServe.Contains($ctorParameter)) {
+    throw "SpireNet ShadowServe constructor changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($ctorParameter, $ctorParameter + "`r`n            bool exactReplay,")
+
+$assignment = '            _resampleMacro = resampleMacro;'
+if (-not $shadowServe.Contains($assignment)) {
+    throw "SpireNet ShadowServe constructor assignments changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($assignment, $assignment + "`r`n            _exactReplay = exactReplay;")
+
+$resampleBlock = @"
+                bool doMacroResample = _resampleMacro || _mode == "macro";
+                Resampler.Rerandomise(ctx, _enc, _resampleSeed, PileOrder.Canonical, resampleMacroState: doMacroResample);
+                _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                if (!SearchExtension.SameFrame(_enc.Payload, beforeObs))
+                {
+                    Status = "error";
+                    Detail = "resampler altered public OBS frame";
+                    throw new PolicyStopException("resample_invariant");
+                }
+"@
+$resampleBlockPatched = @"
+                if (!_exactReplay)
+                {
+                    bool doMacroResample = _resampleMacro || _mode == "macro";
+                    Resampler.Rerandomise(ctx, _enc, _resampleSeed, PileOrder.Canonical, resampleMacroState: doMacroResample);
+                    _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                    if (!SearchExtension.SameFrame(_enc.Payload, beforeObs))
+                    {
+                        Status = "error";
+                        Detail = "resampler altered public OBS frame";
+                        throw new PolicyStopException("resample_invariant");
+                    }
+                }
+"@
+if (-not $shadowServe.Contains($resampleBlock)) {
+    throw "SpireNet ShadowServe resampler block changed; refusing exact-replay patch."
+}
+$shadowServe = $shadowServe.Replace($resampleBlock, $resampleBlockPatched)
+if (-not $shadowServe.Contains('bool exactReplay = ReadBool(req, "exact_replay", false);') -or
+    -not $shadowServe.Contains('if (!_exactReplay)')) {
+    throw "SpireNet exact-replay patch verification failed."
+}
+Set-Content -Path $shadowServePath -Value $shadowServe -NoNewline -Encoding utf8
 $sourceNotes = Join-Path $sourceRoot.FullName "notes"
 if (-not (Test-Path $sourceNotes)) {
     throw "SpireNet v1.1 notes directory was not found."
