@@ -151,6 +151,16 @@ export function runStateAdapterTests(): void {
   assert.equal(typeof state.piles.draw.knownCards[0].instanceId, "string");
   assert.equal("baseAddress" in state.piles.draw.knownCards[0], false);
 
+  const localOnlyCostFixture = createCombatSnapshotFixture();
+  localOnlyCostFixture.piles.hand[0].costIsHookComplete = false;
+  const localOnlyCostState = adaptCombatSnapshot(localOnlyCostFixture);
+  assert.deepEqual(localOnlyCostState.piles.hand.knownCards[0].currentCost, {
+    kind: "unknown", reason: "field-not-observed"
+  });
+  assert.deepEqual(localOnlyCostState.piles.hand.knownCards[0].localCost, {
+    kind: "known", value: 1
+  });
+
   const unknownCostFixture = createCombatSnapshotFixture();
   unknownCostFixture.piles.hand[0].costsX = null;
   const unknownCostState = adaptCombatSnapshot(unknownCostFixture);
