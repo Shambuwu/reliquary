@@ -45,6 +45,13 @@ if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
   throw new Error('Scry enemy reader must match ordered creature models to live NCreature intent nodes.');
 }
 
+if (!modelSource.includes("get Relics(): List<RelicModel> {\n    return new List(this.object('_relics'), RelicModel)") ||
+    !modelSource.includes("get PotionSlots(): List<PotionModel> {\n    return new List(this.object('_potionSlots'), PotionModel)") ||
+    modelSource.includes("this.object('Relics')") ||
+    modelSource.includes("this.object('PotionSlots')")) {
+  throw new Error('Scry Player inventory reader must use the game Player backing fields _relics and _potionSlots.');
+}
+
 if (!readerSource.includes('combat inventory incomplete:') ||
     !readerSource.includes('Player.Relics list access:') ||
     !readerSource.includes('Player.PotionSlots list access:') ||
