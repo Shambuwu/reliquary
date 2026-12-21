@@ -82,7 +82,7 @@ Copy-Item -Force $bootstrapSource (Join-Path $hostRoot "SpireHost.Driver\ShadowR
 Copy-Item -Force $mappingSource (Join-Path $hostRoot "SpireHost.Search\ShadowReplayMapping.cs")
 
 $sessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
-$sessionSource = Get-Content -Raw -Path $sessionPath
+$sessionSource = (Get-Content -Raw -Path $sessionPath).Replace("`r`n", "`n")
 $moduleRegistration = @"
         foreach (IDriverModule module in options.Modules)
         {
@@ -109,7 +109,7 @@ Set-Content -Path $sessionPath -Value $sessionSource -NoNewline -Encoding utf8
 # shadow search keeps fair-play re-randomisation; exact replay skips only that
 # transformation so the restored live RNG and pile order remain untouched.
 $shadowServePath = Join-Path $hostRoot "SpireHost.Search\ShadowServe.cs"
-$shadowServe = Get-Content -Raw -Path $shadowServePath
+$shadowServe = (Get-Content -Raw -Path $shadowServePath).Replace("`r`n", "`n")
 $readMacro = 'bool resampleMacro = ReadBool(req, "resample_macro", false);'
 $readExact = $readMacro + "`n        bool exactReplay = ReadBool(req, `"exact_replay`", false);"
 if (-not $shadowServe.Contains($readMacro)) {
