@@ -23,7 +23,8 @@
     "headless:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-headless-host.ps1",
     "scry:replay:selfcheck": "node scripts/scry-replay-selfcheck.mjs",
     "dist": "electron-vite build && electron-builder",
-    "dist:dir": "electron-vite build && electron-builder --dir"
+    "dist:dir": "electron-vite build && electron-builder --dir",
+    "headless:patch:selfcheck": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/spirenet-patch-selfcheck.ps1"
   },
   "build": {
     "appId": "me.brandonbarker.reliquary",
