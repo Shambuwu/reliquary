@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 export type LiveRunSaveStatus =
   | 'matched'
   | 'mismatch'
-  | 'mismatch'
   | 'not-found'
   | 'ambiguous'
   | 'unstable'
