@@ -29,11 +29,17 @@ npm run sts2:inspect -- --game-dir "C:\\path\\to\\Slay the Spire 2"
 npm run headless:prepare -- "C:\\path\\to\\Slay the Spire 2"
 \`\`\`
 
-The preparation script verifies the exact upstream commit, prepares a local
-copy of the game assemblies, creates the compile-time publicized assembly,
-applies the v0.113.1 replay-preflight correction, builds SpireHost, exports and
-checks the matching card vocabulary, runs upstream boot/driver/shadow/obs
-self-checks, creates an immutable dist, and verifies that dist.
+The build script verifies the installed release metadata and the full SHA-256
+fingerprint of `sts2.dll`, downloads the pinned SpireNet v1.1 source, applies
+Reliquary's fail-closed replay adapter patch, prepares a local copy of the game
+assemblies, creates the compile-time publicized assembly, applies the
+v0.113.1 replay-preflight correction, builds SpireHost, exports the matching
+card vocabulary, creates an immutable dist, verifies it, and copies the
+verified dist into `resources/SpireNet` for packaging with Reliquary.
+
+The `headless:prepare` npm command invokes this build. It reads
+`STS2_GAME_DIR` when set, otherwise it checks the standard Steam install
+location. The build requires the .NET 9 SDK and Python 3.10+.
 
 The game binaries and localization bundle are prepared from the user's local
 installation and are not committed to Reliquary. The script refuses an
