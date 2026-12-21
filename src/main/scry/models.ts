@@ -13,6 +13,7 @@
 import {
   Dictionary,
   List,
+  ScryError,
   ScryObject,
   ScryGodotObject,
   Stack,
