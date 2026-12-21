@@ -12,6 +12,11 @@ export type CombatEffect =
   | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; amountPerEnergy?: boolean; hitsPerEnergy?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
   | { type: 'block'; amount: number; upgradeAmount?: number; amountFromPlayerBlock?: boolean; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'multiplyEnergy'; multiplier: number; target: 'player' }
+  | { type: 'damageFromDrawPile'; upgradeAmount?: number; target: 'selectedEnemy' }
+  | { type: 'blockPerHandCard'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'exhaustAll'; target: 'player' }
+  | { type: 'exhaust'; amount: number; target: 'player' }
   | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'drawToHandSize'; handSize: number; upgradeAmount?: number; target: 'player' }
@@ -403,6 +408,30 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
       next.player.energy += amount
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Energy')
+    } else if (effect.type === 'multiplyEnergy') {
+      next.player.energy *= Math.max(0, effect.multiplier)
+      descriptionParts.push('multiply remaining Energy by ' + effect.multiplier)
+    } else if (effect.type === 'damageFromDrawPile') {
+      const targets = next.enemies.filter((enemy) => enemy.id === targetId && enemy.hp > 0)
+      for (const enemy of targets) {
+        const amount = Math.max(0, next.drawPileRemaining + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+        const dealt = damageEnemy(next, enemy, amount, 1, candidate.card.id)
+        if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
+      }
+    } else if (effect.type === 'blockPerHandCard') {
+      const count = next.handSize
+      const dexterity = combinedBlockBonus([...next.player.statuses, ...next.player.powers])
+      const amount = Math.max(0, count * (effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + dexterity))
+      next.player.block += amount
+      next.blockGained += amount
+      if (amount > 0) descriptionParts.push('gain ' + amount + ' Block from ' + count + ' hand card(s)')
+    } else if (effect.type === 'exhaustAll') {
+      next.handSize = 0
+      descriptionParts.push('exhaust the rest of the hand')
+    } else if (effect.type === 'exhaust') {
+      const amount = Math.min(Math.max(0, effect.amount), next.handSize)
+      next.handSize -= amount
+      if (amount > 0) descriptionParts.push('exhaust ' + amount + (amount === 1 ? ' card' : ' cards'))
     } else if (effect.type === 'loseHp') {
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
       if (next.player.hp != null) next.player.hp = Math.max(0, next.player.hp - amount)
