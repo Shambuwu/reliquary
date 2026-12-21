@@ -73,7 +73,7 @@ internal static class ShadowDecisionSnapshot
                 {
                     ["id"] = power.Id.Entry,
                     ["amount"] = power.Amount,
-                    ["skip_next_duration_tick"] = power.SkipNextDurationTick
+                    ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
                 });
             }
 
