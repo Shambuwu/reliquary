@@ -210,6 +210,25 @@ export function runCombatReplayTests(): void {
   assert.equal(stable.eventsFrom, 0);
   assert.equal(stable.events[0].hookId, 55);
 
+  // A reader restart can recover an arbitrarily long combat in bounded,
+  // ordered batches instead of getting permanently stuck behind a size guard.
+  const longEvents = new FakeList(
+    Array.from({ length: 2050 }, (_, index) => hookEvent(index, 1))
+  );
+  const longReplay = makeReplay('replay-long', longEvents);
+  const firstBatch = readCombatReplay(contextWithReplay(longReplay));
+  assert.equal(firstBatch.deltaComplete, true);
+  assert.equal(firstBatch.eventCount, 2050);
+  assert.equal(firstBatch.eventsFrom, 0);
+  assert.equal(firstBatch.events.length, 2048);
+  assert.equal(firstBatch.events[2047].index, 2047);
+  const secondBatch = readCombatReplay(contextWithReplay(longReplay));
+  assert.equal(secondBatch.deltaComplete, true);
+  assert.equal(secondBatch.eventsFrom, 2048);
+  assert.equal(secondBatch.events.length, 2);
+  assert.equal(secondBatch.events[0].index, 2048);
+  assert.equal(secondBatch.events[1].index, 2049);
+
   // Replacing the replay object resets the absolute event cursor.
   const replacementEvents = new FakeList([resumeEvent(99)]);
   const replacement = makeReplay('replay-2', replacementEvents);
