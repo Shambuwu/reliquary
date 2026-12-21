@@ -20,7 +20,7 @@
     "combat:selfcheck": "node scripts/combat-selfcheck.mjs",
     "sts2:inspect": "node scripts/inspect-sts2-install.mjs",
     "sts2:inspect:selfcheck": "node scripts/inspect-sts2-install.mjs --selfcheck",
-    "headless:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-headless-host.ps1",
+    "headless:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-headless-host.ps1",
     "scry:replay:selfcheck": "node scripts/scry-replay-selfcheck.mjs",
     "dist": "electron-vite build && electron-builder",
     "dist:dir": "electron-vite build && electron-builder --dir"
