@@ -75,7 +75,7 @@ internal static class ShadowLiveStateMatcher
                 Creature enemy = actualEnemies[i];
                 string prefix = "enemies[" + i + "]";
                 CheckString(item, "model_id", enemy.ModelId.Entry, prefix + ".model_id", mismatches, ref compared);
-                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.Id.Entry, prefix + ".next_move_id", mismatches, ref compared);
+                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.StateId, prefix + ".next_move_id", mismatches, ref compared);
                 CheckInt(item, "current_hp", enemy.CurrentHp, prefix + ".current_hp", mismatches, ref compared);
                 CheckInt(item, "max_hp", enemy.MaxHp, prefix + ".max_hp", mismatches, ref compared);
                 CheckInt(item, "block", enemy.Block, prefix + ".block", mismatches, ref compared);
