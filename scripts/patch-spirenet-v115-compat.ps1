@@ -280,7 +280,7 @@ Set-Content -Path $profilePath -Value $profile -NoNewline -Encoding utf8
 $treasurePath = Join-Path $HostRoot "SpireHost.Driver.Rooms\Treasure.cs"
 if (-not (Test-Path $treasurePath)) { throw "SpireNet Treasure.cs is missing." }
 $treasure = Get-Content -Raw -Path $treasurePath
-$treasure = Replace-ExactOnce $treasure 'using System.Collections.Generic;' ("using System.Collections.Generic;" + [string][char]10 + "using System.Reflection;") "v0.115.0 relic-pick round reflection namespace"
+$treasure = Replace-ExactOnce $treasure 'using System.Collections.Generic;' ("using System.Collections.Generic;" + [string][char]10 + "using System.Linq;" + [string][char]10 + "using System.Reflection;") "v0.115.0 relic-pick round reflection namespace"
 $roundHelper = @'
     private static int GetCurrentRelicPickRoundIndex(TreasureRoomRelicSynchronizer synchronizer)
     {
