@@ -9,9 +9,10 @@ import type {
 } from '@shared/types'
 
 export type CombatEffect =
-  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; target: 'selectedEnemy' | 'allEnemies' }
+  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
   | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
@@ -364,8 +365,13 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
           : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
+        const hpBefore = enemy.hp
         const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
+        if (hpBefore > 0 && enemy.hp <= 0 && effect.gainEnergyOnKill) {
+          next.player.energy += effect.gainEnergyOnKill
+          descriptionParts.push('gain ' + effect.gainEnergyOnKill + ' Energy for the kill')
+        }
       }
     } else if (effect.type === 'block') {
       const base = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
@@ -378,6 +384,10 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
       next.player.energy += amount
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Energy')
+    } else if (effect.type === 'loseHp') {
+      const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
+      if (next.player.hp != null) next.player.hp = Math.max(0, next.player.hp - amount)
+      if (amount > 0) descriptionParts.push('lose ' + amount + ' HP')
     } else if (effect.type === 'draw') {
       const requested = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
       const amount = Math.min(requested, next.drawPileRemaining)
@@ -422,11 +432,6 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     }
   }
 
-  const explanation =
-    descriptionParts.length > 0
-      ? descriptionParts.join('; ')
-      : candidate.rule.explanation ?? 'Play ' + candidate.name
-
   const afterimageBlock = [...next.player.statuses, ...next.player.powers].reduce(
     (total, power) => total + (power.blockPerCardPlayed ?? 0) * Math.max(0, power.amount),
     0
@@ -436,6 +441,11 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     next.blockGained += afterimageBlock
     descriptionParts.push('gain ' + afterimageBlock + ' Block from card-play powers')
   }
+
+  const explanation =
+    descriptionParts.length > 0
+      ? descriptionParts.join('; ')
+      : candidate.rule.explanation ?? 'Play ' + candidate.name
 
   next.actions.push({
     cardId: candidate.card.id,
