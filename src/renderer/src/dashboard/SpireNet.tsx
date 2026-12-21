@@ -59,7 +59,7 @@ export function SpireNet(): JSX.Element {
             <HeroTitle>SpireNet</HeroTitle>
           </div>
           <Pip $tone={tone(runtime)}>
-            {busy ? 'Preparing' : installed ? (runtime?.hostRunningWorkers ? 'Connected' : 'Ready · idle') : runtime?.status === 'error' ? 'Needs attention' : supported ? 'Setup required' : 'Not detected'}
+            {busy ? 'Preparing' : installed ? (runtime?.hostRunningWorkers ? 'Workers running' : 'Ready · idle') : runtime?.status === 'error' ? 'Needs attention' : supported ? 'Setup required' : 'Not detected'}
           </Pip>
         </Top>
         <Intro>
