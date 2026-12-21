@@ -19,6 +19,7 @@ import {
 } from './cardData'
 import { GamePack } from './gamePack'
 import { CombatReplayAccumulator } from './combatReplayAccumulator'
+import { CurrentRunSaveReader, type LiveRunSaveResult } from './currentRunSaveReader'
 // Types only: the reads themselves now happen in the forked reader process.
 import type {
   RawCard,
@@ -33,6 +34,7 @@ import type {
   Sts2Card,
   Sts2CardData,
   Sts2CardInfo,
+  Sts2CombatReplayState,
   Sts2EnemiesState,
   Sts2LayoutState,
   Sts2NGameState,
@@ -120,6 +122,8 @@ export interface ScryProviderCallbacks {
   onRaw?(raw: RawSnapshot, ctx: RawTapContext): void
   /** The out-of-band half of the same tap. */
   onRawSignal?(signal: RawTapSignal): void
+  /** A verified run-save checkpoint matched to the game's native MCR. Never contains game writes. */
+  onCombatReplay?(state: Sts2CombatReplayState, checkpoint: LiveRunSaveResult | null): void
   /**
    * Spire Codex's card catalog rows (the compendium's cached `/api/cards`), or
    * null when unavailable. A card-data source in its own right now that
@@ -132,6 +136,10 @@ export class Sts2ScryProvider {
   private reader: ReaderHost
   private replayAccumulator = new CombatReplayAccumulator()
   private replayStatePublished = false
+  private currentRunSaveReader: CurrentRunSaveReader | null = null
+  private currentRunSave: LiveRunSaveResult | null = null
+  private currentRunSaveToken: string | null = null
+  private currentRunSaveReadInFlight = false
   private readerPid: number | null = null
   private connectError: string | null = null
   private moduleLoaded = false
@@ -238,8 +246,9 @@ export class Sts2ScryProvider {
   private lastOfferKey = ''
   private offerKeyStreak = 0
 
-  constructor(private readonly cb: ScryProviderCallbacks) {
+  constructor(private readonly cb: ScryProviderCallbacks, appDataDir: string | null = null) {
     this.reader = new ReaderHost((msg) => this.onReaderMessage(msg))
+    this.currentRunSaveReader = appDataDir ? new CurrentRunSaveReader(appDataDir) : null
   }
 
   start(): void {
@@ -479,9 +488,61 @@ export class Sts2ScryProvider {
 
   private publishCombatReplay(delta: import('./readers').RawCombatReplay): void {
     const update = this.replayAccumulator.apply(delta)
-    if (!update.changed && this.replayStatePublished) return
-    this.replayStatePublished = true
-    this.cb.emit({ key: 'sts2.combatReplay', value: update.state })
+    if (delta.status === 'inactive') {
+      this.currentRunSave = null
+      this.currentRunSaveToken = null
+      this.currentRunSaveReadInFlight = false
+    } else if (delta.status === 'recording') {
+      if (this.currentRunSaveToken !== delta.replayToken) {
+        this.currentRunSave = null
+        this.currentRunSaveToken = delta.replayToken
+      }
+      this.readCurrentRunSave(delta)
+    }
+    if (update.changed || !this.replayStatePublished) {
+      this.replayStatePublished = true
+      this.cb.emit({ key: 'sts2.combatReplay', value: update.state })
+    }
+    this.cb.onCombatReplay?.(update.state, this.currentRunSave)
+  }
+
+  private readCurrentRunSave(delta: import('./readers').RawCombatReplay): void {
+    const reader = this.currentRunSaveReader
+    if (!reader || this.currentRunSaveReadInFlight || this.currentRunSave?.status === 'matched') return
+    if (!delta.checkpointPresent || delta.checkpointStartTime === null) return
+    if (delta.runStartTime === null || delta.checkpointStartTime !== delta.runStartTime) {
+      this.currentRunSave = {
+        status: 'invalid-start-time',
+        startTime: delta.checkpointStartTime,
+        saveJson: null,
+        sizeBytes: null,
+        mtimeMs: null,
+        diag: 'The live run timestamp does not match the replay checkpoint timestamp.'
+      }
+      return
+    }
+    this.currentRunSaveReadInFlight = true
+    const token = delta.replayToken
+    void reader.read(delta.checkpointStartTime).then((result) => {
+      if (this.running && this.currentRunSaveToken === token) {
+        this.currentRunSave = result
+        const state = this.replayAccumulator.current
+        this.cb.onCombatReplay?.(state, result)
+      }
+    }).catch((error) => {
+      if (this.currentRunSaveToken === token) {
+        this.currentRunSave = {
+          status: 'unreadable',
+          startTime: delta.checkpointStartTime!,
+          saveJson: null,
+          sizeBytes: null,
+          mtimeMs: null,
+          diag: error instanceof Error ? error.message : String(error)
+        }
+      }
+    }).finally(() => {
+      this.currentRunSaveReadInFlight = false
+    })
   }
 
   private handleProcessGone(): void {
