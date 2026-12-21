@@ -90,5 +90,6 @@ const enemies = new List(combatState.object('_enemies'));
 assert.equal(enemies.length, 1, 'ordered enemy list size should be readable');
 assert.equal(enemies.version, 4, 'ordered enemy list version should be readable');
 assert.equal(enemies.at(0)?.id, 'enemy-model-1', 'ordered enemy model should be readable');
+assert.equal(combatState.field('_enemies'), backingList, 'field() compatibility helper should use native get() too');
 
 console.log('Scry enemy-reader native get() contract and card-synergy persistence checks passed.');
