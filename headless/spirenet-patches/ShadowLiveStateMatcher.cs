@@ -169,8 +169,10 @@ internal static class ShadowLiveStateMatcher
             CheckString(item, "enchantment", card.Enchantment?.Id.Entry, prefix + ".enchantment", mismatches, ref compared);
             CheckString(item, "affliction", card.Affliction?.Id.Entry, prefix + ".affliction", mismatches, ref compared);
             CheckInt(item, "enchantment_amount", card.Enchantment?.Amount ?? 0, prefix + ".enchantment_amount", mismatches, ref compared);
+            CheckInt(item, "enchantment_status", card.Enchantment == null ? 0 : (int)card.Enchantment.Status, prefix + ".enchantment_status", mismatches, ref compared);
             CheckInt(item, "affliction_amount", card.Affliction?.Amount ?? 0, prefix + ".affliction_amount", mismatches, ref compared);
-            CheckBool(item, "is_permanent", card.IsPermanent, prefix + ".is_permanent", mismatches, ref compared);
+            CheckBool(item, "costs_x", card.EnergyCost.CostsX, prefix + ".costs_x", mismatches, ref compared);
+            CheckInt(item, "default_cost", card.EnergyCost.Canonical, prefix + ".default_cost", mismatches, ref compared);
         }
     }
 
