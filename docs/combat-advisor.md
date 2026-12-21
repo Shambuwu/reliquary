@@ -301,66 +301,6 @@ The event queue is intentionally small: deterministic FIFO dispatch, stable list
 The source used for these checks is a decompiled community mirror, not an official compatibility guarantee. Runtime labels and hooks must still be checked against each supported game build. The simulator is not connected to the existing advisor and this phase does not implement Beam Search.
 
 
-## Phase 5: expanded internal-state extraction
-
-### Source and compatibility boundary
-
-The reader changes in this phase are pinned to the same community decompile inspected in earlier phases, commit [64ed626b7ec9692bc54536b0123fc3cb580c28da](https://github.com/Hexpion/Slay-the-spire-2/tree/64ed626b7ec9692bc54536b0123fc3cb580c28da). Card enum/cost plausibility bounds in the Scry reader are documented against game build v0.113.1. This is not an official compatibility contract, and no live game session was available here to verify every field against the user's installed binary. Treat all private-field/property names as version-specific and keep per-field read failures nullable or incomplete.
-
-### Newly captured state
-
-- **Ordered card piles:** Scry now reads the model-owned `PlayerCombatState.DrawPile`, `Hand`, `DiscardPile`, `ExhaustPile`, and `PlayPile` `CardPile._cards` lists rather than reconstructing draw/discard/exhaust from UI pile containers. The arrays preserve list order. Each card includes a stringified live model address as `instanceId`, model ID, upgrade level, enchantment, affliction, permanent/deck-version marker, cycled flag, current/canonical cost where available, and tri-state X-cost semantics. No Scry wrapper or Godot object is sent to the renderer.
-- **Pile completeness:** Draw and play now have independent count and composition availability, just like hand/discard/exhaust. A slot that fails to materialize is omitted from known identities while the native count remains separate, so the adapter computes an explicit unidentified count. The invariant remains `total = known identities + unidentified slots`. A complete ordered draw list is retained, including hidden identities.
-- **Player resources and turn:** The snapshot includes current Energy, base `Player.MaxEnergy`, Stars from the combat state's stored `_stars`, HP, max HP, Block, current side, and combat round number. `MaxEnergy` is read from the Player property rather than `PlayerCombatState.MaxEnergy`, whose computed getter invokes a hook.
-- **Powers:** Power IDs and amounts remain captured. The reader additionally captures the public `PowerModel.SkipNextDurationTick` property independently. A failed lifecycle-field read does not discard an otherwise readable power identity/amount. If the power list itself is partial, the model preserves the readable prefix as an `incomplete` observation and the simulator refuses to treat it as complete.
-- **Relics:** The snapshot now includes each relic ID and the generic instance fields `Status`, `StackCount`, `IsWax`, and `IsMelted`. Each field is independently nullable. This is not a generic serialization of relic-specific private state or proof that the relic's hooks are simulated.
-- **Potions:** Potion slots are read in slot order, preserving empty slots as `id: null` when the slot itself was readable. A failed slot read is represented as incomplete, not as an empty potion slot. Only potion IDs and slot occupancy are captured, not arbitrary potion-specific mutable state.
-- **Enemies:** The reader preserves `CombatState.Enemies` order, assigns each observed creature a stringified model-address identity, reads the model ID, HP, max HP, Block, powers, and the current `MonsterModel.NextMove.StateId`. It does not read or invoke the move's action delegate. Intent lists now distinguish a successfully read empty list, a missing list, and a partially read prefix. A partial enemy collection makes the whole enemy observation unavailable to search rather than implying omitted enemies do not exist.
-
-The inspected source confirms `PlayerCombatState` owns the five named `CardPile` instances, `Creature.Monster.NextMove` is a `MoveState`, `MoveState.StateId` is its identifier, and `PowerModel.SkipNextDurationTick` is a public property backed by a private field. The reader uses only property/field reads. It does not call game methods, invoke delegates, execute enemy moves, or mutate the live game.
-
-### Identity and ordering semantics
-
-Card instance IDs are the string form of the live model address. They remain stable while that model object remains alive, including when it moves between piles, and are useful for distinguishing identical copies in one snapshot. They are not persistent IDs across process restarts or after an object is freed; address reuse is possible. Enemy IDs use the same strategy for the lifetime of the creature. Model IDs remain separate from instance IDs.
-
-The game source's draw operation reads `DrawPile.Cards.FirstOrDefault()`, so the adapter preserves index zero as the next draw position for this source revision. The independent `drawUnknownCards` operation now draws those known identities in order only when the entire draw pile is complete. If the list is partial, count is unknown, or a draw would require an unmodeled reshuffle, it returns uncertainty/unsupported without creating a successor. Branches clone the ordered arrays before movement, so one branch cannot consume another branch's cards.
-
-### Observation quality and remaining unavailable fields
-
-| State | Current representation | Remaining limitation |
-|---|---|---|
-| Draw/hand/discard/exhaust/play identities | Ordered arrays plus count, unidentified slots, completeness | A torn list is incomplete; no inferred positions for omitted slots |
-| Card identity and core metadata | String instance ID, model ID, upgrade, cost, X-cost, enchantment, affliction, permanent/cycled flags | Other card-specific private fields and arbitrary temporary modifications are not exhaustively captured |
-| Player Energy/MaxEnergy/Stars/HP/Block/round/side | Numeric observations with unknown on failed read | Other character-specific resources may exist and are not generalized |
-| Power identity/amount/skip-next flag | Per-field knowledge; partial list is explicitly incomplete | Generic duration is not inferable from Amount for arbitrary powers; custom power data and hook effects remain unmodeled |
-| Relic ID/status/stack/wax/melted | Per-instance generic fields | Relic-specific private counters, delegates, and hook behavior are not captured |
-| Potion slots and IDs | Ordered slot list, known-empty vs occupied vs unreadable | Potion-specific internal state and effect semantics remain unavailable |
-| Enemy order/identity/model/HP/Block/powers/current move ID | Ordered creature list and per-field knowledge | Full move-state machine, transitions, delegate body, targets, secondary effects, and future move RNG are not captured |
-| Enemy intents | Known, unknown, or incomplete observation | Labels are diagnostic only; damage-per-hit remains unreadable without invoking hook-aware game methods |
-| Orbs and pets | Not captured in this phase | Additional wrappers and field verification are required before modeling |
-| RNG | Explicitly `unknown: exact-state-unavailable` | No exact branch-reproducible PRNG snapshot has been established |
-
-The RNG model deliberately remains unavailable. Run streams, player streams, and per-monster RNGs are separate. The previously inspected seed/counter serialization does not reconstruct every internal PRNG state because random methods do not all consume the same number of underlying draws per counter increment. The new state model does not copy seed/counter pairs or pretend they are exact. No simulation branch advances a game RNG.
-
-### Simulator behavior and support boundary
-
-The simulator can now consume a complete ordered hidden draw pile for the existing draw operation. This is an observation capability, not a claim that card draw effects, shuffle hooks, reshuffles, generated cards, or arbitrary card/relic interactions are implemented. The captured play pile is currently preserved in state and cloned, but the supported card-play transition has not been broadened to claim full Play-pile lifecycle semantics. Enemy `NextMove.StateId` is diagnostic metadata only; it does not authorize execution or prediction of that move.
-
-The adapter keeps partial observations explicit. Unknown intent lists no longer become known-empty arrays. Known-empty intents require a successful read that returned an empty list. Partial intent and power reads retain their successfully observed prefix under an `incomplete` observation, which cannot be treated as complete by action generation or simulation. Relic fields that fail individually remain unknown even when the relic identity list is complete. Potion slot gaps are never converted into empty slots.
-
-### Highest-value remaining state gaps
-
-1. Exact RNG state for run, player, and monster streams, including every random-consuming method.
-2. Verified per-hit enemy damage and complete next-move action semantics without invoking the move delegate.
-3. Full card mutable state and per-card temporary modifiers.
-4. Relic-specific counters/state and verified trigger coverage.
-5. Potion-specific state and effects.
-6. Orb queue and pet state, including ordering and ownership.
-7. Turn-lifecycle and pile-movement semantics for the captured Play pile, reshuffles, and end-of-turn card retention.
-
-State availability must remain separate from mechanical support. No mechanic becomes supported solely because its IDs, counters, or state fields are now readable. Unsupported hooks, effects, and transitions continue to withhold deterministic successors. The independent simulator remains isolated from Scry objects and live game references.
-
-
 ## Phase 4: full internal-state simulation investigation
 
 ### Scope and source quality
@@ -465,4 +405,64 @@ No POC was implemented and no hypothetical game action was executed. The clone p
 4. An exact RNG snapshot/restore contract covering run streams, player streams, monster-local streams, and all methods that consume random values.
 5. A headless execution mode for card, potion, damage, death, pile, turn, and enemy actions that does not require live Godot scene nodes, animation waits, VFX, audio, or multiplayer synchronization.
 6. Automated graph-identity checks and before/after fingerprints for all live entities, piles, powers, relics, potions, managers, events, and RNG streams. A branch must be created isolated from the start; restoring the live game after execution is not an acceptable substitute.
+
+
+## Phase 5: expanded internal-state extraction
+
+### Source and compatibility boundary
+
+The reader changes in this phase are pinned to the same community decompile inspected in earlier phases, commit [64ed626b7ec9692bc54536b0123fc3cb580c28da](https://github.com/Hexpion/Slay-the-spire-2/tree/64ed626b7ec9692bc54536b0123fc3cb580c28da). Card enum/cost plausibility bounds in the Scry reader are documented against game build v0.113.1. This is not an official compatibility contract, and no live game session was available here to verify every field against the user's installed binary. Treat all private-field/property names as version-specific and keep per-field read failures nullable or incomplete.
+
+### Newly captured state
+
+- **Ordered card piles:** Scry now reads the model-owned `PlayerCombatState.DrawPile`, `Hand`, `DiscardPile`, `ExhaustPile`, and `PlayPile` `CardPile._cards` lists rather than reconstructing draw/discard/exhaust from UI pile containers. The arrays preserve list order. Each card includes a stringified live model address as `instanceId`, model ID, upgrade level, enchantment, affliction, permanent/deck-version marker, cycled flag, current/canonical cost where available, and tri-state X-cost semantics. No Scry wrapper or Godot object is sent to the renderer.
+- **Pile completeness:** Draw and play now have independent count and composition availability, just like hand/discard/exhaust. A slot that fails to materialize is omitted from known identities while the native count remains separate, so the adapter computes an explicit unidentified count. The invariant remains `total = known identities + unidentified slots`. A complete ordered draw list is retained, including hidden identities.
+- **Player resources and turn:** The snapshot includes current Energy, base `Player.MaxEnergy`, Stars from the combat state's stored `_stars`, HP, max HP, Block, current side, and combat round number. `MaxEnergy` is read from the Player property rather than `PlayerCombatState.MaxEnergy`, whose computed getter invokes a hook.
+- **Powers:** Power IDs and amounts remain captured. The reader additionally captures the public `PowerModel.SkipNextDurationTick` property independently. A failed lifecycle-field read does not discard an otherwise readable power identity/amount. If the power list itself is partial, the model preserves the readable prefix as an `incomplete` observation and the simulator refuses to treat it as complete.
+- **Relics:** The snapshot now includes each relic ID and the generic instance fields `Status`, `StackCount`, `IsWax`, and `IsMelted`. Each field is independently nullable. This is not a generic serialization of relic-specific private state or proof that the relic's hooks are simulated.
+- **Potions:** Potion slots are read in slot order, preserving empty slots as `id: null` when the slot itself was readable. A failed slot read is represented as incomplete, not as an empty potion slot. Only potion IDs and slot occupancy are captured, not arbitrary potion-specific mutable state.
+- **Enemies:** The reader preserves `CombatState.Enemies` order, assigns each observed creature a stringified model-address identity, reads the model ID, HP, max HP, Block, powers, and the current `MonsterModel.NextMove.StateId`. It does not read or invoke the move's action delegate. Intent lists now distinguish a successfully read empty list, a missing list, and a partially read prefix. A partial enemy collection makes the whole enemy observation unavailable to search rather than implying omitted enemies do not exist.
+
+The inspected source confirms `PlayerCombatState` owns the five named `CardPile` instances, `Creature.Monster.NextMove` is a `MoveState`, `MoveState.StateId` is its identifier, and `PowerModel.SkipNextDurationTick` is a public property backed by a private field. The reader uses only property/field reads. It does not call game methods, invoke delegates, execute enemy moves, or mutate the live game.
+
+### Identity and ordering semantics
+
+Card instance IDs are the string form of the live model address. They remain stable while that model object remains alive, including when it moves between piles, and are useful for distinguishing identical copies in one snapshot. They are not persistent IDs across process restarts or after an object is freed; address reuse is possible. Enemy IDs use the same strategy for the lifetime of the creature. Model IDs remain separate from instance IDs.
+
+The game source's draw operation reads `DrawPile.Cards.FirstOrDefault()`, so the adapter preserves index zero as the next draw position for this source revision. The independent `drawUnknownCards` operation now draws those known identities in order only when the entire draw pile is complete. If the list is partial, count is unknown, or a draw would require an unmodeled reshuffle, it returns uncertainty/unsupported without creating a successor. Branches clone the ordered arrays before movement, so one branch cannot consume another branch's cards.
+
+### Observation quality and remaining unavailable fields
+
+| State | Current representation | Remaining limitation |
+|---|---|---|
+| Draw/hand/discard/exhaust/play identities | Ordered arrays plus count, unidentified slots, completeness | A torn list is incomplete; no inferred positions for omitted slots |
+| Card identity and core metadata | String instance ID, model ID, upgrade, cost, X-cost, enchantment, affliction, permanent/cycled flags | Other card-specific private fields and arbitrary temporary modifications are not exhaustively captured |
+| Player Energy/MaxEnergy/Stars/HP/Block/round/side | Numeric observations with unknown on failed read | Other character-specific resources may exist and are not generalized |
+| Power identity/amount/skip-next flag | Per-field knowledge; partial list is explicitly incomplete | Generic duration is not inferable from Amount for arbitrary powers; custom power data and hook effects remain unmodeled |
+| Relic ID/status/stack/wax/melted | Per-instance generic fields | Relic-specific private counters, delegates, and hook behavior are not captured |
+| Potion slots and IDs | Ordered slot list, known-empty vs occupied vs unreadable | Potion-specific internal state and effect semantics remain unavailable |
+| Enemy order/identity/model/HP/Block/powers/current move ID | Ordered creature list and per-field knowledge | Full move-state machine, transitions, delegate body, targets, secondary effects, and future move RNG are not captured |
+| Enemy intents | Known, unknown, or incomplete observation | Labels are diagnostic only; damage-per-hit remains unreadable without invoking hook-aware game methods |
+| Orbs and pets | Not captured in this phase | Additional wrappers and field verification are required before modeling |
+| RNG | Explicitly `unknown: exact-state-unavailable` | No exact branch-reproducible PRNG snapshot has been established |
+
+The RNG model deliberately remains unavailable. Run streams, player streams, and per-monster RNGs are separate. The previously inspected seed/counter serialization does not reconstruct every internal PRNG state because random methods do not all consume the same number of underlying draws per counter increment. The new state model does not copy seed/counter pairs or pretend they are exact. No simulation branch advances a game RNG.
+
+### Simulator behavior and support boundary
+
+The simulator can now consume a complete ordered hidden draw pile for the existing draw operation. This is an observation capability, not a claim that card draw effects, shuffle hooks, reshuffles, generated cards, or arbitrary card/relic interactions are implemented. The captured play pile is currently preserved in state and cloned, but the supported card-play transition has not been broadened to claim full Play-pile lifecycle semantics. Enemy `NextMove.StateId` is diagnostic metadata only; it does not authorize execution or prediction of that move.
+
+The adapter keeps partial observations explicit. Unknown intent lists no longer become known-empty arrays. Known-empty intents require a successful read that returned an empty list. Partial intent and power reads retain their successfully observed prefix under an `incomplete` observation, which cannot be treated as complete by action generation or simulation. Relic fields that fail individually remain unknown even when the relic identity list is complete. Potion slot gaps are never converted into empty slots.
+
+### Highest-value remaining state gaps
+
+1. Exact RNG state for run, player, and monster streams, including every random-consuming method.
+2. Verified per-hit enemy damage and complete next-move action semantics without invoking the move delegate.
+3. Full card mutable state and per-card temporary modifiers.
+4. Relic-specific counters/state and verified trigger coverage.
+5. Potion-specific state and effects.
+6. Orb queue and pet state, including ordering and ownership.
+7. Turn-lifecycle and pile-movement semantics for the captured Play pile, reshuffles, and end-of-turn card retention.
+
+State availability must remain separate from mechanical support. No mechanic becomes supported solely because its IDs, counters, or state fields are now readable. Unsupported hooks, effects, and transitions continue to withhold deterministic successors. The independent simulator remains isolated from Scry objects and live game references.
 
