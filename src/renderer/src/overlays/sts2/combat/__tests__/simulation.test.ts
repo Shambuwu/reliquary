@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { adaptCombatSnapshot } from "../stateAdapter";
+import { createCombatSnapshotFixture } from "./fixtures";
+import { spendEnergy, gainBlock, damageEnemy, applyPower, drawUnknownCards, moveHandCardToDiscard } from "../simulation/operations";
+import { generateCombatActions } from "../actions/generate";
+import { resolveCardEffects } from "../simulation/effects";
+
+export function runSimulationTests(): void {
+  const fixture = createCombatSnapshotFixture();
+  fixture.piles.relics = [];
+  const state = adaptCombatSnapshot(fixture);
+
+  const spent = spendEnergy(state, 1);
+  assert.equal(spent.kind, "known");
+  if (spent.kind === "known") {
+    assert.deepEqual(spent.value.player.energy, { kind: "known", value: 2 });
+    assert.deepEqual(state.player.energy, { kind: "known", value: 3 });
+  }
+  assert.equal(spendEnergy(state, 4).kind, "unsupported");
+  const unknownEnergy = {
+    ...state,
+    player: { ...state.player, energy: { kind: "unknown" as const, reason: "field-not-observed" as const } }
+  };
+  assert.equal(spendEnergy(unknownEnergy, 1).kind, "uncertain");
+
+  const blocked = gainBlock(state, 3);
+  assert.equal(blocked.kind, "known");
+  if (blocked.kind === "known") assert.deepEqual(blocked.value.player.block, { kind: "known", value: 5 });
+
+  const damaged = damageEnemy(state, "enemy-1", 6, 2);
+  assert.equal(damaged.kind, "known");
+  if (damaged.kind === "known" && damaged.value.enemies.kind === "known") {
+    assert.deepEqual(damaged.value.enemies.value[0].hp, { kind: "known", value: 8 });
+    assert.deepEqual(damaged.value.enemies.value[0].block, { kind: "known", value: 0 });
+  }
+
+  const applied = applyPower(state, { side: "player" }, "WEAK_POWER", 1);
+  assert.equal(applied.kind, "known");
+  if (applied.kind === "known" && applied.value.player.powers.kind === "known") {
+    assert.deepEqual(applied.value.player.powers.value[0].duration, {
+      kind: "unknown", reason: "field-not-observed"
+    });
+    assert.deepEqual(applied.value.player.powers.value[0].skipNextDurationTick, {
+      kind: "unknown", reason: "field-not-observed"
+    });
+  }
+
+  const drawn = drawUnknownCards(state, 1);
+  assert.equal(drawn.kind, "known");
+  if (drawn.kind === "known") {
+    assert.deepEqual(drawn.value.piles.draw.count, { kind: "known", value: 1 });
+    assert.deepEqual(drawn.value.piles.hand.count, { kind: "known", value: 2 });
+    assert.equal(drawn.value.piles.hand.knownCards.length, 1);
+    assert.deepEqual(drawn.value.piles.hand.unidentifiedCount, { kind: "known", value: 1 });
+    const generated = generateCombatActions(drawn.value);
+    assert.equal(generated.kind, "uncertain");
+    assert.equal(generated.actions.filter((action) => action.kind === "play-card").length, 1);
+  }
+
+  const moved = moveHandCardToDiscard(state, "hand:0:STRIKE");
+  assert.equal(moved.kind, "known");
+  if (moved.kind === "known") {
+    assert.equal(moved.value.piles.hand.knownCards.length, 0);
+    assert.equal(moved.value.piles.discard.knownCards.length, 1);
+    assert.deepEqual(moved.value.piles.hand.count, { kind: "known", value: 0 });
+    assert.deepEqual(moved.value.piles.discard.count, { kind: "known", value: 1 });
+  }
+
+  // Relics are not silently ignored during card damage calculation.
+  const relicState = adaptCombatSnapshot(createCombatSnapshotFixture());
+  const cardDamage = resolveCardEffects(relicState, [
+    { kind: "damage", amount: 6, hits: 1, target: "selected-enemy" }
+  ], "enemy-1");
+  assert.equal(cardDamage.kind, "unsupported");
+  if (cardDamage.kind === "unsupported") {
+    assert.ok(cardDamage.issues.some((issue) => issue.code === "unsupported-relic"));
+  }
+}
