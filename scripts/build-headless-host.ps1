@@ -55,6 +55,11 @@ if ($actualHash -ne $expectedHash) {
     throw "Wrong sts2.dll fingerprint. Expected $expectedHash, got $actualHash."
 }
 
+# Never let a host built for the previous Steam branch survive a failed rebuild.
+# The output directory is branch-specific even though its package path is shared.
+$resourceDir = Join-Path $repoRoot "resources\SpireNet"
+if (Test-Path $resourceDir) { Remove-Item -Recurse -Force $resourceDir }
+
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) { throw ".NET 9 SDK is required." }
 $sdks = & dotnet --list-sdks
