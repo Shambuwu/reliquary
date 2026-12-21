@@ -57,6 +57,13 @@ export interface EngineDecisionSnapshot {
       costs_x: boolean
     }>>
     potions: Array<string | null>
+    relics: Array<{
+      id: string
+      status: number
+      stack_count: number
+      is_wax: boolean
+      is_melted: boolean
+    }>
   }
 }
 
