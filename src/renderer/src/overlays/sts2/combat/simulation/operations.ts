@@ -297,8 +297,9 @@ export function moveHandCardToDiscard(
 }
 
 /**
- * Draws only an unidentified slot. The operation never reads hidden draw card
- * identities and never assigns a guessed card ID to the hand.
+ * Draws from the observed ordered draw pile. The game consumes Cards.FirstOrDefault(),
+ * so index zero is the next card. A partial composition cannot safely identify the
+ * next card because failed slots are omitted from the transported array.
  */
 export function drawUnknownCards(
   state: CombatState,
@@ -314,22 +315,33 @@ export function drawUnknownCards(
   if (draw.count.kind === "unknown" || draw.unidentifiedCount.kind === "unknown") {
     return uncertainCheck("draw-pile-count-unknown", "Cannot establish how many cards can be drawn.");
   }
-  if (draw.knownCards.length > 0 || draw.compositionComplete) {
-    return unsupportedCheck("draw-pile-visibility", "Draw pile identities must remain hidden from the combat engine.");
-  }
   if (amount > draw.count.value) {
     return unsupportedCheck("draw-would-reshuffle", "Drawing beyond the known draw-pile count would require an unmodeled reshuffle.");
   }
+  if (amount === 0) return knownCheck(cloneCombatState(state));
+  if (!draw.compositionComplete) {
+    return uncertainCheck("draw-order-incomplete", "The next card identity is not proven because draw-pile composition is incomplete.");
+  }
+  if (draw.knownCards.length !== draw.count.value) {
+    return unsupportedCheck("draw-pile-invariant", "Complete draw-pile composition does not match its observed count.");
+  }
 
   const next = cloneCombatState(state);
-  next.piles.draw.count = knownValue(draw.count.value - amount);
-  next.piles.draw.unidentifiedCount = knownValue(draw.unidentifiedCount.value - amount);
+  const drawn = next.piles.draw.knownCards.splice(0, amount);
+  next.piles.draw.count = knownValue(next.piles.draw.count.kind === "known" ? next.piles.draw.count.value - amount : 0);
+  next.piles.draw.unidentifiedCount = knownValue(0);
+  next.piles.draw.compositionComplete = true;
+
+  next.piles.hand.knownCards.push(...drawn);
   next.piles.hand.count = adjustTotalCount(next.piles.hand.count, amount);
-  next.piles.hand.unidentifiedCount = adjustUnknownCount(next.piles.hand.unidentifiedCount, amount);
-  next.piles.hand.compositionComplete = false;
+  next.piles.hand.unidentifiedCount = adjustUnknownCount(next.piles.hand.unidentifiedCount, 0);
+  if (next.piles.hand.compositionComplete) {
+    next.piles.hand.count = knownValue(next.piles.hand.knownCards.length);
+    next.piles.hand.unidentifiedCount = knownValue(0);
+  }
 
   const nextIntegrity = validatePileAccounting(next);
   return nextIntegrity.kind === "known"
     ? knownCheck(next)
-    : unsupportedCheck("invalid-pile-accounting", "Unknown draw slots violated pile count invariants.");
+    : unsupportedCheck("invalid-pile-accounting", "Ordered draw violated pile count invariants.");
 }
