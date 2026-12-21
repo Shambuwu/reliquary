@@ -80,4 +80,29 @@ foreach ($relative in @(
     }
 }
 
+$decisionSnapshotPath = Join-Path $hostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs"
+$decisionSnapshot = Get-Content -Raw -Path $decisionSnapshotPath
+$requiredSnapshotFields = @(
+    '["skip_next_duration_tick"] = power.SkipNextDurationTick',
+    '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
+    '["default_cost"] = card.EnergyCost.Canonical'
+)
+foreach ($needle in $requiredSnapshotFields) {
+    if (-not $decisionSnapshot.Contains($needle)) {
+        throw "Generated ShadowDecisionSnapshot is missing a field required by the live-state matcher: $needle"
+    }
+}
+
+$matcherPath = Join-Path $hostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs"
+$matcher = Get-Content -Raw -Path $matcherPath
+foreach ($needle in @(
+    'CheckBool(item, "skip_next_duration_tick"',
+    'CheckInt(item, "enchantment_status"',
+    'CheckInt(item, "default_cost"'
+)) {
+    if (-not $matcher.Contains($needle)) {
+        throw "Pinned ShadowLiveStateMatcher no longer checks the expected live-state field: $needle"
+    }
+}
+
 Write-Host "OK: SpireNet v1.1 exact-source patch compatibility checks passed."
