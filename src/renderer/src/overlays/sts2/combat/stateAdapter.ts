@@ -16,6 +16,7 @@ import {
   type CombatPower,
   type CombatState,
   type Knowledge,
+  type Observation,
   type UnknownReason
 } from "./model";
 
@@ -205,25 +206,38 @@ function playerRelics(piles: Sts2PileState | null): Knowledge<CombatRelic[]> {
   }));
 }
 
-function playerPotions(piles: Sts2PileState | null): Knowledge<CombatPotionSlot[]> {
+function playerPotions(piles: Sts2PileState | null): Observation<CombatPotionSlot[]> {
   if (piles?.potionSlots == null) return unknownValue("field-not-observed");
-  if (piles.potionSlotsComplete !== true || piles.potionSlots.some((slot) => !slot.readable)) {
-    return unknownValue("incomplete-data");
-  }
-  return knownValue(piles.potionSlots.map((slot, slotIndex) => ({
+  const slots = piles.potionSlots.map((slot, slotIndex) => ({
     slotIndex,
-    potionId: knownValue(slot.id)
-  })));
+    potionId: slot.readable ? knownValue(slot.id) : unknownValue("field-not-observed")
+  }));
+  return piles.potionSlotsComplete === true && piles.potionSlots.every((slot) => slot.readable)
+    ? knownValue(slots)
+    : { kind: "incomplete", known: slots, reason: "incomplete-data" };
 }
 
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
   return enemies.map((enemy, index) => {
     const intents = enemy.intents;
-    const currentIntents: Knowledge<CombatIntent[]> =
+    const currentIntents: Observation<CombatIntent[]> =
       intents == null
         ? unknownValue("field-not-observed")
         : enemy.intentsComplete === false
-          ? unknownValue("incomplete-data")
+          ? { kind: "incomplete", known: intents.map((intent) => ({
+              type: intent.type,
+              valueLabel: intent.valueLabel,
+              attack: intent.type.endsWith("SingleAttackIntent") || intent.type.endsWith("MultiAttackIntent")
+                ? knownValue({
+                    damagePerHit: numberKnowledge(intent.damagePerHit),
+                    hitCount: numberKnowledge(intent.hitCount),
+                    damageAlreadyModified: booleanKnowledge(intent.damageAlreadyModified),
+                    complete: intent.attackDataComplete === true,
+                    moveExecutionVerified: false,
+                    postDamageHooksVerified: false
+                  })
+                : unknownValue("field-not-observed")
+            })), reason: "incomplete-data" }
           : knownValue(intents.map((intent) => ({
               type: intent.type,
               valueLabel: intent.valueLabel,
