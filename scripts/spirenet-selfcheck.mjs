@@ -58,7 +58,7 @@ assert.ok(main.includes('new SpireNetManager('));
 assert.ok(main.includes('await spireNetManager.initialize()'));
 assert.ok(main.includes('gameDirectory,'));
 assert.ok(main.includes('dotnetRoot: spireNetManager.dotnetRoot'));
-assert.ok(manager.includes('https://github.com/YuuLuo/spirenet'));
+assert.ok(builder.includes('https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip'));
 assert.ok(manager.includes("'v0.115.0'"));
 assert.ok(manager.includes("'v0.111.1'"));
 assert.ok(hostClient.includes("args.push('--game-dir', this.gameDirectory)"));
