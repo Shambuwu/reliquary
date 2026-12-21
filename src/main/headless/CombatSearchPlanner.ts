@@ -276,13 +276,27 @@ export async function searchCombatWithSpireNet(
       const batch = tasks.slice(offset, offset + capacity)
       offset += batch.length
 
-      const results = await Promise.all(batch.map(async task => {
+      const batchPromise = Promise.all(batch.map(async task => {
         const prefix = [...task.parent.prefix, task.action.index]
         const fingerprints = [...task.parent.fingerprints, task.action.fingerprint]
         const request = makeRequest(liveRequest, 'branch', prefix, fingerprints)
         const summary = await pool.run(request)
         return { task, prefix, fingerprints, summary }
       }))
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined
+      const remainingMs = Math.max(1, deadline - Date.now())
+      const timed = await Promise.race([
+        batchPromise.then(results => ({ timedOut: false as const, results })),
+        new Promise<{ timedOut: true; results: never[] }>(resolve => {
+          timeoutHandle = setTimeout(() => resolve({ timedOut: true, results: [] }), remainingMs)
+        })
+      ])
+      if (timeoutHandle) clearTimeout(timeoutHandle)
+      if (timed.timedOut) {
+        complete = false
+        break
+      }
+      const results = timed.results
 
       for (const result of results) {
         visitedNodes++
