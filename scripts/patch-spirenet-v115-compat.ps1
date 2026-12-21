@@ -97,4 +97,22 @@ if ($combat.Contains("MelodyCmd.PlayedThisTurn") -or -not $combat.Contains("Melo
 }
 Set-Content -Path $combatPath -Value $combat -NoNewline -Encoding utf8
 
+# SpireNet v1.1's replay preflight still names v0.113.0/16ac0fe3. Keep its
+# fail-closed behavior, but move the exact host profile to v0.115.0/5b7e59a8.
+$replayerPath = Join-Path $HostRoot "SpireHost.Replay\McrReplayer.cs"
+if (-not (Test-Path $replayerPath)) { throw "SpireNet McrReplayer.cs is missing." }
+$replayer = Get-Content -Raw -Path $replayerPath
+$oldCondition = 'r.version != "v0.113.0" || r.gitCommit != "16ac0fe3"'
+$newCondition = 'r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"'
+$oldMessage = 'host is v0.113.0/16ac0fe3'
+$newMessage = 'host is v0.115.0/5b7e59a8'
+if (-not $replayer.Contains($oldCondition) -or -not $replayer.Contains($oldMessage)) {
+    throw "SpireNet replay preflight changed. Refusing to patch an unrecognized source file."
+}
+$replayer = $replayer.Replace($oldCondition, $newCondition).Replace($oldMessage, $newMessage)
+if ($replayer.Contains($oldCondition) -or -not $replayer.Contains($newCondition)) {
+    throw "SpireNet replay preflight v0.115.0 patch verification failed."
+}
+Set-Content -Path $replayerPath -Value $replayer -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
