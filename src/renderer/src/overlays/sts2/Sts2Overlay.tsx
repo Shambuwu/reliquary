@@ -110,6 +110,7 @@ export function Sts2Overlay(): JSX.Element {
         <ErrorBoundary name="CombatAdvisor" resetKey={advisorResetKey} fallback={<OverlayPanelFailure label="Combat advisor" onRetry={retryOverlayPanels} />}>
           <CombatAdvisor
             hand={pileState?.hand ?? []}
+            drawPileCount={pileState?.draw.length ?? 0}
             cardData={cardData}
             enemiesState={enemiesState}
             currentSide={enemiesState.currentSide}
