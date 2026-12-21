@@ -137,6 +137,15 @@ function cardMeta(card: CardModel, id: string): RawCardMeta | null {
  * `toCardData(c as CardModel)` over a `T | undefined`, which asserted away the
  * one case that actually happens and threw on it — losing the whole poll tick.
  */
+function stableInstanceAddress(value: any): string {
+  if (value === null || value === undefined) throw new Error("Missing model instance address")
+  const address = String(value)
+  if (!address || address === "null" || address === "undefined" || address === "[object Object]") {
+    throw new Error("Invalid model instance address")
+  }
+  return address
+}
+
 export function toCardData(card: CardModel | null | undefined): RawCard | null {
   if (!card) return null
   try {
@@ -144,7 +153,7 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
     const id = card.Id.Entry
     const meta = cardMeta(card, id)
     return {
-      instanceId: String(card.baseAddress),
+      instanceId: stableInstanceAddress(card.baseAddress),
       id,
       meta,
       upgradeLevel: card._currentUpgradeLevel,
@@ -619,6 +628,11 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         return false
       }
     })
+    let instanceAddress: string
+    try { instanceAddress = stableInstanceAddress(entity.baseAddress) } catch {
+      enemiesComplete = false
+      continue
+    }
     const currentHp = readNumber(() => entity._currentHp)
     if (currentHp !== null && currentHp <= 0) continue
     let name = 'Enemy ' + (index + 1)
@@ -667,7 +681,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     }
     const powers = readPowers(entity)
     enemies.push({
-      id: 'enemy@' + String(entity.baseAddress),
+      id: 'enemy@' + instanceAddress,
       modelId,
       nextMoveId: readString(() => entity.Monster!.NextMove.StateId),
       name,
