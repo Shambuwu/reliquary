@@ -191,6 +191,10 @@ export function CombatAdvisor({
                   <strong>{plan.expectedRetaliationDamage}</strong>
                 </OutcomeRow>
                 <OutcomeRow>
+                  <span>Max HP gained</span>
+                  <strong>{plan.maxHpGained}</strong>
+                </OutcomeRow>
+                <OutcomeRow>
                   <span>Cards drawn</span>
                   <strong>{plan.cardsDrawn}</strong>
                 </OutcomeRow>
