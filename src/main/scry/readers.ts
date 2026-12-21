@@ -337,6 +337,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
           try { isMelted = relic.IsMelted } catch { relicInstancesComplete = false }
           relicInstances.push({ id: relic.Id.Entry, status, stackCount, isWax, isMelted })
         }
+        if (relicList.version !== relicVersion) {
+          relicsComplete = false
+          relicInstancesComplete = false
+        }
       }
     } catch {
       relicInstances = null
@@ -344,9 +348,11 @@ export function readPileState(context: GodotContext): RawPileState | null {
     }
     try {
       if (player) {
+        const potionList = player.PotionSlots
+        const potionVersion = potionList.version
         potionSlots = []
         potionSlotsComplete = true
-        for (const potion of player.PotionSlots) {
+        for (const potion of potionList) {
           if (!potion) {
             potionSlots.push({ id: null, readable: true })
           } else {
@@ -358,6 +364,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
             }
           }
         }
+        if (potionList.version !== potionVersion) potionSlotsComplete = false
       }
     } catch {
       potionSlots = null
@@ -561,6 +568,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   ): { powers: RawCombatPower[] | null; complete: boolean } => {
     try {
       const list = creature._powers
+      const versionBefore = list.version
       const powers: RawCombatPower[] = []
       let complete = true
       for (let index = 0; index < list.length; index++) {
@@ -586,7 +594,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
           break
         }
       }
-      return { powers, complete }
+      return { powers, complete: complete && list.version === versionBefore }
     } catch {
       return { powers: null, complete: false }
     }
@@ -599,6 +607,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   // Read that same model list and match visuals by object identity, rather
   // than assuming Godot child order is game execution order.
   const orderedEnemies = room._visuals.CombatState.Enemies
+  const enemyListVersion = orderedEnemies.version
   for (let index = 0; index < orderedEnemies.length; index++) {
     const entity = orderedEnemies.at(index)
     if (!entity) {
@@ -673,6 +682,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       intentsComplete
     })
   }
+
+  if (orderedEnemies.version !== enemyListVersion) enemiesComplete = false
 
   let player: RawEnemiesState['player'] = null
   try {
