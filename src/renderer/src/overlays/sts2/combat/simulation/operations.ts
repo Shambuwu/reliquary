@@ -137,6 +137,13 @@ export function damageEnemy(
   if (updated.hp.kind === "unknown" || updated.block.kind === "unknown") {
     return uncertainCheck("enemy-defence-unknown", `Enemy ${enemyId} HP or Block became unknown while cloning.`);
   }
+  if (!Number.isSafeInteger(updated.hp.value) || updated.hp.value < 0 ||
+      !Number.isSafeInteger(updated.block.value) || updated.block.value < 0) {
+    return unsupportedCheck("invalid-enemy-defence", `Enemy ${enemyId} HP or Block is invalid.`);
+  }
+  if (updated.hp.value === 0) {
+    return unsupportedCheck("dead-target", `Enemy ${enemyId} is already defeated.`);
+  }
   let hp = updated.hp.value;
   let block = updated.block.value;
   for (let hit = 0; hit < hitCount; hit++) {
@@ -144,6 +151,12 @@ export function damageEnemy(
     const absorbed = Math.min(block, damagePerHit);
     block -= absorbed;
     hp = Math.max(0, hp - (damagePerHit - absorbed));
+    if (hp === 0) {
+      return unsupportedCheck(
+        "enemy-death-cleanup-unsupported",
+        "Enemy death removal and death-trigger ordering are not modeled."
+      );
+    }
   }
   updated.hp = knownValue(hp);
   updated.block = knownValue(block);

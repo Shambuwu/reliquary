@@ -84,6 +84,21 @@ export function runSimulationTests(): void {
     assert.deepEqual(damaged.value.enemies.value[0].block, { kind: "known", value: 0 });
   }
 
+
+  if (state.enemies.kind === "known") {
+    const lowHpState = {
+      ...state,
+      enemies: knownValue(state.enemies.value.map((enemy) =>
+        enemy.id === "enemy-1" ? { ...enemy, hp: knownValue(6) } : enemy
+      ))
+    };
+    const lethalOperation = damageEnemy(lowHpState, "enemy-1", 6);
+    assert.equal(lethalOperation.kind, "unsupported");
+    if (lethalOperation.kind === "unsupported") {
+      assert.ok(lethalOperation.issues.some((issue) => issue.code === "enemy-death-cleanup-unsupported"));
+    }
+  }
+
   const powerWithKnownLifecycle = {
     ...state,
     player: {
