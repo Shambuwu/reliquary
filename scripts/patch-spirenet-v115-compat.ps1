@@ -273,4 +273,75 @@ if (-not $profile.Contains('SetStandardModeStat(cs, "TotalWins", 1)') -or
 }
 Set-Content -Path $profilePath -Value $profile -NoNewline -Encoding utf8
 
+
+# v0.115.0 added a required round token to PickRelicAction. Read the active
+# synchronizer token instead of guessing, so delayed votes from an earlier
+# relic-picking round cannot be applied to a later round.
+$treasurePath = Join-Path $HostRoot "SpireHost.Driver.Rooms\Treasure.cs"
+if (-not (Test-Path $treasurePath)) { throw "SpireNet Treasure.cs is missing." }
+$treasure = Get-Content -Raw -Path $treasurePath
+$treasure = Replace-ExactOnce $treasure 'using System.Collections.Generic;' ("using System.Collections.Generic;" + [string][char]10 + "using System.Reflection;") "v0.115.0 relic-pick round reflection namespace"
+$roundHelper = @'
+    private static int GetCurrentRelicPickRoundIndex(TreasureRoomRelicSynchronizer synchronizer)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Type type = synchronizer.GetType();
+        string[] knownNames =
+        {
+            "CurrentRoundIndex", "RoundIndex", "_currentRoundIndex", "_roundIndex",
+            "currentRoundIndex", "roundIndex", "RelicPickRoundIndex", "_relicPickRoundIndex"
+        };
+        foreach (string name in knownNames)
+        {
+            PropertyInfo? property = type.GetProperty(name, flags);
+            if (property != null && property.PropertyType == typeof(int) &&
+                property.GetIndexParameters().Length == 0)
+            {
+                return (int)(property.GetValue(synchronizer) ??
+                    throw new InvalidOperationException("The active relic-pick round index is null."));
+            }
+            FieldInfo? field = type.GetField(name, flags);
+            if (field != null && field.FieldType == typeof(int))
+            {
+                return (int)(field.GetValue(synchronizer) ??
+                    throw new InvalidOperationException("The active relic-pick round index is null."));
+            }
+        }
+
+        // Accept an upstream rename only when it leaves exactly one integer
+        // member whose name identifies it as the round counter.
+        List<MemberInfo> candidates = new List<MemberInfo>();
+        candidates.AddRange(type.GetProperties(flags)
+            .Where(member => member.PropertyType == typeof(int) &&
+                member.GetIndexParameters().Length == 0 &&
+                member.Name.IndexOf("round", StringComparison.OrdinalIgnoreCase) >= 0));
+        candidates.AddRange(type.GetFields(flags)
+            .Where(member => member.FieldType == typeof(int) &&
+                member.Name.IndexOf("round", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                !member.Name.StartsWith("<", StringComparison.Ordinal)));
+        if (candidates.Count == 1)
+        {
+            MemberInfo member = candidates[0];
+            object? value = member is PropertyInfo property
+                ? property.GetValue(synchronizer)
+                : ((FieldInfo)member).GetValue(synchronizer);
+            return (int)(value ??
+                throw new InvalidOperationException("The active relic-pick round index is null."));
+        }
+
+        throw new MissingMemberException(
+            type.FullName,
+            "unique current relic-pick round index (found " + candidates.Count + " candidates)");
+    }
+
+'@
+$treasure = Replace-ExactOnce $treasure '    public void Apply(RunContext ctx, Decision decision, int actionIndex)' ($roundHelper + '    public void Apply(RunContext ctx, Decision decision, int actionIndex)') "v0.115.0 relic-pick round adapter"
+$treasure = Replace-ExactOnce $treasure 'new PickRelicAction(client.Player, a.Source.Index)' 'new PickRelicAction(client.Player, a.Source.Index, GetCurrentRelicPickRoundIndex(sync))' "v0.115.0 relic-pick round argument"
+if (-not $treasure.Contains('new PickRelicAction(client.Player, a.Source.Index, GetCurrentRelicPickRoundIndex(sync))') -or
+    -not $treasure.Contains('private static int GetCurrentRelicPickRoundIndex(TreasureRoomRelicSynchronizer synchronizer)') -or
+    $treasure.Contains('new PickRelicAction(client.Player, a.Source.Index)')) {
+    throw "SpireNet v0.115.0 treasure relic-pick round compatibility verification failed."
+}
+Set-Content -Path $treasurePath -Value $treasure -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
