@@ -51,7 +51,9 @@ This repository does not include game binaries. The host build therefore require
 
 SpireNet's `--shadow-serve` is the planned branch-execution interface. It restores a `SerializableRun` in a separate process, replays a prefix to a target decision, verifies the encoded state, executes a candidate and emits subsequent observations. It runs on Windows as well as Linux. Separate worker processes provide practical branch isolation on Windows.
 
-The current SpireNet shadow protocol replays integer decision indexes and normally re-randomizes hidden state for fair-play search. Reliquary still needs an adapter from its ordered MCR event stream to exact SpireNet decision actions, plus an exact-mode option that skips re-randomization when reconstructing the live combat. The adapter must translate card actions using model ID, combat-card index and target NetId; potion and end-turn actions using their typed fields; and player choices using the actual candidate list. Hook and resume events are executed by the real engine as part of the replayed action lifecycle.
+The current SpireNet shadow protocol replays integer decision indexes and normally re-randomizes hidden state for fair-play search. The pinned build script now copies Reliquary's typed MCR mapping source into `SpireHost.Search`, copies the replay bootstrap into `SpireHost.Driver`, registers the one-shot lifecycle in `HostSession`, and patches `ShadowServe` with an `exact_replay` request flag that skips the fair-play resampler. Normal search behavior remains unchanged when the flag is absent or false.
+
+The typed mapping source translates card actions using model ID, combat-card index and target NetId; potion and end-turn actions using their typed fields; and player choices against the host's actual candidate list. However, the current shadow worker still consumes `replay_actions` as integer policy indexes. The typed mapping is compile-included but is not yet called by the worker's replay loop, and the MCR event stream is not yet accepted by the worker protocol. Hook and resume events therefore are not yet coordinated through Reliquary's event cursor. Exact mode is a necessary host primitive, not proof that a live MCR prefix can already be reconstructed.
 
 The worker must expose structured states and errors, and must be tested for repeatability and isolation: run the same prefix multiple times, compare decision-state observations, branch two different actions, and verify that neither branch changes the live game or its peer worker. Until those checks pass, the TypeScript simulator remains an explicitly limited fallback and must not label a result globally optimal.
 
@@ -63,9 +65,9 @@ The worker must expose structured states and errors, and must be tested for repe
 | Accumulate ordered replay deltas | Implemented in provider |
 | Match the checkpoint to current run save | Implemented, metadata-level match |
 | Mark incomplete/unsupported replay input | Implemented; unsupported player-choice payloads still need transport work |
-| Build the pinned SpireNet host | Build script added; not run in this environment |
-| Replay Reliquary MCR events in SpireNet shadow worker | Not integrated |
-| Verify exact restored decision state against live snapshot | Not implemented |
+| Build the pinned SpireNet host | Script now injects the replay bootstrap, typed mapping source and exact-replay resampler switch; not run in this environment |
+| Replay Reliquary MCR events in SpireNet shadow worker | Typed mapper source added and compiled by the host build script, but not yet wired to the worker protocol |
+| Verify exact restored decision state against live snapshot | SpireNet hash check exists; Reliquary live-snapshot comparison and MCR-driven target state are not integrated |
 | Branch candidate actions with independent workers | SpireNet infrastructure exists; Reliquary orchestration not integrated |
 | Planner and overlay using authoritative successor states | Not implemented |
 
