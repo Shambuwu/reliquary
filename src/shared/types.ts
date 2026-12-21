@@ -153,6 +153,10 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   strengthPerGeneratedCard?: number
   /** Number of incoming HP-damage instances fully prevented per stack, e.g. Buffer. */
   preventDamageHitCount?: number
+  drawPerExhaustedCard?: number
+  skillsCostZero?: boolean
+  skillsExhaust?: boolean
+  preservesBlock?: boolean
 }
 
 /** Combat resources read from the player's live combat state. */
