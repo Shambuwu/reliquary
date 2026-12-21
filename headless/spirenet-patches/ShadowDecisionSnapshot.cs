@@ -2,10 +2,12 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
+using SpireHost.Driver;
 using SpireHost.Sim;
 
 namespace SpireHost.Search;
@@ -173,7 +175,7 @@ internal static class ShadowDecisionSnapshot
                 ["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status,
                 ["affliction"] = card.Affliction?.Id.Entry,
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
-                ["current_cost"] = card.EnergyCost.GetResolved(),
+                ["current_cost"] = (int)card.EnergyCost.GetWithModifiers(CostModifiers.None),
                 ["default_cost"] = card.EnergyCost.Canonical,
                 ["costs_x"] = card.EnergyCost.CostsX
             });
