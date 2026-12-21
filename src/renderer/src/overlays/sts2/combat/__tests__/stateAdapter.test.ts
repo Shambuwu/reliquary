@@ -22,6 +22,7 @@ export function runStateAdapterTests(): void {
   assert.deepEqual(state.player.maxEnergy, { kind: "known", value: 3 });
   assert.deepEqual(state.player.stars, { kind: "known", value: 0 });
   assert.deepEqual(state.rng, { kind: "unknown", reason: "exact-state-unavailable" });
+  if (state.enemies.kind === "known") assert.deepEqual(state.enemies.value[0].nextMoveId, { kind: "known", value: "ATTACK" });
 
   // Readable empty piles are known-empty, not confused with missing data.
   assert.deepEqual(state.piles.discard.knownCards, []);
@@ -74,15 +75,15 @@ export function runStateAdapterTests(): void {
   ]);
 
   // Weak/Vulnerable Amount is the countdown decremented by TickDownDuration.
-  // SkipNextDurationTick is internal state and is not read from Scry.
+  // SkipNextDurationTick is captured separately from the game's public property.
   const powerFixture = createCombatSnapshotFixture();
-  powerFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 2 }];
+  powerFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 2, skipNextDurationTick: true }];
   const powerState = adaptCombatSnapshot(powerFixture);
   assert.equal(powerState.player.powers.kind, "known");
   if (powerState.player.powers.kind === "known") {
     assert.deepEqual(powerState.player.powers.value[0].duration, { kind: "known", value: 2 });
     assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, {
-      kind: "unknown", reason: "field-not-observed"
+      kind: "known", value: true
     });
     assert.equal(powerState.player.powers.value[0].durationDecrementHooksVerified, false);
   }
