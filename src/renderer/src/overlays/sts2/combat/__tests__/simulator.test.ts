@@ -113,6 +113,8 @@ export function runSimulatorTests(): void {
     assert.deepEqual(noDoubleApply.state.player.block, knownValue(0));
   }
   assert.deepEqual(enemyPhase.player.hp, knownValue(40));
+  assert.deepEqual(verifiedSingle.player.hp, knownValue(40));
+  assert.deepEqual(verifiedMulti.player.hp, knownValue(40));
 
   const endTurn = simulateCombatAction(state, { kind: "end-turn" });
   assert.equal(endTurn.kind, "uncertain");
@@ -232,6 +234,22 @@ export function runSimulatorTests(): void {
   if (skipped.kind === "deterministic" && skipped.state.player.powers.kind === "known") {
     assert.deepEqual(skipped.state.player.powers.value[0].duration, { kind: "known", value: 2 });
     assert.deepEqual(skipped.state.player.powers.value[0].skipNextDurationTick, { kind: "known", value: false });
+  }
+
+  const permanentStrength: CombatPower = {
+    id: "STRENGTH_POWER", amount: 3,
+    duration: unknownValue("field-not-observed"),
+    skipNextDurationTick: unknownValue("field-not-observed")
+  };
+  const strengthState = withVerifiedEnemyAttacks({
+    ...enemyPhase,
+    player: { ...enemyPhase.player, powers: knownValue([permanentStrength]) }
+  }, [{ damage: 6, hits: 1 }]);
+  const strengthTurn = resolveCurrentEnemyTurn(strengthState);
+  assert.equal(strengthTurn.kind, "deterministic");
+  if (strengthTurn.kind === "deterministic" && strengthTurn.state.player.powers.kind === "known") {
+    assert.deepEqual(strengthTurn.state.player.powers.value[0].amount, 3);
+    assert.deepEqual(strengthTurn.state.player.powers.value[0].duration, unknownValue("field-not-observed"));
   }
 
   const expiringWeakState: CombatState = withVerifiedEnemyAttacks({
