@@ -25,6 +25,7 @@ interface InstalledProfile {
   localizationSha256: string
   hostGameDir: string
   hostExecutable: string
+  dotnetRoot?: string
   installedAt: string
 }
 
@@ -98,7 +99,7 @@ export class SpireNetManager {
   }
 
   get dotnetRoot(): string {
-    return join(this.toolDirectory, 'dotnet')
+    return this.installedProfile?.dotnetRoot ?? join(this.toolDirectory, 'dotnet')
   }
 
   snapshot(): SpireNetRuntimeState {
