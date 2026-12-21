@@ -287,6 +287,10 @@ export class CombatState extends ScryObject {
   get CurrentSide(): number {
     return this.number('CurrentSide') as number
   }
+  /** Ordered enemy creatures, matching the private CombatState._enemies field. */
+  get _enemies(): List<Creature> {
+    return new List(this.unsafe('_enemies'), Creature)
+  }
 }
 
 export class CombatRoom extends ScryObject {
