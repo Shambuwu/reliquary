@@ -179,8 +179,13 @@ export class CombatPowerModel extends AbstractModel {
 }
 
 export class RelicModel extends AbstractModel {
+  /**
+   * RelicModel stores the status enum in its private _status field. The
+   * v0.115 native Scry wrapper does not expose the inherited Status property,
+   * but it does expose the backing field through get().
+   */
   get Status(): number {
-    return this.number('Status') as number
+    return this.number('_status') as number
   }
   get IsWax(): boolean {
     return this.boolean('IsWax') as boolean
