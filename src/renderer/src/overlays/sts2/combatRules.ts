@@ -473,6 +473,40 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     exhausts: true,
     effects: [{ type: 'damage', amount: 7, upgradeAmount: 3, hitsFromHandAndExhaust: true, target: 'selectedEnemy' }]
   },
+  GLACIER: {
+    cardId: 'GLACIER',
+    supported: true,
+    effects: [{ type: 'block', amount: 6, upgradeAmount: 3, target: 'player' }],
+    limitations: ['Channels two Frost orbs; passive Block and evoke effects are not simulated.']
+  },
+  GO_FOR_THE_EYES: {
+    cardId: 'GO_FOR_THE_EYES',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 3, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', onlyIfTargetIntentAttacks: true, status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
+    ]
+  },
+  HYPERBEAM: {
+    cardId: 'HYPERBEAM',
+    supported: true,
+    effects: [{ type: 'damage', amount: 26, upgradeAmount: 8, target: 'allEnemies' }],
+    limitations: ['Reduces Focus by 3 (4 upgraded); orb passive and evoke forecasts are not yet modeled.']
+  },
+  METEOR_STRIKE: {
+    cardId: 'METEOR_STRIKE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 24, upgradeAmount: 6, target: 'selectedEnemy' }],
+    limitations: ['Channels three Plasma orbs; their passive Energy and evoke effects are not simulated.']
+  },
+  SWEEPING_BEAM: {
+    cardId: 'SWEEPING_BEAM',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 6, upgradeAmount: 3, target: 'allEnemies' },
+      { type: 'draw', amount: 1, target: 'player' }
+    ]
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
