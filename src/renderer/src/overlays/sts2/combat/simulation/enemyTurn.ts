@@ -9,39 +9,41 @@ export interface ParsedEnemyAttack { damagePerHit: number; hitCount: number }
 export function parseDisplayedAttackIntent(intent: CombatIntent): ParsedEnemyAttack | SimulationResult {
   const type = intent.type;
   if (type.endsWith("DeathBlowIntent")) {
-    return unsupportedResult([{ code: "deathblow-move-unsupported", message: "DeathBlow displays modified single-hit damage, but its special move execution is not modeled." }]);
+    return unsupportedResult([{ code: "deathblow-move-unsupported", message: "DeathBlow has special execution semantics and is not modeled." }]);
   }
   const single = type.endsWith("SingleAttackIntent");
   const multi = type.endsWith("MultiAttackIntent");
   if (!single && !multi) {
-    return unsupportedResult([{ code: "unsupported-enemy-intent", message: "Only SingleAttackIntent and MultiAttackIntent are supported." }]);
+    return unsupportedResult([{ code: "unsupported-enemy-intent", message: "Only ordinary single- and multi-attack previews are recognized." }]);
   }
 
-  if (intent.attack.kind === "known") {
-    const attack = intent.attack.value;
-    if (!Number.isSafeInteger(attack.damagePerHit) || attack.damagePerHit < 0 ||
-        !Number.isSafeInteger(attack.hitCount) || attack.hitCount < 1 || attack.hitCount > 50) {
-      return unsupportedResult([{ code: "invalid-enemy-attack", message: "Structured intent damage or repeat count is invalid." }]);
-    }
-    if ((single && attack.hitCount !== 1) || (multi && attack.hitCount < 1)) {
-      return unsupportedResult([{ code: "intent-hit-count-mismatch", message: "Structured repeat count does not match the intent type." }]);
-    }
-    return attack;
+  if (intent.attack.kind === "unknown") {
+    return uncertainResult([{ code: "enemy-attack-data-unavailable", message: "The reader does not expose a hook-evaluated structured damage value." }]);
   }
 
-  // The game source confirms the label fields are GetSingleDamage and Repeats.
-  // GetSingleDamage applies Hook.ModifyDamage and truncates to an integer.
-  const clean = intent.valueLabel.replace(/\[[^\]]*]/g, "").replace(/<[^>]*>/g, "").replace(/\s/g, "");
-  if (single) {
-    if (!/^\d+$/.test(clean)) return unsupportedResult([{ code: "unparsed-enemy-damage", message: "Single-attack label is not a plain integer." }]);
-    return { damagePerHit: Number(clean), hitCount: 1 };
+  const attack = intent.attack.value;
+  if (!attack.complete || !attack.moveExecutionVerified) {
+    return uncertainResult([{
+      code: "enemy-move-execution-unverified",
+      message: "An intent preview does not establish the behavior of the enemy MoveState action."
+    }]);
   }
-  const match = /^(\d+)[x×](\d+)$/.exec(clean);
-  if (!match) return unsupportedResult([{ code: "unparsed-multi-attack", message: "Multi-attack label does not contain per-hit damage and repeat count." }]);
-  const damagePerHit = Number(match[1]);
-  const hitCount = Number(match[2]);
-  if (!Number.isSafeInteger(damagePerHit) || !Number.isSafeInteger(hitCount) || hitCount < 1 || hitCount > 50) {
-    return unsupportedResult([{ code: "invalid-enemy-attack", message: "Parsed multi-attack values are outside the supported bound." }]);
+  if (attack.damagePerHit.kind !== "known" || attack.hitCount.kind !== "known" ||
+      attack.damageAlreadyModified.kind !== "known") {
+    return uncertainResult([{ code: "enemy-attack-data-incomplete", message: "Structured damage, hit count, or hook-modification status is unknown." }]);
+  }
+  if (!attack.damageAlreadyModified.value) {
+    return unsupportedResult([{ code: "enemy-damage-hooks-unapplied", message: "The simulator does not re-run enemy damage hooks." }]);
+  }
+
+  const damagePerHit = attack.damagePerHit.value;
+  const hitCount = attack.hitCount.value;
+  if (!Number.isSafeInteger(damagePerHit) || damagePerHit < 0 ||
+      !Number.isSafeInteger(hitCount) || hitCount < 1 || hitCount > 50) {
+    return unsupportedResult([{ code: "invalid-enemy-attack", message: "Structured intent damage or repeat count is invalid." }]);
+  }
+  if ((single && hitCount !== 1) || (multi && hitCount < 1)) {
+    return unsupportedResult([{ code: "intent-hit-count-mismatch", message: "Structured repeat count does not match the intent type." }]);
   }
   return { damagePerHit, hitCount };
 }
