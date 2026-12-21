@@ -3,7 +3,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$HostRoot,
     [Parameter(Mandatory = $true)]
-    [string]$PatchRoot
+    [string]$PatchRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$GameVersion,
+    [Parameter(Mandatory = $true)]
+    [string]$GameCommit
 )
 
 $ErrorActionPreference = "Stop"
@@ -135,6 +139,7 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
             replayHeader = ReadReplayHeader(req["replay_header"]);
         }
 '@
+$readTyped = $readTyped.Replace("v0.115.0", $GameVersion).Replace("5b7e59a8", $GameCommit)
 $shadow = Replace-ExactOnce $shadow $readMacro $readTyped "typed replay request parser"
 
 # Make exact replay opt-in so existing SpireNet search requests retain their
