@@ -1,0 +1,81 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+$workRoot = Join-Path $tempRoot "reliquary-spirenet-v1.1-patch-check"
+$downloadRoot = Join-Path $workRoot "download"
+$extractRoot = Join-Path $downloadRoot "source"
+$hostRoot = Join-Path $workRoot "host"
+$archivePath = Join-Path $downloadRoot "spirenet-v1.1.zip"
+
+if (Test-Path $workRoot) { Remove-Item -Recurse -Force $workRoot }
+New-Item -ItemType Directory -Force -Path $downloadRoot | Out-Null
+
+$archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
+Write-Host "Downloading pinned SpireNet v1.1 source for patch compatibility check."
+Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
+Expand-Archive -LiteralPath $archivePath -DestinationPath $extractRoot -Force
+
+$sourceRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
+if (-not $sourceRoot) { throw "SpireNet archive did not contain a source directory." }
+$sourceHost = Join-Path $sourceRoot.FullName "host"
+if (-not (Test-Path (Join-Path $sourceHost "SpireHost.Driver\HostSession.cs")) -or
+    -not (Test-Path (Join-Path $sourceHost "SpireHost.Search\ShadowServe.cs"))) {
+    throw "Pinned SpireNet v1.1 source does not contain the expected host projects."
+}
+
+Copy-Item -Recurse -Force $sourceHost $hostRoot
+$patcher = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
+$patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
+& $patcher -HostRoot $hostRoot -PatchRoot $patchRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet replay patcher failed." }
+
+$hostSessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
+$shadowServePath = Join-Path $hostRoot "SpireHost.Search\ShadowServe.cs"
+$session = Get-Content -Raw -Path $hostSessionPath
+$shadow = Get-Content -Raw -Path $shadowServePath
+
+$requiredSession = @(
+    "Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());"
+)
+foreach ($needle in $requiredSession) {
+    if (-not $session.Contains($needle)) {
+        throw "Generated HostSession is missing required replay integration: $needle"
+    }
+}
+
+$requiredShadow = @(
+    'bool exactReplay = ReadBool(req, "exact_replay", false);',
+    'JsonArray? replayEvents = req["replay_events"] as JsonArray;',
+    'ShadowReplayMapping.NextRelevantEvent',
+    'ShadowLiveStateMatcher.Compare',
+    'ShadowDecisionSnapshot.Capture',
+    'ShadowDecisionSnapshot.Fingerprint',
+    'ReplayEventsConsumed',
+    'LiveStateMatched',
+    'if (_mode is not ("decision" or "branch")',
+    'if (_mode == "decision" || _mode == "branch")',
+    'bool stillSameFight',
+    '["decision_snapshot"] = driver.DecisionSnapshot',
+    'or "decision";'
+)
+foreach ($needle in $requiredShadow) {
+    if (-not $shadow.Contains($needle)) {
+        throw "Generated ShadowServe is missing required replay integration: $needle"
+    }
+}
+
+foreach ($relative in @(
+    "SpireHost.Driver\ShadowReplayBootstrap.cs",
+    "SpireHost.Search\ShadowReplayMapping.cs",
+    "SpireHost.Search\ShadowLiveStateMatcher.cs",
+    "SpireHost.Search\ShadowDecisionSnapshot.cs"
+)) {
+    if (-not (Test-Path (Join-Path $hostRoot $relative))) {
+        throw "Patched host source is missing $relative"
+    }
+}
+
+Write-Host "OK: SpireNet v1.1 exact-source patch compatibility checks passed."
