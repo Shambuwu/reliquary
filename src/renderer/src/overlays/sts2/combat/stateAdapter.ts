@@ -109,7 +109,7 @@ function cardInstance(
 ): CombatCardInstance {
   const metadata = cardData?.[card.id];
   return {
-    instanceId: card.instanceId ?? (pileName + ":" + String(index) + ":" + card.id),
+    instanceId: card.instanceId ? knownValue(card.instanceId) : unknownValue("field-not-observed"),
     cardId: card.id,
     upgradeLevel: card.upgradeLevel,
     currentCost: card.costIsHookComplete === true
@@ -217,8 +217,9 @@ function playerPotions(piles: Sts2PileState | null): Observation<CombatPotionSlo
     : { kind: "incomplete", known: slots, reason: "incomplete-data" };
 }
 
-function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
-  return enemies.map((enemy, index) => {
+function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] | null {
+  if (enemies.some((enemy) => !enemy.id)) return null;
+  return enemies.map((enemy) => {
     const intents = enemy.intents;
     const currentIntents: Observation<CombatIntent[]> =
       intents == null
@@ -254,7 +255,7 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
                 : unknownValue("field-not-observed")
             })));
     return {
-      id: enemy.id ?? "enemy-" + String(index + 1),
+      id: enemy.id as string,
       modelId: enemy.modelId
         ? knownValue(enemy.modelId)
         : unknownValue("field-not-observed"),
@@ -312,7 +313,9 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       ? unknownValue("snapshot-unavailable")
       : enemiesState.enemiesComplete === false
         ? unknownValue("incomplete-data")
-        : knownValue(enemyState(enemiesState.enemies)),
+        : enemyState(enemiesState.enemies) === null
+          ? unknownValue("incomplete-data")
+          : knownValue(enemyState(enemiesState.enemies) as CombatEnemy[]),
     roundNumber: numberKnowledge(enemiesState?.roundNumber),
     // Run/player/monster RNG seed+counter snapshots do not establish exact PRNG state.
     rng: unknownValue("exact-state-unavailable"),
