@@ -390,4 +390,42 @@ if (-not $obsEncoder.Contains('SpireHost.Boot.GameAssemblies.Sts2Sha256') -or
 }
 Set-Content -Path $obsEncoderPath -Value $obsEncoder -NoNewline -Encoding utf8
 
+# v1.1's fidelity ledger predates the runtime metadata generated against the
+# selected game build. Make the localization record stable (its row is explanatory,
+# not a build fingerprint), and correct the async state-machine target name for the
+# pinned v0.115.0 assembly. The ledger remains checked in full by --check-ledger.
+$bootstrapsPath = Join-Path $HostRoot "SpireHost.Core\Boot\Bootstraps.cs"
+if (-not (Test-Path $bootstrapsPath)) { throw "SpireNet Bootstraps.cs is missing." }
+$bootstraps = Get-Content -Raw -Path $bootstrapsPath
+$localizationNoteBefore = @'
+        PatchRegistry.Note("localization-managed-tables", "MegaCrit.Sts2.Core.Localization.LocManager (constructed without its Godot file loader)", "reflection construct", PatchCategory.Plumbing,
+            $"LocManager.Instance is populated from a pinned eng bundle (\${tables.Count} tables, \${entries} entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. " +
+            "Formatters are the game's own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.");
+'@
+$localizationNoteAfter = @'
+        PatchRegistry.Note("localization-managed-tables", "MegaCrit.Sts2.Core.Localization.LocManager (constructed without its Godot file loader)", "reflection construct", PatchCategory.Plumbing,
+            "LocManager.Instance is populated from the selected game's locally extracted English bundle instead of res:// FileAccess. " +
+            "Formatters are the game's own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.");
+'@
+$bootstraps = Replace-ExactOnce $bootstraps $localizationNoteBefore $localizationNoteAfter "v0.115.0 stable localization patch description"
+Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
+
+$ledgerPath = Join-Path $HostRoot "FIDELITY.md"
+if (-not (Test-Path $ledgerPath)) { throw "SpireNet FIDELITY.md is missing." }
+$ledger = Get-Content -Raw -Path $ledgerPath
+$ledger = Replace-ExactOnce $ledger \`
+    'LocManager.Instance is populated from a pinned eng bundle (46 tables, 7749 entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' \`
+    'LocManager.Instance is populated from the selected game''s locally extracted English bundle instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' \`
+    "v0.115.0 localization ledger description"
+$ledger = Replace-ExactOnce $ledger \`
+    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext' \`
+    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext' \`
+    "v0.115.0 CreatureCmd.Kill async state-machine target"
+if (-not $ledger.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext') -or
+    $ledger.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext') -or
+    -not $ledger.Contains("LocManager.Instance is populated from the selected game's locally extracted English bundle")) {
+    throw "SpireNet v0.115.0 fidelity ledger adaptation verification failed."
+}
+Set-Content -Path $ledgerPath -Value $ledger -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
