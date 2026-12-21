@@ -289,7 +289,7 @@ $catchEndAfter = @'
 $shadow = Replace-ExactOnce $shadow $catchEndBefore $catchEndAfter "replay bootstrap cleanup"
 
 $policyCapBefore = '            MaxPolicyDecisions = replayActions.Length + maxSteps + 32,'
-$policyCapAfter = '            MaxPolicyDecisions = (replayEvents?.Count ?? replayActions.Length) + maxSteps + 32,'
+$policyCapAfter = '            MaxPolicyDecisions = (replayEvents?.Count ?? replayActions.Length) + branchActions.Length + maxSteps + 32,'
 $shadow = Replace-ExactOnce $shadow $policyCapBefore $policyCapAfter "typed replay policy decision cap"
 
 # The typed replay adapter resolves each event only against the production
