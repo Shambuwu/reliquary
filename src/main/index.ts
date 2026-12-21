@@ -421,13 +421,13 @@ function tryVerifyLatestCombat(): void {
   }
 
   if (
-    replay.version !== 'v0.113.1' ||
-    replay.gitCommit !== 'd09d48e5' ||
+    replay.version !== 'v0.115.0' ||
+    replay.gitCommit !== '5b7e59a8' ||
     replay.modelIdHash === null
   ) {
     publishHeadlessAdvisor({
       status: 'rejected',
-      detail: 'The current replay does not match the pinned SpireNet v1.1 game profile.',
+      detail: 'The current replay does not match the pinned SpireNet v1.1 / STS2 v0.115.0 game profile.',
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: false,
@@ -488,7 +488,7 @@ function tryVerifyLatestCombat(): void {
   if (!spireNetHostPool) {
     publishHeadlessAdvisor({
       status: 'unavailable',
-      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the pinned STS2 v0.113.1 installation.',
+      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the pinned STS2 v0.115.0/5b7e59a8 installation.',
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: null,
