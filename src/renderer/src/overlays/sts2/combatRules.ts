@@ -57,6 +57,175 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'block', amount: 5, upgradeAmount: 3, target: 'player' }]
   },
+  AFTERIMAGE: {
+    cardId: 'AFTERIMAGE',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'AFTERIMAGE_POWER', amount: 1, blockPerCardPlayed: 1 } }],
+    explanation: 'Gain 1 Block whenever you play a card this turn.'
+  },
+  ANGER: {
+    cardId: 'ANGER',
+    supported: true,
+    effects: [{ type: 'damage', amount: 6, upgradeAmount: 2, target: 'selectedEnemy' }],
+    limitations: ['Creates a copy in the discard pile; the generated copy is not part of this turn sequence.']
+  },
+  BACKFLIP: {
+    cardId: 'BACKFLIP',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 5, upgradeAmount: 3, target: 'player' },
+      { type: 'draw', amount: 2, target: 'player' }
+    ]
+  },
+  BEAM_CELL: {
+    cardId: 'BEAM_CELL',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 3, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'VULNERABLE_POWER', amount: 1, damageReceivedMultiplier: 1.5 }, upgradeAmount: 1 }
+    ]
+  },
+  BLUR: {
+    cardId: 'BLUR',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 5, upgradeAmount: 3, target: 'player' },
+      { type: 'applyStatus', target: 'player', status: { id: 'BLUR_POWER', amount: 1 } }
+    ],
+    limitations: ['Blur preserves Block across the turn boundary; this single-turn route does not model turn-boundary Block decay.']
+  },
+  BODY_SLAM: {
+    cardId: 'BODY_SLAM',
+    supported: true,
+    effects: [{ type: 'damage', amount: 0, amountFromPlayerBlock: true, target: 'selectedEnemy' }]
+  },
+  COLD_SNAP: {
+    cardId: 'COLD_SNAP',
+    supported: true,
+    effects: [{ type: 'damage', amount: 6, upgradeAmount: 3, target: 'selectedEnemy' }],
+    limitations: ['Channels a Frost orb; orb capacity, passive Block and evoke effects are not simulated.']
+  },
+  DASH: {
+    cardId: 'DASH',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 10, upgradeAmount: 3, target: 'player' },
+      { type: 'damage', amount: 10, upgradeAmount: 3, target: 'selectedEnemy' }
+    ]
+  },
+  DAGGER_SPRAY: {
+    cardId: 'DAGGER_SPRAY',
+    supported: true,
+    effects: [{ type: 'damage', amount: 4, upgradeAmount: 2, hits: 2, target: 'allEnemies' }]
+  },
+  DEFLECT: {
+    cardId: 'DEFLECT',
+    supported: true,
+    effects: [{ type: 'block', amount: 4, upgradeAmount: 3, target: 'player' }]
+  },
+  FLASH_OF_STEEL: {
+    cardId: 'FLASH_OF_STEEL',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 5, upgradeAmount: 3, target: 'selectedEnemy' },
+      { type: 'draw', amount: 1, target: 'player' }
+    ]
+  },
+  FLAME_BARRIER: {
+    cardId: 'FLAME_BARRIER',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 12, upgradeAmount: 4, target: 'player' },
+      { type: 'applyStatus', target: 'player', status: { id: 'FLAME_BARRIER_POWER', amount: 4, retaliationDamagePerHit: 4 }, upgradeAmount: 2 }
+    ],
+    limitations: ['Reflects damage when enemies attack; the incoming-hit retaliation is shown as a power but not yet subtracted from enemy HP forecasts.']
+  },
+  FOOTWORK: {
+    cardId: 'FOOTWORK',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'DEXTERITY_POWER', amount: 2, blockBonusPerStack: 1 }, upgradeAmount: 1 }]
+  },
+  HEADBUTT: {
+    cardId: 'HEADBUTT',
+    supported: true,
+    effects: [{ type: 'damage', amount: 9, upgradeAmount: 3, target: 'selectedEnemy' }],
+    limitations: ['Moves a selected card from discard to the top of the draw pile; that later draw is not simulated.']
+  },
+  LEG_SWEEP: {
+    cardId: 'LEG_SWEEP',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 11, upgradeAmount: 3, target: 'player' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'WEAK_POWER', amount: 2, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
+    ]
+  },
+  NEUTRALIZE: {
+    cardId: 'NEUTRALIZE',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 3, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
+    ]
+  },
+  POMMEL_STRIKE: {
+    cardId: 'POMMEL_STRIKE',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 9, upgradeAmount: 1, target: 'selectedEnemy' },
+      { type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' }
+    ]
+  },
+  POISONED_STAB: {
+    cardId: 'POISONED_STAB',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 6, upgradeAmount: 2, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'POISON_POWER', amount: 3, poisonDamagePerStack: 1 }, upgradeAmount: 1 }
+    ],
+    limitations: ['Poison is valued for one expected tick; its remaining duration and exact end-of-turn timing are not simulated.']
+  },
+  SHOCKWAVE: {
+    cardId: 'SHOCKWAVE',
+    supported: true,
+    effects: [
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'WEAK_POWER', amount: 3, damageDealtMultiplier: 0.75 } },
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'VULNERABLE_POWER', amount: 3, damageReceivedMultiplier: 1.5 } }
+    ],
+    explanation: 'Apply 3 Weak and 3 Vulnerable to all enemies.'
+  },
+  SHRUG_IT_OFF: {
+    cardId: 'SHRUG_IT_OFF',
+    supported: true,
+    effects: [
+      { type: 'block', amount: 8, upgradeAmount: 3, target: 'player' },
+      { type: 'draw', amount: 1, target: 'player' }
+    ]
+  },
+  SUCKER_PUNCH: {
+    cardId: 'SUCKER_PUNCH',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 8, upgradeAmount: 2, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 }
+    ]
+  },
+  THUNDERCLAP: {
+    cardId: 'THUNDERCLAP',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 4, upgradeAmount: 3, target: 'allEnemies' },
+      { type: 'applyStatus', target: 'allEnemies', status: { id: 'VULNERABLE_POWER', amount: 1, damageReceivedMultiplier: 1.5 } }
+    ]
+  },
+  UPPERCUT: {
+    cardId: 'UPPERCUT',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 13, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'WEAK_POWER', amount: 1, damageDealtMultiplier: 0.75 }, upgradeAmount: 1 },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'VULNERABLE_POWER', amount: 1, damageReceivedMultiplier: 1.5 }, upgradeAmount: 1 }
+    ]
+  },
   BASH: {
     cardId: 'BASH',
     supported: true,
@@ -105,6 +274,18 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   VULNERABLE_POWER: {
     id: 'VULNERABLE_POWER',
     damageReceivedMultiplier: 1.5
+  },
+  DEXTERITY_POWER: {
+    id: 'DEXTERITY_POWER',
+    blockBonusPerStack: 1
+  },
+  POISON_POWER: {
+    id: 'POISON_POWER',
+    poisonDamagePerStack: 1
+  },
+  AFTERIMAGE_POWER: {
+    id: 'AFTERIMAGE_POWER',
+    blockPerCardPlayed: 1
   }
 }
 
