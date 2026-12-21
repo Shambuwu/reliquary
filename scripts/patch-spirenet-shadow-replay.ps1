@@ -355,7 +355,7 @@ $branchReplacement = @'
                     {
                         StopAtDecision(ctx, decision);
                     }
-                    return NextBranchAction(decision);
+                    return NextBranchAction(ctx, decision);
                 }
                 return _forcedAction;
 '@
@@ -399,7 +399,7 @@ $decisionMethodAnchor = @'
         private void SnapshotPlayerMetrics(RunContext ctx)
 '@
 $decisionMethods = @'
-        private int NextBranchAction(Decision decision)
+        private int NextBranchAction(RunContext ctx, Decision decision)
         {
             if (_branchActionIndex >= _branchActions.Length)
             {
