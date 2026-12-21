@@ -637,11 +637,11 @@ function replayEvent(event: import('./models').CombatReplayEventModel, index: nu
       actionType = safeReplay(() => action.className.split('.').at(-1) ?? null, null)
       if (!actionType) complete = false
       modelId = safeReplay(() => {
-        const value = action.object('modelId', true)
+        const value = action.field('modelId', true)
         return value ? new ScryObject(value).string('Entry', true) : null
       }, null)
       cardIndex = safeReplay(() => {
-        const value = action.object('card', true)
+        const value = action.field('card', true)
         return value ? new ScryObject(value).number('CombatCardIndex', true) : null
       }, null)
       targetId = safeReplay(() => action.number('targetId', true), null)
