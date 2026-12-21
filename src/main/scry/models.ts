@@ -168,6 +168,23 @@ export class CombatPowerModel extends AbstractModel {
   }
 }
 
+export class RelicModel extends AbstractModel {
+  get Status(): number {
+    return this.number('Status') as number
+  }
+  get IsWax(): boolean {
+    return this.boolean('IsWax') as boolean
+  }
+  get IsMelted(): boolean {
+    return this.boolean('IsMelted') as boolean
+  }
+  get StackCount(): number {
+    return this.number('StackCount') as number
+  }
+}
+
+export class PotionModel extends AbstractModel {}
+
 export class Player extends ScryObject {
   private _netId: number | null = null
   get NetId(): number {
@@ -208,8 +225,11 @@ export class Player extends ScryObject {
     return value ? new CardPile(value) : null
   }
   /** Owned relics for the live run, used as context for synergy recommendations. */
-  get Relics(): List<AbstractModel> {
-    return new List(this.object('Relics'), AbstractModel)
+  get Relics(): List<RelicModel> {
+    return new List(this.object('Relics'), RelicModel)
+  }
+  get PotionSlots(): List<PotionModel> {
+    return new List(this.object('PotionSlots'), PotionModel)
   }
 }
 
