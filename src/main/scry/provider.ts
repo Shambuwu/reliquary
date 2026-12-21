@@ -1076,6 +1076,7 @@ export class Sts2ScryProvider {
         isPermanent: c.isPermanent,
         hasBeenCycled: this.cycledCardAddrs.has(String(c.baseAddress)),
         cost: c.cost,
+        costIsHookComplete: false,
         defaultCost: c.defaultCost,
         costsX: c.costsX
       }))
