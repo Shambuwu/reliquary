@@ -18,7 +18,7 @@ export function runModelTests(): void {
   assert.notStrictEqual(copy.piles.play.knownCards, source.piles.play.knownCards);
   assert.deepEqual(copy.rng, { kind: "unknown", reason: "exact-state-unavailable" });
   assert.deepEqual(copy.player.maxEnergy, source.player.maxEnergy);
-  assert.equal(copy.enemies.kind, "known");
+  assert.equal(copy.enemies.kind, "known", "clone preserves complete enemy lists");
   const intentMutation = cloneCombatState(source);
   if (intentMutation.enemies.kind === "known" && source.enemies.kind === "known") {
     const incompleteIntent = {
@@ -28,10 +28,10 @@ export function runModelTests(): void {
     };
     intentMutation.enemies.value[0].currentIntents = incompleteIntent;
     assert.equal(intentMutation.enemies.value[0].currentIntents.kind, "incomplete");
-    assert.equal(source.enemies.value[0].currentIntents.kind, "known");
-    assert.equal(copy.enemies.kind, "known");
+    assert.equal(source.enemies.value[0].currentIntents.kind, "known", "source intent list is complete");
+    assert.equal(copy.enemies.kind, "known", "cloned enemy list remains complete");
     if (copy.enemies.kind === "known") {
-      assert.equal(copy.enemies.value[0].currentIntents.kind, "known");
+      assert.equal(copy.enemies.value[0].currentIntents.kind, "known", "clone preserves complete intent observations");
     }
   }
 
@@ -40,13 +40,13 @@ export function runModelTests(): void {
   enemyFixture.enemies.enemies[0].powers = [{ id: "WEAK_POWER", amount: 1 }];
   const enemySource = adaptCombatSnapshot(enemyFixture);
   const enemyCopy = cloneCombatState(enemySource);
-  assert.equal(enemySource.enemies.kind, "known");
-  assert.equal(enemyCopy.enemies.kind, "known");
+  assert.equal(enemySource.enemies.kind, "known", "adapter returns complete enemy list for power clone fixture");
+  assert.equal(enemyCopy.enemies.kind, "known", "clone preserves complete enemy list for power clone fixture");
   if (enemySource.enemies.kind === "known" && enemyCopy.enemies.kind === "known") {
     const sourcePowers = enemySource.enemies.value[0].powers;
     const copiedPowers = enemyCopy.enemies.value[0].powers;
-    assert.equal(sourcePowers.kind, "known");
-    assert.equal(copiedPowers.kind, "known");
+    assert.equal(sourcePowers.kind, "known", "adapter preserves complete enemy powers");
+    assert.equal(copiedPowers.kind, "known", "clone preserves complete enemy powers");
     if (sourcePowers.kind === "known" && copiedPowers.kind === "known") {
       assert.notStrictEqual(sourcePowers.value[0], copiedPowers.value[0]);
       copiedPowers.value[0].duration = { kind: "known", value: 2 };
@@ -56,8 +56,8 @@ export function runModelTests(): void {
     }
   }
 
-  assert.equal(copy.player.powers.kind, "known");
-  assert.equal(source.player.powers.kind, "known");
+  assert.equal(copy.player.powers.kind, "known", "clone preserves complete player powers");
+  assert.equal(source.player.powers.kind, "known", "adapter preserves complete player powers");
   if (copy.player.powers.kind === "known" && source.player.powers.kind === "known") {
     assert.notStrictEqual(copy.player.powers.value, source.player.powers.value);
     copy.player.powers.value.push({
@@ -79,13 +79,13 @@ export function runModelTests(): void {
   assert.equal(source.piles.hand.knownCards[0].upgradeLevel, 0);
 
   assert.equal(copy.enemies.kind, "known");
-  assert.equal(source.enemies.kind, "known");
+  assert.equal(source.enemies.kind, "known", "source enemy list is complete");
   if (copy.enemies.kind === "known" && source.enemies.kind === "known") {
     assert.notStrictEqual(copy.enemies.value, source.enemies.value);
     assert.notStrictEqual(copy.enemies.value[0], source.enemies.value[0]);
     assert.notStrictEqual(copy.enemies.value[0].currentIntents, source.enemies.value[0].currentIntents);
     assert.equal(copy.enemies.value[0].currentIntents.kind, "known");
-    assert.equal(source.enemies.value[0].currentIntents.kind, "known");
+    assert.equal(source.enemies.value[0].currentIntents.kind, "known", "source intent observation is complete");
     if (
       copy.enemies.value[0].currentIntents.kind === "known" &&
       source.enemies.value[0].currentIntents.kind === "known"
