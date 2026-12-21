@@ -519,12 +519,53 @@ export const DEFAULT_SETTINGS: Sts2Settings = {
   enableDebugStats: true
 }
 
+/** One ordered action/choice from the game's own CombatReplayWriter. */
+export interface Sts2CombatReplayEvent {
+  index: number
+  kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
+  actionType: string | null
+  modelId: string | null
+  cardIndex: number | null
+  targetId: number | null
+  potionIndex: number | null
+  potionSlotIndex: number | null
+  combatRound: number | null
+  hookId: number | null
+  gameActionType: number | null
+  actionId: number | null
+  choiceId: number | null
+  choiceType: number | null
+  choiceIndexes: number[] | null
+  choiceCombatCardIndexes: number[] | null
+  complete: boolean
+}
+
+/**
+ * Accumulated live replay stream. \`complete\` is true only when the ordered
+ * event history has been read through \`eventCount\`; an incomplete or
+ * unavailable stream must never be treated as a reconstructed decision state.
+ */
+export interface Sts2CombatReplayState {
+  status: 'recording' | 'inactive' | 'unavailable' | 'incomplete' | 'overflow'
+  replayToken: string | null
+  version: string | null
+  gitCommit: string | null
+  modelIdHash: number | null
+  checkpointPresent: boolean
+  eventCount: number
+  events: Sts2CombatReplayEvent[]
+  complete: boolean
+  checksumCount: number
+  diag: string | null
+}
+
 /** The keyed data contract. `useIpc(key)` returns the matching value type. */
 export interface Sts2StateMap {
   'sts2.nGameState': Sts2NGameState
   'sts2.cardData': Sts2CardData
   'sts2.pileState': Sts2PileState
   'sts2.enemiesState': Sts2EnemiesState
+  'sts2.combatReplay': Sts2CombatReplayState
   'sts2.layoutState': Sts2LayoutState
   'sts2.settings': Sts2Settings
   /**
