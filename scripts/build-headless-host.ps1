@@ -267,7 +267,7 @@ if (-not (Test-Path $packagedExe) -or
     -not (Test-Path (Join-Path $OutputDir "dist.json"))) {
     throw "The SpireNet host distribution is missing its executable, vocabulary or dist manifest."
 }
-& $packagedExe --game-dir (Join-Path $hostRoot "game") --verify-dist
+& $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")
 if ($LASTEXITCODE -ne 0) { throw "Installed SpireNet distribution verification failed." }
 
 $installProfile = [ordered]@{
