@@ -103,7 +103,13 @@ export interface RawCard {
   id: string
   upgradeLevel: number
   enchantment: string | null
+  /** Read from EnchantmentModel.Amount; zero when no enchantment exists. */
+  enchantmentAmount?: number | null
+  /** Read from EnchantmentModel.Status; zero when no enchantment exists. */
+  enchantmentStatus?: number | null
   affliction?: string | null
+  /** Read from AfflictionModel.Amount; zero when no affliction exists. */
+  afflictionAmount?: number | null
   costsX: boolean | null
   cost: number | null
   defaultCost: number | null
@@ -163,13 +169,18 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
     const energyCost = card._energyCost
     const id = card.Id.Entry
     const meta = cardMeta(card, id)
+    const enchantment = card.Enchantment
+    const affliction = card.Affliction
     return {
       instanceId: stableInstanceAddress(card.baseAddress),
       id,
       meta,
       upgradeLevel: card._currentUpgradeLevel,
-      enchantment: card.Enchantment?.Id.Entry ?? null,
-      affliction: card.Affliction?.Id.Entry ?? null,
+      enchantment: enchantment?.Id.Entry ?? null,
+      enchantmentAmount: enchantment?.Amount ?? 0,
+      enchantmentStatus: enchantment ? enchantment.Status : 0,
+      affliction: affliction?.Id.Entry ?? null,
+      afflictionAmount: affliction?.Amount ?? 0,
       costsX: energyCost ? energyCost.CostsX : null,
       cost: energyCost?.getCurrentCost() ?? null,
       defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
