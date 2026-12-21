@@ -70,7 +70,8 @@ internal static class ShadowDecisionSnapshot
                 powers.Add(new JsonObject
                 {
                     ["id"] = power.Id.Entry,
-                    ["amount"] = power.Amount
+                    ["amount"] = power.Amount,
+                    ["skip_next_duration_tick"] = power.SkipNextDurationTick
                 });
             }
 
@@ -97,7 +98,8 @@ internal static class ShadowDecisionSnapshot
             playerPowers.Add(new JsonObject
             {
                 ["id"] = power.Id.Entry,
-                ["amount"] = power.Amount
+                ["amount"] = power.Amount,
+                ["skip_next_duration_tick"] = power.SkipNextDurationTick
             });
         }
         JsonArray potions = new JsonArray();
@@ -168,9 +170,10 @@ internal static class ShadowDecisionSnapshot
                 ["upgrade_level"] = card.CurrentUpgradeLevel,
                 ["enchantment"] = card.Enchantment?.Id.Entry,
                 ["enchantment_amount"] = card.Enchantment?.Amount ?? 0,
+                ["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status,
                 ["affliction"] = card.Affliction?.Id.Entry,
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
-                ["cost"] = card.EnergyCost.Canonical,
+                ["default_cost"] = card.EnergyCost.Canonical,
                 ["costs_x"] = card.EnergyCost.CostsX
             });
         }
