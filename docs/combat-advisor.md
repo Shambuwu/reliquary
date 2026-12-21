@@ -186,7 +186,22 @@ attack data unknown. No incoming enemy attack should be simulated from the
 label alone; an enemy-turn transition must return uncertain until verified
 per-hit data is present.
 
+The independent simulator now has an isolated action executor and an enemy-turn
+boundary. A card-play transition is deterministic only when the generated
+legal-action set is complete and every operation/effect resolves without
+unsupported hooks. If the hand is partial, the simulator returns uncertain even
+when a known card appears in the partial action subset. End turn returns
+uncertain with the current reader because enemy per-hit attack data is not
+transported. The enemy-turn boundary also refuses to invent new intents or
+power-duration ticks.
+
+The existing planner section above describes its own legacy incoming-intent
+parser. That parser is not an authoritative feed for the new simulator. The
+new simulator requires structured per-hit damage and repeat count data, which
+the current Scry reader does not provide. Do not equate numeric intent text with
+verified damage semantics.
+
 The source mirror used for these checks is a decompiled community mirror, not
 an official compatibility guarantee. The simulator remains isolated from
 `combatPlanner.ts`, `combatRules.ts`, and the overlay, and this work does not
-introduce or connect a Beam Search implementation.
+connect it to the existing planner or introduce a Beam Search implementation.
