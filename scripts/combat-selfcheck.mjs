@@ -55,6 +55,11 @@ try {
     "src/renderer/src/overlays/sts2/combat/__tests__/events.test.ts"
   ).replace(/\\/g, "/");
 
+  const headlessStateTest = join(
+    repo,
+    "src/main/headless/__tests__/LiveCombatState.test.ts"
+  ).replace(/\\/g, "/");
+
   await writeFile(
     entry,
     [
@@ -64,6 +69,7 @@ try {
       'export { runSimulationTests } from ' + JSON.stringify(simulationTest),
       'export { runEventTests } from ' + JSON.stringify(eventTest),
       'export { runSimulatorTests } from ' + JSON.stringify(simulatorTest),
+      'export { runHeadlessStateTests } from ' + JSON.stringify(headlessStateTest),
       ""
     ].join("\n"),
     "utf8"
@@ -87,7 +93,8 @@ try {
     ["combat legal action generation", tests.runActionTests],
     ["combat operations and partial piles", tests.runSimulationTests],
     ["combat event ordering and event budget", tests.runEventTests],
-    ["combat action execution and enemy uncertainty", tests.runSimulatorTests]
+    ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
+    ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests]
   ];
 
   let passed = 0;
