@@ -9,7 +9,7 @@ import type {
 } from '@shared/types'
 
 export type CombatEffect =
-  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; amountPerEnergy?: boolean; hitsPerEnergy?: boolean; gainEnergyOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
+  | { type: 'damage'; amount: number; upgradeAmount?: number; hits?: number; amountFromPlayerBlock?: boolean; amountPerEnergy?: boolean; hitsPerEnergy?: boolean; hitsPerAttackCardPlayed?: boolean; hitsFromHandAndExhaust?: boolean; gainEnergyOnKill?: number; gainMaxHpOnKill?: number; target: 'selectedEnemy' | 'allEnemies' }
   | { type: 'block'; amount: number; upgradeAmount?: number; amountFromPlayerBlock?: boolean; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'multiplyEnergy'; multiplier: number; target: 'player' }
@@ -23,7 +23,7 @@ export type CombatEffect =
   | { type: 'discard'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; hitsFromHandAndExhaust?: boolean; onlyIfTargetIntentAttacks?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; onlyIfTargetIntentAttacks?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -35,6 +35,7 @@ export interface CombatCardRule {
   limitations?: string[]
   /** Whether the card itself Exhausts after its effects resolve. */
   exhausts?: boolean
+  requiresOtherCardsType?: string
 }
 
 /** A power is interpreted only after its id and behavior have been verified. */
@@ -55,6 +56,10 @@ export interface CombatPowerRule {
   blockPerExhaustedCard?: number
   strengthPerGeneratedCard?: number
   preventDamageHitCount?: number
+  drawPerExhaustedCard?: number
+  skillsCostZero?: boolean
+  skillsExhaust?: boolean
+  preservesBlock?: boolean
 }
 
 export interface CombatPlanInput {
@@ -86,6 +91,7 @@ export interface CombatPlanResult {
   expectedDamageToPlayer: number
   energyRemaining: number
   cardsDrawn: number
+  maxHpGained: number
   expectedRetaliationDamage: number
   killedEnemyIds: string[]
   unsupportedCardCount: number
@@ -123,6 +129,8 @@ interface SimNode {
   cardsDrawn: number
   drawPileRemaining: number
   handSize: number
+  attackCardsPlayed: number
+  maxHpGained: number
 }
 
 interface CandidateCard {
@@ -242,7 +250,9 @@ export function planCombat(
     cardDamageBonuses: {},
     cardsDrawn: 0,
     drawPileRemaining: Math.max(0, Math.floor(input.drawPileCount ?? 0)),
-    handSize: input.hand.length
+    handSize: input.hand.length,
+    attackCardsPlayed: 0,
+    maxHpGained: 0
   }
 
   let best = initial
@@ -259,11 +269,28 @@ export function planCombat(
       if (node.player.hp != null && node.player.hp <= 0) continue
       for (const candidate of candidates) {
         if (node.used.includes(candidate.index) || (candidate.generatedBy != null && !node.used.includes(candidate.generatedBy))) continue
-        const spendOptions = candidate.costsX
-          ? Array.from({ length: Math.floor(node.player.energy) }, (_, index) => index + 1)
-          : [candidate.cost]
+        const candidatePowers = [...node.player.statuses, ...node.player.powers]
+        const skillsCostZero = candidate.cardType === 'skill' && candidatePowers.some((power) => power.skillsCostZero && power.amount > 0)
+        const spendOptions = skillsCostZero
+          ? [0]
+          : candidate.costsX
+            ? Array.from({ length: Math.floor(node.player.energy) }, (_, index) => index + 1)
+            : [candidate.cost]
         for (const energySpent of spendOptions) {
           if (energySpent > node.player.energy) continue
+          if (candidate.rule.requiresOtherCardsType) {
+            const required = candidate.rule.requiresOtherCardsType.toLowerCase()
+            const invalidOriginal = input.hand.some((card, index) =>
+              index !== candidate.index && !node.used.includes(index) &&
+              (input.cardData?.[card.id]?.type?.toLowerCase() ?? 'unknown') !== required
+            )
+            const invalidGenerated = candidates.some((other) =>
+              other.generatedBy != null && node.used.includes(other.generatedBy) &&
+              !node.used.includes(other.index) && other.index !== candidate.index &&
+              (other.cardType ?? 'unknown') !== required
+            )
+            if (invalidOriginal || invalidGenerated) continue
+          }
 
         const selectedTargetEffects = candidate.rule.effects.some(
           (effect) =>
@@ -327,6 +354,7 @@ export function planCombat(
     expectedDamageToPlayer: round(expectedDamageToPlayer),
     energyRemaining: round(best.player.energy),
     cardsDrawn: best.cardsDrawn,
+    maxHpGained: best.maxHpGained,
     expectedRetaliationDamage: round(expectedRetaliationDamage(best.enemies, best.player)),
     killedEnemyIds,
     unsupportedCardCount,
@@ -374,7 +402,11 @@ function resolvePowers(
       damageCapPerHit: rule?.damageCapPerHit,
       blockPerExhaustedCard: rule?.blockPerExhaustedCard,
       strengthPerGeneratedCard: rule?.strengthPerGeneratedCard,
-      preventDamageHitCount: rule?.preventDamageHitCount
+      preventDamageHitCount: rule?.preventDamageHitCount,
+      drawPerExhaustedCard: rule?.drawPerExhaustedCard,
+      skillsCostZero: rule?.skillsCostZero,
+      skillsExhaust: rule?.skillsExhaust,
+      preservesBlock: rule?.preservesBlock
     }
   })
 }
@@ -396,25 +428,30 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
           : (effect.amountPerEnergy ? effect.amount * energySpent : effect.amount) + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
-        let hits = effect.hitsPerEnergy ? energySpent : effect.hits ?? 1
+        let hits = effect.hitsPerEnergy
+          ? energySpent
+          : effect.hitsPerAttackCardPlayed
+            ? next.attackCardsPlayed
+            : effect.hits ?? 1
         if (effect.hitsFromHandAndExhaust) {
           hits = next.handSize
-          const feelNoPainBlock = hits * [...next.player.statuses, ...next.player.powers].reduce(
-            (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
-            0
-          )
-          next.player.block += feelNoPainBlock
-          next.blockGained += feelNoPainBlock
           next.handSize = 0
-          if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
-          descriptionParts.push('exhaust ' + hits + ' card(s) from hand')
+          applyExhaustTriggers(next, hits, descriptionParts)
+          if (hits > 0) descriptionParts.push('exhaust ' + hits + ' card(s) from hand')
         }
+        if (hits <= 0) continue
         const hpBefore = enemy.hp
         const dealt = damageEnemy(next, enemy, effectAmount, hits, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
-        if (hpBefore > 0 && enemy.hp <= 0 && effect.gainEnergyOnKill) {
-          next.player.energy += effect.gainEnergyOnKill
-          descriptionParts.push('gain ' + effect.gainEnergyOnKill + ' Energy for the kill')
+        if (hpBefore > 0 && enemy.hp <= 0) {
+          if (effect.gainEnergyOnKill) {
+            next.player.energy += effect.gainEnergyOnKill
+            descriptionParts.push('gain ' + effect.gainEnergyOnKill + ' Energy for the kill')
+          }
+          if (effect.gainMaxHpOnKill) {
+            next.maxHpGained += effect.gainMaxHpOnKill
+            descriptionParts.push('gain ' + effect.gainMaxHpOnKill + ' Max HP for the kill')
+          }
         }
       }
     } else if (effect.type === 'block') {
@@ -447,25 +484,13 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Block from ' + count + ' hand card(s)')
     } else if (effect.type === 'exhaustAll') {
       const count = next.handSize
-      const feelNoPainBlock = count * [...next.player.statuses, ...next.player.powers].reduce(
-        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
-        0
-      )
       next.handSize = 0
-      next.player.block += feelNoPainBlock
-      next.blockGained += feelNoPainBlock
-      if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
+      applyExhaustTriggers(next, count, descriptionParts)
       descriptionParts.push('exhaust the rest of the hand')
     } else if (effect.type === 'exhaust') {
       const amount = Math.min(Math.max(0, effect.amount), next.handSize)
       next.handSize -= amount
-      const feelNoPainBlock = amount * [...next.player.statuses, ...next.player.powers].reduce(
-        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
-        0
-      )
-      next.player.block += feelNoPainBlock
-      next.blockGained += feelNoPainBlock
-      if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
+      applyExhaustTriggers(next, amount, descriptionParts)
       if (amount > 0) descriptionParts.push('exhaust ' + amount + (amount === 1 ? ' card' : ' cards'))
     } else if (effect.type === 'loseHp') {
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
@@ -545,17 +570,9 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     }
   }
 
-  const cardExhaustsBlock = candidate.rule.exhausts
-    ? [...next.player.statuses, ...next.player.powers].reduce(
-        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
-        0
-      )
-    : 0
-  if (cardExhaustsBlock > 0) {
-    next.player.block += cardExhaustsBlock
-    next.blockGained += cardExhaustsBlock
-    descriptionParts.push('gain ' + cardExhaustsBlock + ' Block from card Exhaust')
-  }
+  const activePowers = [...next.player.statuses, ...next.player.powers]
+  const skillsExhaust = candidate.cardType === 'skill' && activePowers.some((power) => power.skillsExhaust && power.amount > 0)
+  if (candidate.rule.exhausts || skillsExhaust) applyExhaustTriggers(next, 1, descriptionParts)
 
   const afterimageBlock = [...next.player.statuses, ...next.player.powers].reduce(
     (total, power) => total +
@@ -574,6 +591,8 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       ? descriptionParts.join('; ')
       : candidate.rule.explanation ?? 'Play ' + candidate.name
 
+  if (candidate.cardType === 'attack') next.attackCardsPlayed += 1
+
   next.actions.push({
     cardId: candidate.card.id,
     cardName: candidate.name,
@@ -583,6 +602,32 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     explanation
   })
   return next
+}
+
+function applyExhaustTriggers(node: SimNode, count: number, descriptionParts: string[]): void {
+  if (count <= 0) return
+  const powers = [...node.player.statuses, ...node.player.powers]
+  const block = count * powers.reduce(
+    (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+    0
+  )
+  if (block > 0) {
+    node.player.block += block
+    node.blockGained += block
+    descriptionParts.push('gain ' + block + ' Block from Exhaust')
+  }
+  const drawBlocked = powers.some((power) => power.preventsDraw && power.amount > 0)
+  const requestedDraw = count * powers.reduce(
+    (total, power) => total + (power.drawPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+    0
+  )
+  const drawn = drawBlocked ? 0 : Math.min(Math.max(0, requestedDraw), node.drawPileRemaining)
+  if (drawn > 0) {
+    node.cardsDrawn += drawn
+    node.drawPileRemaining -= drawn
+    node.handSize += drawn
+    descriptionParts.push('draw ' + drawn + ' from Exhaust triggers')
+  }
 }
 
 function damageEnemy(node: SimNode, enemy: SimEnemy, baseAmount: number, hits: number, cardId: string): number {
@@ -669,6 +714,8 @@ function scoreNode(
   }
 
   const usefulBlock = node.player.block - incomingAfterBlock.remainingBlock
+  const preservesBlock = [...node.player.statuses, ...node.player.powers].some((power) => power.preservesBlock && power.amount > 0)
+  const retainedBlockValue = preservesBlock ? incomingAfterBlock.remainingBlock * 0.55 : 0
   const survivalPenalty = expectedDamageToPlayer * 2.8
   const lethalPenalty = projectedHp != null && projectedHp <= 0 ? 500 : 0
   const statusValue = scoreStatuses(node)
@@ -679,7 +726,8 @@ function scoreNode(
   return (
     node.damageToEnemies * 1.15 +
     killBonus +
-    usefulBlock * 1.6 -
+    usefulBlock * 1.6 +
+    retainedBlockValue -
     survivalPenalty -
     lethalPenalty +
     statusValue +
@@ -943,7 +991,9 @@ function cloneNode(node: SimNode): SimNode {
     cardDamageBonuses: { ...node.cardDamageBonuses },
     cardsDrawn: node.cardsDrawn,
     drawPileRemaining: node.drawPileRemaining,
-    handSize: node.handSize
+    handSize: node.handSize,
+    attackCardsPlayed: node.attackCardsPlayed,
+    maxHpGained: node.maxHpGained
   }
 }
 
@@ -956,6 +1006,8 @@ function stateSignature(node: SimNode): string {
     String(node.cardsDrawn),
     String(node.drawPileRemaining),
     String(node.handSize),
+    String(node.attackCardsPlayed),
+    String(node.maxHpGained),
     Object.entries(node.cardDamageBonuses).sort(([a],[b]) => a.localeCompare(b)).map(([id, amount]) => id + ':' + amount).join(','),
     node.player.statuses.map((status) => status.id + ':' + status.amount).join(','),
     node.player.powers.map((power) => power.id + ':' + power.amount).join(','),
