@@ -10,6 +10,8 @@ import {
   type CombatCardInstance,
   type CombatEnemy,
   type CombatIntent,
+  type CombatRelic,
+  type CombatPotionSlot,
   type CombatPile,
   type CombatPower,
   type CombatState,
@@ -186,12 +188,32 @@ function drawPile(
   return visiblePile(piles, "draw", piles?.draw, cardData);
 }
 
-function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
-  const relics = piles?.relics;
-  if (!piles?.availability || piles.availability.relics !== true || relics == null) {
+function playerRelics(piles: Sts2PileState | null): Knowledge<CombatRelic[]> {
+  const relicIds = piles?.relics;
+  if (!piles?.availability || piles.availability.relics !== true || relicIds == null) {
     return unknownValue(availabilityReason(piles));
   }
-  return knownValue([...relics]);
+  return knownValue(relicIds.map((id, index) => {
+    const observed = piles.relicInstances?.[index];
+    return {
+      id,
+      status: numberKnowledge(observed?.status),
+      stackCount: numberKnowledge(observed?.stackCount),
+      isWax: booleanKnowledge(observed?.isWax),
+      isMelted: booleanKnowledge(observed?.isMelted)
+    };
+  }));
+}
+
+function playerPotions(piles: Sts2PileState | null): Knowledge<CombatPotionSlot[]> {
+  if (piles?.potionSlots == null) return unknownValue("field-not-observed");
+  if (piles.potionSlotsComplete !== true || piles.potionSlots.some((slot) => !slot.readable)) {
+    return unknownValue("incomplete-data");
+  }
+  return knownValue(piles.potionSlots.map((slot, slotIndex) => ({
+    slotIndex,
+    potionId: knownValue(slot.id)
+  })));
 }
 
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
@@ -268,7 +290,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       stars: numberKnowledge(playerState?.stars),
       powers: powerKnowledge(playerState?.powers, playerState?.powersComplete),
       relics: playerRelics(piles),
-      potions: unknownValue("field-not-observed")
+      potions: playerPotions(piles)
     },
     enemies: enemiesState
       ? knownValue(enemyState(enemiesState.enemies))
