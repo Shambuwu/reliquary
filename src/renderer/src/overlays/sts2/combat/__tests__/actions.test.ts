@@ -11,7 +11,7 @@ export function runActionTests(): void {
   assert.deepEqual(actions.actions, [
     {
       kind: "play-card",
-      cardInstanceId: "hand:0:STRIKE",
+      cardInstanceId: "game-card:STRIKE",
       cardId: "STRIKE",
       targetId: "enemy-1"
     },
