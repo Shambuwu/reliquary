@@ -33,6 +33,54 @@ The first production card and power entries were cross-checked against a public 
 
 That mirror is not an official compatibility guarantee. The fields must still be validated against each supported game build. Reader failures degrade to unavailable data.
 
+## Independent combat engine foundation
+
+Phase 1 adds an isolated, game-independent model under
+`src/renderer/src/overlays/sts2/combat`. It is not connected to the existing
+planner or overlay in this phase.
+
+- `model.ts` defines plain combat state, player/enemy data, pile knowledge,
+  and explicit known/unknown values.
+- `stateAdapter.ts` converts shared Scry snapshots into this model. Pile
+  composition is accepted only when the provider explicitly marks that pile as
+  available.
+- `clone.ts` deep-clones the model so later simulation branches cannot mutate
+  their parent state.
+- `search/contracts.ts` contains only the minimum algorithm-independent
+  contracts: legal actions, deterministic or probability-weighted transitions,
+  state evaluation, and a search strategy interface.
+
+### Information visibility and unknown state
+
+The engine has separate fields for pile composition and pile count. It never
+copies draw-pile card identities or ordering into `CombatState`, even though
+the underlying Scry snapshot can contain those identities for the pre-existing
+draw-pile UI. Draw-pile count is read separately from the native list size and
+is known only when the provider reports that list as available.
+
+Hand, discard, and exhaust composition are considered known only when the Scry
+provider explicitly reports the corresponding list as available. An empty
+available list is known-empty. An unavailable list, a missing snapshot, or a
+legacy snapshot without availability metadata remains unknown.
+
+Stars and potion inventory are currently absent from the combat Scry snapshot
+and therefore remain unknown. Current displayed enemy intents are observations;
+future enemy moves are not predicted or fabricated by the adapter. Missing
+enemy/player fields and unreadable power lists remain unknown rather than
+defaulting to zero or an empty list.
+
+### Phase 1 validation
+
+The repository has no dedicated unit-test framework. The project already uses
+standalone Node self-check scripts that bundle TypeScript with the esbuild
+dependency supplied by Vite. Combat model and adapter checks follow that
+convention through `npm run combat:selfcheck`; no test runner or additional
+dependency is introduced.
+
+The self-check covers deep clone independence, deterministic/stochastic search
+contract shapes, visible versus hidden pile information, known-empty versus
+unknown piles, missing snapshot metadata, and unobserved Stars/potions.
+
 ## Planner behavior
 
 The planner uses bounded beam search (default width 48, maximum depth 8) over supported hand cards and selected enemy targets. It ranks candidate states using damage dealt, enemy kills, useful block against known incoming attacks, expected damage to the player, and explicitly modeled status effects.

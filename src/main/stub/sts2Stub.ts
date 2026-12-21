@@ -102,7 +102,17 @@ function combatPiles(): Sts2PileState {
       mk('shrug_it_off', { upgradeLevel: 1 }),
       mk('flex')
     ],
-    discard: [mk('strike'), mk('defend'), mk('inflame'), mk('wound', { hasBeenCycled: true })]
+    discard: [mk('strike'), mk('defend'), mk('inflame'), mk('wound', { hasBeenCycled: true })],
+    exhaust: [],
+    drawCount: 11,
+    relics: ['BURNING_BLOOD'],
+    availability: {
+      draw: true,
+      hand: true,
+      discard: true,
+      exhaust: true,
+      relics: true
+    }
   }
 }
 

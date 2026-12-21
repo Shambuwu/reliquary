@@ -168,6 +168,16 @@ export interface RawPileState {
   deck: RawCard[]
   /** IDs of the local player's currently owned relics, read outside combat too. */
   relics: string[] | null
+  /** Availability flags preserve the difference between empty and unreadable piles. */
+  availability: {
+    draw: boolean
+    hand: boolean
+    discard: boolean
+    exhaust: boolean
+    relics: boolean
+  }
+  /** Native draw-list size, independent of successfully materialised card identities. */
+  drawCount: number | null
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -252,7 +262,24 @@ export function readPileState(context: GodotContext): RawPileState | null {
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
-    return { draw: [], discard: [], hand: [], exhaust: [], deck, relics, deckSize, deckPartial }
+    return {
+      draw: [],
+      discard: [],
+      hand: [],
+      exhaust: [],
+      deck,
+      relics,
+      availability: {
+        draw: false,
+        hand: false,
+        discard: false,
+        exhaust: false,
+        relics: relics !== null
+      },
+      drawCount: null,
+      deckSize,
+      deckPartial
+    }
   }
 
   const combatRoom = currentRoom as NCombatRoom
@@ -269,6 +296,14 @@ export function readPileState(context: GodotContext): RawPileState | null {
     exhaust: cards(exhaust),
     deck,
     relics,
+    availability: {
+      draw: draw != null,
+      hand: hand != null,
+      discard: discard != null,
+      exhaust: exhaust != null,
+      relics: relics !== null
+    },
+    drawCount: draw == null ? null : draw.length,
     deckSize,
     deckPartial
   }

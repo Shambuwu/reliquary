@@ -105,11 +105,32 @@ export interface Sts2CardInfo {
 
 export type Sts2CardData = Record<string, Sts2CardInfo>
 
-/** The three combat piles. */
+/** Availability of each Scry pile/list snapshot. */
+export interface Sts2PileAvailability {
+  draw: boolean
+  hand: boolean
+  discard: boolean
+  exhaust: boolean
+  relics: boolean
+}
+
+/**
+ * Combat pile snapshot. The legacy draw array remains for the existing Deck
+ * Tracker UI. The independent Combat Advisor state adapter must not copy its
+ * card identities or ordering into the search-engine model.
+ */
 export interface Sts2PileState {
   draw: Sts2Card[]
   hand: Sts2Card[]
   discard: Sts2Card[]
+  /** Present when the exhaust pile was read. */
+  exhaust?: Sts2Card[]
+  /** Read from the native draw-list size, independent of card materialisation. */
+  drawCount?: number | null
+  /** Owned local-player relic IDs, or null when their list could not be read. */
+  relics?: string[] | null
+  /** Explicitly distinguishes an empty readable list from an unavailable list. */
+  availability?: Sts2PileAvailability
 }
 
 /** One enemy intent (attack/defend/buff/etc). */

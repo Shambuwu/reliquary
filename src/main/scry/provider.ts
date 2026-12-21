@@ -563,7 +563,21 @@ export class Sts2ScryProvider {
   private pollPile(raw: RawPileState | null): void {
     const value: Sts2PileState = raw
       ? this.toPileState(raw)
-      : { draw: [], hand: [], discard: [] }
+      : {
+          draw: [],
+          hand: [],
+          discard: [],
+          exhaust: [],
+          drawCount: null,
+          relics: null,
+          availability: {
+            draw: false,
+            hand: false,
+            discard: false,
+            exhaust: false,
+            relics: false
+          }
+        }
     const json = JSON.stringify(value)
     if (json !== this.lastPile) {
       this.lastPile = json
@@ -1055,7 +1069,15 @@ export class Sts2ScryProvider {
       }))
     this.captureDeckSnapshot(raw)
     this.noteUnknownCards(raw)
-    return { draw: conv(raw.draw), hand: conv(raw.hand), discard: conv(raw.discard) }
+    return {
+      draw: conv(raw.draw),
+      hand: conv(raw.hand),
+      discard: conv(raw.discard),
+      exhaust: conv(raw.exhaust),
+      drawCount: raw.drawCount,
+      relics: raw.relics,
+      availability: raw.availability
+    }
   }
 
   /**
