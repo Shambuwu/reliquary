@@ -59,6 +59,7 @@ import {
   type Sts2CombatReplayState,
   type Sts2HeadlessAdvisorState,
   type Sts2Settings,
+  type SpireNetRuntimeState,
   type StubScenario,
   type TrackerState,
   type WindowAction
@@ -340,6 +341,24 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
     updatedAt: Date.now()
   }
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
+}
+
+function unavailableSpireNetState(): SpireNetRuntimeState {
+  return {
+    status: 'error',
+    detail: 'SpireNet setup manager is not available in this launch.',
+    progress: null,
+    gameDir: null,
+    gameVersion: null,
+    gameCommit: null,
+    hostGameVersion: null,
+    hostGameCommit: null,
+    hostAvailable: false,
+    hostRunningWorkers: 0,
+    hostWorkerCount: 0,
+    updatedAt: Date.now(),
+    error: 'SpireNet setup manager is not available in this launch.'
+  }
 }
 
 function createSpireNetHostPool(): SpireNetHostPool | null {
@@ -948,12 +967,44 @@ function wireIpc(): void {
     const history = logHistory()
     if (history.length) wc.send(IPC.Log, history)
     if (updater) wc.send(IPC.Update, updater.current)
+    if (spireNetManager) wc.send(IPC.SpireNetStatus, spireNetManager.snapshot())
     dashboard.emitMaximized()
   })
   on(IPC.SetScenario, (_e, scenario: StubScenario) => {
     stub?.setScenario(scenario)
     pushDiagnostics()
   })
+
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetStatusRequest,
+    async () => spireNetManager?.snapshot() ?? unavailableSpireNetState(),
+    unavailableSpireNetState()
+  )
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetInstall,
+    async () => {
+      spireNetHostPool?.dispose()
+      spireNetHostPool = null
+      if (!spireNetManager) return unavailableSpireNetState()
+      const state = await spireNetManager.installOrRepair()
+      if (state.status === 'ready') {
+        lastHeadlessAttemptKey = null
+        tryVerifyLatestCombat()
+      }
+      return state
+    },
+    unavailableSpireNetState()
+  )
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetChooseGameDir,
+    async () => {
+      spireNetHostPool?.dispose()
+      spireNetHostPool = null
+      if (!spireNetManager) return unavailableSpireNetState()
+      return spireNetManager.chooseGameDirectory()
+    },
+    unavailableSpireNetState()
+  )
   on(IPC.SetSettings, (_e, patch: Partial<Sts2Settings>) => {
     // Single owner for both live and stub modes; persists + re-emits so toggles
     // actually take effect during real play and survive relaunch.
@@ -1231,7 +1282,7 @@ app.on('second-instance', () => {
 })
 
 if (hasLock)
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
   // Telemetry first: everything below it is worth reporting if it fails.
   telemetry.init()
   telemetry.setContext({ hwa_disabled: gpuAccelerationDisabled() })
@@ -1250,6 +1301,22 @@ if (hasLock)
   // Owns user settings for both modes; persists to userData.
   settingsStore = new SettingsStore()
   telemetry.setOptOut(!settingsStore.get().enableTelemetry)
+
+  // SpireNet setup is owned by Reliquary. Its game-specific host is built into
+  // userData from the user's own local game assemblies, never from bundled game files.
+  spireNetManager = new SpireNetManager(
+    app.getPath('userData'),
+    process.resourcesPath,
+    app.getAppPath(),
+    app.isPackaged,
+    (state) => broadcast(IPC.SpireNetStatus, state)
+  )
+  try {
+    await spireNetManager.initialize()
+  } catch (error) {
+    console.error('[SpireNet] Could not inspect the installed game or host.', error)
+    telemetry.issue('spirenet_initialize_failed', 'error', {}, error)
+  }
 
   // Windows taskbar identity (grouping + correct icon/notifications).
   app.setAppUserModelId('me.brandonbarker.reliquary')
@@ -1397,6 +1464,7 @@ app.on('will-quit', (e) => {
   lifecycle.dispose()
   scryProvider?.stop()
   spireNetHostPool?.dispose()
+  spireNetManager?.dispose()
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()
