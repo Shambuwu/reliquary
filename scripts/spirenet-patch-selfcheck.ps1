@@ -68,7 +68,7 @@ if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8
 
 $patcher = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
-& $patcher -HostRoot $hostRoot -PatchRoot $patchRoot
+& $patcher -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion "v0.115.0" -GameCommit "5b7e59a8"
 if ($LASTEXITCODE -ne 0) { throw "SpireNet replay patcher failed." }
 
 $hostSessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
@@ -148,4 +148,46 @@ foreach ($needle in @(
     }
 }
 
-Write-Host "OK: SpireNet v1.1 source adapter, STS2 v0.115.0 profile and Reliquary exact-replay patches passed."
+
+# Repeat the exact-source adaptation and replay integration for the stable
+# public branch. The host is built for one installed branch at a time; it must
+# never be allowed to load another branch's assembly.
+$stableHostRoot = Join-Path $workRoot "host-v0.111.1"
+Copy-Item -Recurse -Force $sourceHost $stableHostRoot
+$stableCompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v111-compat.ps1"
+& $stableCompatPatch -HostRoot $stableHostRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.111.1 compatibility patch failed." }
+
+$stableAssemblies = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Core\Boot\GameAssemblies.cs")
+if (-not $stableAssemblies.Contains('PinnedSts2Sha256 = "3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5"') -or
+    -not $stableAssemblies.Contains('PinnedVersion = "v0.111.1"') -or
+    -not $stableAssemblies.Contains('PinnedCommit = "cc1f9462"')) {
+    throw "Patched SpireNet GameAssemblies does not pin the expected v0.111.1 public binary."
+}
+$stableMelody = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Obs\Encoding\ObsEncoder.Combat.cs")
+if ($stableMelody.Contains("MelodyCmd.PlayedThisTurn") -or $stableMelody.Contains("CardTag.Wah") -or
+    -not $stableMelody.Contains("private static int MelodyBits(Player p) => 0;")) {
+    throw "SpireNet v0.111.1 adaptation still references the Fool-only melody API."
+}
+$stableReplayer = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Replay\McrReplayer.cs")
+if (-not $stableReplayer.Contains('r.version != "v0.111.1" || r.gitCommit != "cc1f9462"') -or
+    -not $stableReplayer.Contains('host is v0.111.1/cc1f9462') -or
+    $stableReplayer.Contains('v0.113.0/16ac0fe3')) {
+    throw "SpireNet replay preflight is not pinned to STS2 v0.111.1."
+}
+& $patcher -HostRoot $stableHostRoot -PatchRoot $patchRoot -GameVersion "v0.111.1" -GameCommit "cc1f9462"
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.111.1 replay patcher failed." }
+$stableShadow = Get-Content -Raw -Path (Join-Path $stableHostRoot "SpireHost.Search\ShadowServe.cs")
+foreach ($needle in @(
+    'req["game_version"]?.GetValue<string>() != "v0.111.1"',
+    'req["game_commit"]?.GetValue<string>() != "cc1f9462"',
+    'ShadowLiveStateMatcher.Compare',
+    'ShadowDecisionSnapshot.Capture'
+)) {
+    if (-not $stableShadow.Contains($needle)) {
+        throw "Stable public ShadowServe is missing the expected replay guard: $needle"
+    }
+}
+
+Write-Host "OK: SpireNet v1.1 source adapters and exact-replay patches passed for STS2 public v0.111.1 and public-beta v0.115.0."
+
