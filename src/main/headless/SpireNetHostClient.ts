@@ -91,7 +91,10 @@ export class SpireNetHostClient {
   constructor(
     private readonly executable: string,
     private readonly vocabDirectory: string,
-    private readonly timeoutMs = 45_000
+    private readonly timeoutMs = 45_000,
+    private readonly gameDirectory?: string,
+    private readonly dotnetRoot?: string,
+    private readonly onStateChange?: () => void
   ) {}
 
   get isRunning(): boolean {
@@ -134,17 +137,27 @@ export class SpireNetHostClient {
     const child = this.child
     this.child = null
     child?.kill()
+    if (child) this.onStateChange?.()
   }
 
   private ensureProcess(): ChildProcessWithoutNullStreams {
     if (this.child && !this.child.killed && !this.closed) return this.child
 
-    const child = spawn(
-      this.executable,
-      ['--shadow-serve', '--vocab-dir', this.vocabDirectory],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
-    )
+    const args = ['--shadow-serve', '--vocab-dir', this.vocabDirectory]
+    if (this.gameDirectory) args.push('--game-dir', this.gameDirectory)
+    const env = { ...process.env }
+    if (this.dotnetRoot) {
+      env.DOTNET_ROOT = this.dotnetRoot
+      env.DOTNET_ROOT_X64 = this.dotnetRoot
+      env.PATH = this.dotnetRoot + (process.platform === 'win32' ? ';' : ':') + (env.PATH ?? '')
+    }
+    const child = spawn(this.executable, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env
+    })
     this.child = child
+    this.onStateChange?.()
     this.output = Buffer.alloc(0)
 
     child.stdout.on('data', (chunk: Buffer) => {
@@ -157,7 +170,10 @@ export class SpireNetHostClient {
     })
     child.on('error', (error) => this.fail(new Error('Could not start SpireNet host: ' + error.message)))
     child.on('close', (code, signal) => {
-      if (this.child === child) this.child = null
+      if (this.child === child) {
+        this.child = null
+        this.onStateChange?.()
+      }
       if (this.pending) {
         this.fail(new Error('SpireNet host exited before completing the request (code=' + code + ', signal=' + signal + ').'))
       }
@@ -219,6 +235,7 @@ export class SpireNetHostClient {
     const child = this.child
     this.child = null
     child?.kill()
+    if (child) this.onStateChange?.()
     this.output = Buffer.alloc(0)
   }
 }
@@ -234,10 +251,33 @@ export class SpireNetHostPool {
   private readonly tails: Promise<void>[]
   private next = 0
 
-  constructor(executable: string, vocabDirectory: string, size = 4, timeoutMs = 45_000) {
+  constructor(
+    executable: string,
+    vocabDirectory: string,
+    size = 4,
+    timeoutMs = 45_000,
+    options: {
+      gameDirectory?: string
+      dotnetRoot?: string
+      onWorkerCount?: (count: number) => void
+    } = {}
+  ) {
     const count = Math.max(1, Math.min(8, Math.floor(size)))
-    this.clients = Array.from({ length: count }, () => new SpireNetHostClient(executable, vocabDirectory, timeoutMs))
+    const changed = (): void => options.onWorkerCount?.(this.runningWorkerCount)
+    this.clients = Array.from(
+      { length: count },
+      () =>
+        new SpireNetHostClient(
+          executable,
+          vocabDirectory,
+          timeoutMs,
+          options.gameDirectory,
+          options.dotnetRoot,
+          changed
+        )
+    )
     this.tails = this.clients.map(() => Promise.resolve())
+    options.onWorkerCount?.(0)
   }
 
   run(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
@@ -253,5 +293,9 @@ export class SpireNetHostPool {
 
   get workerCount(): number {
     return this.clients.length
+  }
+
+  get runningWorkerCount(): number {
+    return this.clients.filter((client) => client.isRunning).length
   }
 }
