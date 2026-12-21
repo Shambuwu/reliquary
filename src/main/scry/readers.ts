@@ -1113,8 +1113,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   const enemies: RawEnemiesState['enemies'] = []
   let enemiesComplete = true
   const enemyNodes = room.getEnemyNCreatures()
-  // CombatState on the installed v0.113.1 build exposes round/side data but
-  // does not expose an Enemies member. Read the actual NCreature nodes instead.
+  // The live CombatState object exposes round/side data but no Enemies member.
+  // Read the actual NCreature nodes instead.
   // Their Entity references are the same live creature models used by combat;
   // node order is used for presentation, never claimed as engine action order.
   const enemyRecords = enemyNodes.map((node) => {
