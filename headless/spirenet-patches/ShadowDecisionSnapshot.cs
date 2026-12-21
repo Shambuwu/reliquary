@@ -5,7 +5,6 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
-using SpireHost.Driver;
 using SpireHost.Sim;
 
 namespace SpireHost.Search;
@@ -105,19 +104,6 @@ internal static class ShadowDecisionSnapshot
         {
             potions.Add(potion?.Id.Entry);
         }
-        JsonArray relics = new JsonArray();
-        foreach (RelicModel relic in player.Relics)
-        {
-            relics.Add(new JsonObject
-            {
-                ["id"] = relic.Id.Entry,
-                ["status"] = (int)relic.Status,
-                ["stack_count"] = relic.StackCount,
-                ["is_wax"] = relic.IsWax,
-                ["is_melted"] = relic.IsMelted
-            });
-        }
-
         return new JsonObject
         {
             ["decision_kind"] = decision.Kind.ToString(),
@@ -126,7 +112,7 @@ internal static class ShadowDecisionSnapshot
             // StateSignature captures the complete game state, including hidden RNG.
             // Append decision context because nested choice frames are not part of RunState.
             ["state_signature"] = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
-                "|" + decision.Kind + "|" + string.Join(";", decision.Actions.Select(FingerprintForDecision).Select(x => x)),
+                "|" + decision.Kind + "|" + string.Join(";", decision.Actions.Select(action => Fingerprint(action, ctx))),
             ["state"] = new JsonObject
             {
                 ["round_number"] = combat.RoundNumber,
@@ -150,8 +136,7 @@ internal static class ShadowDecisionSnapshot
                     ["play"] = play,
                     ["exhaust"] = exhaust
                 },
-                ["potions"] = potions,
-                ["relics"] = relics
+                ["potions"] = potions
             }
         };
     }
@@ -175,9 +160,6 @@ internal static class ShadowDecisionSnapshot
         }
         return result;
     }
-
-    private static string FingerprintForDecision(LegalAction action) =>
-        Fingerprint(action, HostSession.Current?.CurrentEpisode);
 
     public static string Fingerprint(LegalAction action, RunContext? ctx)
     {
