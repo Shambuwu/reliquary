@@ -164,6 +164,7 @@ export function runCombatReplayTests(): void {
   assert.equal(first.events[0].modelId, 'STRIKE');
   assert.equal(first.events[0].cardIndex, 17);
   assert.equal(first.events[0].targetId, 3);
+  assert.equal(first.events[0].playerId, '123');
   assert.equal(first.events[1].hookId, 22);
   assert.equal(first.events[1].gameActionType, 4);
   assert.equal(first.events[2].actionId, 7);
@@ -172,6 +173,15 @@ export function runCombatReplayTests(): void {
   assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
   assert.deepEqual(first.events[3].choiceCombatCardIndexes, [17, 18]);
   assert.equal(first.checkpointPresent, true);
+  assert.equal(first.checkpointStartTime, 123456);
+  assert.equal(first.checkpointActIndex, 1);
+  assert.equal(first.checkpointPlayerCount, 1);
+  assert.equal(first.checkpointHasPreFinishedRoom, false);
+  assert.equal(first.runStartTime, 123456);
+  assert.deepEqual(first.choiceIds, [2, 4]);
+  assert.equal(first.nextActionId, 10);
+  assert.equal(first.nextChecksumId, 12);
+  assert.equal(first.nextHookId, 14);
   assert.equal(first.modelIdHash, 123);
 
   // The next poll includes only the newly appended absolute event index.
