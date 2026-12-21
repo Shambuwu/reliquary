@@ -1,21 +1,33 @@
 [CmdletBinding()]
 param(
-    [string]$GameDir = $env:STS2_GAME_DIR
+    [string]$GameDir = $env:STS2_GAME_DIR,
+    [string]$OutputDir,
+    [string]$WorkDir,
+    [string]$PythonExe = "python",
+    [string]$DotnetExe = "dotnet"
 )
 
 $ErrorActionPreference = "Stop"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([string]::IsNullOrWhiteSpace($GameDir)) {
     $defaultGameDir = "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
     if (Test-Path $defaultGameDir) { $GameDir = $defaultGameDir }
 }
 if ([string]::IsNullOrWhiteSpace($GameDir)) {
-    throw "Set STS2_GAME_DIR or pass -GameDir with the Slay the Spire 2 installation path."
+    throw "Select the Slay the Spire 2 installation folder in Reliquary."
 }
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $repoRoot "resources\SpireNet"
+}
+if ([string]::IsNullOrWhiteSpace($WorkDir)) {
+    $WorkDir = Join-Path $repoRoot ".cache\headless"
+}
+$OutputDir = [IO.Path]::GetFullPath($OutputDir)
+$WorkDir = [IO.Path]::GetFullPath($WorkDir)
 $gameRoot = (Resolve-Path $GameDir).Path
 $releaseInfoPath = Join-Path $gameRoot "release_info.json"
 if (-not (Test-Path $releaseInfoPath)) {
-    throw "release_info.json not found in $gameRoot"
+    throw "release_info.json not found in $gameRoot. Select the folder containing release_info.json."
 }
 $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
 $expectedVersion = [string]$releaseInfo.version
@@ -34,16 +46,16 @@ switch ($expectedVersion) {
         $gameCompatPatchName = "patch-spirenet-v115-compat.ps1"
     }
     default {
-        throw "Unsupported STS2 host profile '$expectedVersion'. Supported profiles: v0.111.1 public and v0.115.0 public-beta."
+        throw "Unsupported STS2 host profile '$expectedVersion'. Supported profiles: v0.111.1/cc1f9462 and v0.115.0/5b7e59a8."
     }
 }
 if ($releaseInfo.commit -ne $expectedCommit) {
-    throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
+    throw "Unsupported STS2 profile. Expected $expectedVersion/$expectedCommit, found $($releaseInfo.version)/$($releaseInfo.commit)."
 }
 
 $dataDirs = @(Get-ChildItem -Path $gameRoot -Directory | Where-Object { $_.Name -like "data_sts2_*" })
 if ($dataDirs.Count -ne 1) {
-    throw "Expected one data_sts2_* directory, found $($dataDirs.Count)."
+    throw "Expected one data_sts2_* directory in $gameRoot, found $($dataDirs.Count)."
 }
 $gameDataDir = $dataDirs[0].FullName
 $sts2Dll = Join-Path $gameDataDir "sts2.dll"
@@ -52,28 +64,23 @@ if (-not (Test-Path $sts2Dll)) {
 }
 $actualHash = (Get-FileHash -Algorithm SHA256 -Path $sts2Dll).Hash.ToLowerInvariant()
 if ($actualHash -ne $expectedHash) {
-    throw "Wrong sts2.dll fingerprint. Expected $expectedHash, got $actualHash."
+    throw "This game build is not a verified SpireNet profile. Expected sts2.dll SHA-256 $expectedHash, found $actualHash."
 }
 
-# Never let a host built for the previous Steam branch survive a failed rebuild.
-# The output directory is branch-specific even though its package path is shared.
-$resourceDir = Join-Path $repoRoot "resources\SpireNet"
-if (Test-Path $resourceDir) { Remove-Item -Recurse -Force $resourceDir }
-
-$dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-if (-not $dotnet) { throw ".NET 9 SDK is required." }
-$sdks = & dotnet --list-sdks
-if ($LASTEXITCODE -ne 0 -or -not ($sdks -match "^9\.")) {
+$dotnetCommand = Get-Command $DotnetExe -ErrorAction SilentlyContinue
+if (-not $dotnetCommand -and -not (Test-Path -LiteralPath $DotnetExe)) { throw ".NET 9 SDK executable was not found: $DotnetExe" }
+$sdks = & $DotnetExe --list-sdks
+if ($LASTEXITCODE -ne 0 -or -not ($sdks -match "(?m)^9\.")) {
     throw ".NET 9 SDK was not found. Installed SDKs: $($sdks -join ', ')"
 }
-$python = Get-Command python -ErrorAction SilentlyContinue
-if (-not $python) { throw "Python 3.10 or newer is required." }
-$pythonVersion = & python --version 2>&1
-if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch "Python 3\.(1[0-9]|[2-9][0-9])") {
-    throw "Python 3.10 or newer is required. Found: $pythonVersion"
+$pythonVersion = & $PythonExe --version 2>&1
+if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch "Python 3\.") {
+    throw "Python standard-library helper could not run. Found: $pythonVersion"
 }
 
-$cacheRoot = Join-Path $repoRoot ".cache\headless\spirenet-v1.1"
+# Build artifacts are deliberately outside the installed application directory.
+# The prepared game assemblies remain in WorkDir and are never copied into the app.
+$cacheRoot = Join-Path $WorkDir "spirenet-v1.1"
 $downloadRoot = Join-Path $cacheRoot "download"
 $archivePath = Join-Path $downloadRoot "spirenet-v1.1.zip"
 $extractRoot = Join-Path $downloadRoot "source"
@@ -84,8 +91,8 @@ if (Test-Path $hostRoot) { Remove-Item -Recurse -Force $hostRoot }
 New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
 
 $archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
-Write-Host "Downloading SpireNet v1.1 from $archiveUrl"
-Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
+Write-Output "PROGRESS:Downloading the pinned SpireNet v1.1 source"
+Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
 & tar.exe -xf $archivePath -C $extractRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet source archive extraction failed." }
 $sourceRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
@@ -96,19 +103,31 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 
+function Replace-ExactOnce {
+    param([string]$Source, [string]$Before, [string]$After, [string]$Label)
+    $newline = [string][char]10
+    $crlf = [string][char]13 + $newline
+    $Source = $Source.Replace($crlf, $newline)
+    $Before = $Before.Replace($crlf, $newline)
+    $After = $After.Replace($crlf, $newline)
+    $count = ([regex]::Matches($Source, [regex]::Escape($Before))).Count
+    if ($count -ne 1) { throw ($Label + ": expected one source match, found " + $count + ".") }
+    return $Source.Replace($Before, $After)
+}
+
 # Adapt the pinned v1.1 source to the exact installed game profile before
-# injecting Reliquary exact-replay support. Each adapter patches exact source anchors.
+# injecting Reliquary exact-replay support.
 $gameCompatPatch = Join-Path $repoRoot ("scripts\" + $gameCompatPatchName)
 & $gameCompatPatch -HostRoot $hostRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet game API compatibility patch failed for $expectedVersion/$expectedCommit." }
 
-# Inject the version-specific replay bootstrap and typed MCR-to-host adapter.
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
 $shadowReplayPatch = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
 if (-not (Test-Path $shadowReplayPatch)) {
     throw "Reliquary SpireNet replay patch script is missing."
 }
 & $shadowReplayPatch -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion $expectedVersion -GameCommit $expectedCommit
+if ($LASTEXITCODE -ne 0) { throw "Reliquary exact-replay patch failed." }
 
 $sourceNotes = Join-Path $sourceRoot.FullName "notes"
 if (-not (Test-Path $sourceNotes)) {
@@ -116,16 +135,56 @@ if (-not (Test-Path $sourceNotes)) {
 }
 Copy-Item -Recurse -Force $sourceNotes (Join-Path $cacheRoot "notes")
 
+# The upstream preparation script is pinned to v0.113.1. Retarget its exact
+# assembly/profile checks to the user's verified build. Its PCK parser still
+# validates every extracted localization entry against the pack's MD5 index.
 $prepare = Join-Path $hostRoot "tools\prepare_game_dir.py"
-& python $prepare $gameRoot
+$prepareSource = Get-Content -Raw -Path $prepare
+$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_VERSION = "v0.113.1"' ('PINNED_VERSION = "' + $expectedVersion + '"') "game preparation version"
+$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_STS2_SHA256 = "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3"' ('PINNED_STS2_SHA256 = "' + $expectedHash + '"') "game preparation assembly hash"
+$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_BUNDLE_SHA256 = "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e"' 'PINNED_BUNDLE_SHA256 = None' "game preparation localization bundle pin"
+$prepareSource = Replace-ExactOnce $prepareSource 'if bundle_sha != PINNED_BUNDLE_SHA256:' 'if PINNED_BUNDLE_SHA256 is not None and bundle_sha != PINNED_BUNDLE_SHA256:' "game preparation bundle verification"
+Set-Content -Path $prepare -Value $prepareSource -NoNewline -Encoding utf8
+Write-Output "PROGRESS:Reading the game assemblies and English localization from your install"
+& $PythonExe $prepare $gameRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet game directory preparation failed." }
 
+# The prepared localization comes directly from the selected game's own PCK.
+# Pin that exact generated bundle hash into this host build, rather than accepting
+# arbitrary localization files or shipping any game assets.
+$bundlePath = Join-Path $hostRoot "game\fair-localization-eng.json"
+if (-not (Test-Path $bundlePath)) { throw "The game localization bundle was not generated." }
+$bundleHash = (Get-FileHash -Algorithm SHA256 -Path $bundlePath).Hash.ToLowerInvariant()
+$bootstrapsPath = Join-Path $hostRoot "SpireHost.Core\Boot\Bootstraps.cs"
+$bootstraps = Get-Content -Raw -Path $bootstrapsPath
+$acceptedBefore = @'
+public static readonly IReadOnlyDictionary<string, string> AcceptedBundles = new Dictionary<string, string>
+    {
+        { "3c157b72e3f2f3a462b0caf854168a65ca165ddb1891ef6d425c39db41c9eae1", "v0.113.0" },
+        { "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e", "v0.113.1" },
+    };
+'@
+$acceptedAfter = @"
+public static readonly IReadOnlyDictionary<string, string> AcceptedBundles = new Dictionary<string, string>
+    {
+        { "$bundleHash", "$expectedVersion" },
+    };
+"@
+$bootstraps = Replace-ExactOnce $bootstraps $acceptedBefore $acceptedAfter "game localization bundle profile"
+Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
+
+# Publicize the exact game assembly copied to WorkDir, not the upstream v0.113.1 pin.
 $publicize = Join-Path $hostRoot "make-publicized.ps1"
+$publicizeSource = Get-Content -Raw -Path $publicize
+$publicizeSource = Replace-ExactOnce $publicizeSource '62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3' $expectedHash "publicizer assembly pin"
+Set-Content -Path $publicize -Value $publicizeSource -NoNewline -Encoding utf8
+Write-Output "PROGRESS:Generating the host's public game API references"
 & $publicize
 if ($LASTEXITCODE -ne 0) { throw "SpireNet publicized reference generation failed." }
 
 $project = Join-Path $hostRoot "SpireHost\SpireHost.csproj"
-& dotnet build $project --configuration Release --nodeReuse:false -p:UseSharedCompilation=false
+Write-Output "PROGRESS:Compiling SpireNet against $expectedVersion/$expectedCommit"
+& $DotnetExe build $project --configuration Release --nodeReuse:false -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw "SpireHost compilation failed." }
 
 $exe = Join-Path $hostRoot "out\bin\SpireHost\release\SpireHost.exe"
@@ -137,9 +196,7 @@ $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
 Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
 
-# Exercise the exact pinned game assembly and the generated host before packaging.
-# These smoke tests run only on the developer's installation, after the strict
-# release metadata and SHA-256 checks above have succeeded.
+Write-Output "PROGRESS:Running SpireNet startup and simulation self-checks"
 & $exe --boot
 if ($LASTEXITCODE -ne 0) { throw "SpireHost boot self-test failed." }
 & $exe --selftest-driver
@@ -161,27 +218,33 @@ $distExe = Join-Path $dist.FullName "SpireHost.exe"
 & $distExe --verify-dist
 if ($LASTEXITCODE -ne 0) { throw "SpireHost distribution verification failed." }
 
-# Ship only the immutable host distribution and its vocabulary with Reliquary.
-# The build cache and downloaded source stay outside the packaged resources.
-$resourceDir = Join-Path $repoRoot "resources\SpireNet"
-if (Test-Path $resourceDir) { Remove-Item -Recurse -Force $resourceDir }
-New-Item -ItemType Directory -Force -Path $resourceDir | Out-Null
-Copy-Item -Recurse -Force (Join-Path $dist.FullName "*") $resourceDir
-$packagedExe = Join-Path $resourceDir "SpireHost.exe"
+if (Test-Path $OutputDir) { Remove-Item -Recurse -Force $OutputDir }
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+Copy-Item -Recurse -Force (Join-Path $dist.FullName "*") $OutputDir
+$packagedExe = Join-Path $OutputDir "SpireHost.exe"
 if (-not (Test-Path $packagedExe) -or
-    -not (Test-Path (Join-Path $resourceDir "vocab\vocab.json")) -or
-    -not (Test-Path (Join-Path $resourceDir "dist.json"))) {
-    throw "The packaged SpireNet resource is missing its executable, vocabulary or dist manifest."
+    -not (Test-Path (Join-Path $OutputDir "vocab\vocab.json")) -or
+    -not (Test-Path (Join-Path $OutputDir "dist.json"))) {
+    throw "The SpireNet host distribution is missing its executable, vocabulary or dist manifest."
 }
 & $packagedExe --verify-dist
-if ($LASTEXITCODE -ne 0) { throw "Packaged SpireNet distribution verification failed." }
+if ($LASTEXITCODE -ne 0) { throw "Installed SpireNet distribution verification failed." }
 
-Write-Host ""
-Write-Host "Headless host build complete."
-Write-Host "SpireNet: YuuLuo/spirenet v1.1"
-Write-Host "Game profile: $expectedVersion/$expectedCommit"
-Write-Host "STS2: $expectedVersion/$expectedCommit ($actualHash)"
-Write-Host "Replay preflight: patched and verified for $expectedVersion/$expectedCommit"
-Write-Host "Host executable: $distExe"
-Write-Host "Distribution: $($dist.FullName)"
-Write-Host "Packaged host: $packagedExe"
+$installProfile = [ordered]@{
+    engine = "SpireNet v1.1"
+    gameVersion = $expectedVersion
+    gameCommit = $expectedCommit
+    sts2Sha256 = $actualHash
+    localizationSha256 = $bundleHash
+    hostGameDir = (Join-Path $hostRoot "game")
+    hostExecutable = $packagedExe
+    installedAt = [DateTime]::UtcNow.ToString("o")
+}
+$installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDir "reliquary-profile.json") -Encoding utf8
+
+Write-Output "PROGRESS:SpireNet host is installed and verified"
+Write-Output "SpireNet: YuuLuo/spirenet v1.1"
+Write-Output "Game profile: $expectedVersion/$expectedCommit"
+Write-Output "STS2 SHA-256: $actualHash"
+Write-Output "Host executable: $packagedExe"
+Write-Output "Prepared game references (local only): $(Join-Path $hostRoot 'game')"
