@@ -167,8 +167,6 @@ export interface Sts2Intent {
 export interface Sts2CombatPower {
   id: string
   amount: number
-  /** Public PowerModel property; null means the reader could not observe it. */
-  skipNextDurationTick?: boolean | null
 }
 
 /** Verified mechanical interpretation of a power or a card-applied status. */
