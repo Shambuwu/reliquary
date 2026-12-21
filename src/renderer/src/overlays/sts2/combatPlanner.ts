@@ -15,6 +15,7 @@ export type CombatEffect =
   | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'drawToHandSize'; handSize: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'discard'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; target: 'selectedEnemy' | 'allEnemies' | 'player' }
@@ -421,6 +422,11 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       next.drawPileRemaining -= amount
       next.handSize += amount
       if (amount > 0) descriptionParts.push('draw ' + amount + ' to reach a ' + targetSize + '-card hand')
+    } else if (effect.type === 'discard') {
+      const requested = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
+      const amount = Math.min(requested, next.handSize)
+      next.handSize -= amount
+      if (amount > 0) descriptionParts.push('discard ' + amount + (amount === 1 ? ' card' : ' cards'))
     } else if (effect.type === 'createCard') {
       const amount = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
       if (amount > 0) {
