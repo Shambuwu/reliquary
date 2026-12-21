@@ -151,7 +151,7 @@ export function generateCombatActions(state: CombatState): ActionGeneration {
       if (enemy.hp.value <= 0) continue;
       actions.push({
         kind: "play-card",
-        cardInstanceId: card.instanceId,
+        cardInstanceId: card.instanceId.value,
         cardId: card.cardId,
         targetId: enemy.id
       });
