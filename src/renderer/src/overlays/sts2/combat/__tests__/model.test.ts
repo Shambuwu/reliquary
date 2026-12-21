@@ -3,7 +3,7 @@ import { cloneCombatState } from "../clone";
 import { adaptCombatSnapshot } from "../stateAdapter";
 import { validateCombatPile } from "../model";
 import { createCombatSnapshotFixture } from "./fixtures";
-import type { StateTransition, SearchProblem } from "../search/contracts";
+import { canEnumerateActions, isSearchableTransition, asSearchTransition, type StateTransition, type SearchProblem } from "../search/contracts";
 
 export function runModelTests(): void {
   const fixture = createCombatSnapshotFixture();
@@ -105,7 +105,7 @@ export function runModelTests(): void {
   assert.equal("state" in unsupportedTransition, false);
 
   const problem: SearchProblem<number, string> = {
-    actions: () => ["advance"],
+    actions: () => ({ kind: "complete", actions: ["advance"], issues: [] }),
     transition: (_state, _action) => deterministic,
     evaluate: (state) => state
   };
@@ -113,6 +113,11 @@ export function runModelTests(): void {
   assert.equal(deterministic.kind, "deterministic");
   assert.equal(stochastic.kind, "stochastic");
   assert.equal(stochastic.outcomes.reduce((sum, outcome) => sum + outcome.probability, 0), 1);
-  assert.deepEqual(problem.actions(0), ["advance"]);
+  const actionSet = problem.actions(0);
+  assert.equal(canEnumerateActions(actionSet), true);
+  if (canEnumerateActions(actionSet)) assert.deepEqual(actionSet.actions, ["advance"]);
+  const failedForSearch = asSearchTransition(uncertainTransition);
+  assert.equal(isSearchableTransition(failedForSearch), false);
+  assert.equal("state" in failedForSearch, false);
   assert.equal(problem.evaluate(3), 3);
 }
