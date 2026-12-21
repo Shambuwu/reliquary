@@ -38,6 +38,9 @@ jobs:
       - name: SpireNet v1.1 public and beta profile compatibility
         run: npm run headless:patch:selfcheck
 
+      - name: SpireNet dashboard and installer contract self-check
+        run: npm run spirenet:selfcheck
+
       - name: Typecheck
         run: npm run typecheck
 
