@@ -357,4 +357,37 @@ if ($runDriver.Contains('rm.CleanUp();') -or
 }
 Set-Content -Path $runDriverPath -Value $runDriver -NoNewline -Encoding utf8
 
+# The v1.1 HookCache replicas were audited against the older game hook implementations.
+# On the exact v0.115.0 binary, obs --selftest reports byte mismatches between the
+# cached and direct game-call encoders across real Combat and synthetic card-select
+# frames. Prefer the game's methods for this profile until the cache is re-audited.
+$obsEncoderPath = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.cs"
+if (-not (Test-Path $obsEncoderPath)) { throw "SpireNet ObsEncoder.cs is missing." }
+$obsEncoder = Get-Content -Raw -Path $obsEncoderPath
+$cacheBefore = @'
+        _hasUpgradePreview = false;
+        _hasTargetPreview = false;
+        _hooks.Exact = Options.ExactGameCalls;
+        _hooks.Begin(_cs);
+'@
+$cacheAfter = @'
+        _hasUpgradePreview = false;
+        _hasTargetPreview = false;
+        if (string.Equals(SpireHost.Boot.GameAssemblies.Sts2Sha256,
+            "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            Options.ExactGameCalls = true;
+        }
+        _hooks.Exact = Options.ExactGameCalls;
+        _hooks.Begin(_cs);
+'@
+$obsEncoder = Replace-ExactOnce $obsEncoder $cacheBefore $cacheAfter "v0.115.0 exact game-hook encoder fallback"
+if (-not $obsEncoder.Contains('SpireHost.Boot.GameAssemblies.Sts2Sha256') -or
+    -not $obsEncoder.Contains('Options.ExactGameCalls = true;') -or
+    -not $obsEncoder.Contains('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0')) {
+    throw "SpireNet v0.115.0 exact game-hook encoder fallback verification failed."
+}
+Set-Content -Path $obsEncoderPath -Value $obsEncoder -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.115.0/5b7e59a8."
