@@ -1,0 +1,11 @@
+{
+  "id": "reliquary_replay_bridge",
+  "name": "Reliquary Combat Replay Bridge",
+  "author": "Reliquary",
+  "description": "Flushes the game's own in-memory combat replay after resolved actions so Reliquary can reconstruct live combat in an isolated headless host.",
+  "version": "0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}
