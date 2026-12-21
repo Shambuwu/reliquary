@@ -76,6 +76,7 @@ export function runStateAdapterTests(): void {
   if (powerState.player.powers.kind === "known") {
     assert.deepEqual(powerState.player.powers.value[0].duration, { kind: "known", value: 2 });
     assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, { kind: "known", value: true });
+    assert.equal(powerState.player.powers.value[0].durationDecrementHooksVerified, false);
   }
 
   // Raw attack intents are not promoted to known per-hit damage from labels.
