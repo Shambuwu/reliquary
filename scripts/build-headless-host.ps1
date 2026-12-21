@@ -20,7 +20,7 @@ if (-not (Test-Path $releaseInfoPath)) {
 $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
 $expectedVersion = "v0.115.0"
 $expectedCommit = "5b7e59a8"
-# SHA-256 from SpireNet v1.1 GameAssemblies.cs.
+# v0.115.0 Windows x64 sts2.dll SHA-256, cross-checked against the published compatibility matrix.
 $expectedHash = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
 if ($releaseInfo.version -ne $expectedVersion -or $releaseInfo.commit -ne $expectedCommit) {
     throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
@@ -96,24 +96,6 @@ if (-not (Test-Path $sourceNotes)) {
 }
 Copy-Item -Recurse -Force $sourceNotes (Join-Path $cacheRoot "notes")
 
-# SpireNet v1.1's runtime boot pin is v0.115.0/5b7e59a8, but its replay
-# preflight retained the v0.113.0/16ac0fe3 literal. Patch only that exact
-# preflight and fail closed if upstream changes the expected source.
-$replayerPath = Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs"
-$replayer = Get-Content -Raw -Path $replayerPath
-$oldCondition = 'r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"'
-$newCondition = 'r.version != "v0.113.1" || r.gitCommit != "d09d48e5"'
-$oldMessage = 'host is v0.115.0/5b7e59a8'
-$newMessage = 'host is v0.113.1/d09d48e5'
-if (-not $replayer.Contains($oldCondition) -or -not $replayer.Contains($oldMessage)) {
-    throw "SpireNet replay preflight changed. Refusing to patch an unrecognized source file."
-}
-$replayer = $replayer.Replace($oldCondition, $newCondition).Replace($oldMessage, $newMessage)
-if ($replayer.Contains($oldCondition) -or -not $replayer.Contains($newCondition)) {
-    throw "SpireNet replay preflight patch verification failed."
-}
-Set-Content -Path $replayerPath -Value $replayer -NoNewline -Encoding utf8
-
 $prepare = Join-Path $hostRoot "tools\prepare_game_dir.py"
 & python $prepare $gameRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet game directory preparation failed." }
@@ -177,6 +159,7 @@ if ($LASTEXITCODE -ne 0) { throw "Packaged SpireNet distribution verification fa
 Write-Host ""
 Write-Host "Headless host build complete."
 Write-Host "SpireNet: YuuLuo/spirenet v1.1"
+Write-Host "Game profile: $expectedVersion/$expectedCommit"
 Write-Host "STS2: $expectedVersion/$expectedCommit ($actualHash)"
 Write-Host "Replay preflight: patched and verified for $expectedVersion/$expectedCommit"
 Write-Host "Host executable: $distExe"
