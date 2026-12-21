@@ -13,6 +13,7 @@ export type CombatEffect =
   | { type: 'block'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
@@ -33,9 +34,11 @@ export interface CombatPowerRule {
   flatDamageReductionPerStack?: number
   retaliationDamagePerHit?: number
   damageDealtBonusPerStack?: number
+  shivDamageBonusPerStack?: number
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
   blockPerCardPlayed?: number
+  shivDamageBonusPerStack?: number
 }
 
 export interface CombatPlanInput {
@@ -67,6 +70,7 @@ export interface CombatPlanResult {
   expectedDamageToPlayer: number
   energyRemaining: number
   cardsDrawn: number
+  expectedRetaliationDamage: number
   killedEnemyIds: string[]
   unsupportedCardCount: number
   coverageWarnings: string[]
@@ -109,6 +113,8 @@ interface CandidateCard {
   rule: CombatCardRule
   name: string
   cost: number
+  /** Original hand-card index that must be played before this generated card exists. */
+  generatedBy?: number
 }
 
 const DEFAULT_BEAM_WIDTH = 48
@@ -158,6 +164,43 @@ export function planCombat(
     })
   })
 
+  // Pre-create virtual hand entries for generated cards. They become playable only
+  // after their creator has been used in a search node (e.g. Blade Dance -> Shivs).
+  let nextVirtualIndex = input.hand.length
+  input.hand.forEach((sourceCard, sourceIndex) => {
+    const sourceRule = input.rules[sourceCard.id]
+    for (const effect of sourceRule?.effects ?? []) {
+      if (effect.type !== 'createCard') continue
+      const generatedRule = input.rules[effect.cardId]
+      if (!generatedRule?.supported || generatedRule.effects.length === 0) {
+        unsupportedCardCount++
+        continue
+      }
+      const count = Math.max(0, Math.min(20, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * sourceCard.upgradeLevel)))
+      for (let copy = 0; copy < count; copy++) {
+        const generatedCard: Sts2Card = {
+          id: effect.cardId,
+          upgradeLevel: 0,
+          enchantment: null,
+          affliction: null,
+          isPermanent: false,
+          hasBeenCycled: false,
+          cost: effect.cost,
+          defaultCost: effect.cost,
+          costsX: false
+        }
+        candidates.push({
+          index: nextVirtualIndex++,
+          card: generatedCard,
+          rule: generatedRule,
+          name: input.cardData?.[effect.cardId]?.name ?? effect.cardId,
+          cost: effect.cost,
+          generatedBy: sourceIndex
+        })
+      }
+    }
+  })
+
   if (candidates.length === 0) return null
 
   const initial: SimNode = {
@@ -190,7 +233,11 @@ export function planCombat(
       // Do not continue a sequence after retaliation has already killed the player.
       if (node.player.hp != null && node.player.hp <= 0) continue
       for (const candidate of candidates) {
-        if (node.used.includes(candidate.index) || candidate.cost > node.player.energy) continue
+        if (
+          node.used.includes(candidate.index) ||
+          (candidate.generatedBy != null && !node.used.includes(candidate.generatedBy)) ||
+          candidate.cost > node.player.energy
+        ) continue
 
         const selectedTargetEffects = candidate.rule.effects.some(
           (effect) =>
@@ -253,6 +300,7 @@ export function planCombat(
     expectedDamageToPlayer: round(expectedDamageToPlayer),
     energyRemaining: round(best.player.energy),
     cardsDrawn: best.cardsDrawn,
+    expectedRetaliationDamage: round(expectedRetaliationDamage(best.enemies, best.player)),
     killedEnemyIds,
     unsupportedCardCount,
     coverageWarnings,
@@ -290,6 +338,7 @@ function resolvePowers(
       flatDamageReduction: (rule?.flatDamageReductionPerStack ?? 0) * Math.max(0, power.amount),
       retaliationDamagePerHit: rule?.retaliationDamagePerHit,
       damageDealtBonusPerStack: rule?.damageDealtBonusPerStack,
+      shivDamageBonusPerStack: rule?.shivDamageBonusPerStack,
       blockBonusPerStack: rule?.blockBonusPerStack,
       poisonDamagePerStack: rule?.poisonDamagePerStack,
       blockPerCardPlayed: rule?.blockPerCardPlayed
@@ -313,7 +362,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
           : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
-        const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1)
+        const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
       }
     } else if (effect.type === 'block') {
@@ -333,6 +382,9 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       next.cardsDrawn += amount
       next.drawPileRemaining -= amount
       if (amount > 0) descriptionParts.push('draw ' + amount + (amount === 1 ? ' card' : ' cards'))
+    } else if (effect.type === 'createCard') {
+      const amount = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
+      if (amount > 0) descriptionParts.push('create ' + amount + ' ' + effect.cardId.replace(/_/g, ' '))
     } else if (effect.type === 'applyStatus') {
       if (effect.target === 'player') {
         next.player.statuses = addAppliedModifier(
@@ -390,13 +442,14 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
   return next
 }
 
-function damageEnemy(node: SimNode, enemy: SimEnemy, baseAmount: number, hits: number): number {
+function damageEnemy(node: SimNode, enemy: SimEnemy, baseAmount: number, hits: number, cardId: string): number {
   const safeHits = Math.max(1, Math.min(20, Math.floor(hits)))
   const playerModifiers = [...node.player.statuses, ...node.player.powers]
   const enemyModifiers = [...enemy.statuses, ...enemy.powers]
   const dealtMultiplier = combinedMultiplier(playerModifiers, 'damageDealtMultiplier')
   const receivedMultiplier = combinedMultiplier(enemyModifiers, 'damageReceivedMultiplier')
-  const damageBonus = combinedDamageBonus(playerModifiers)
+  const damageBonus = combinedDamageBonus(playerModifiers) +
+    (cardId === 'SHIV' ? combinedShivDamageBonus(playerModifiers) : 0)
   const reduction = combinedReduction(enemyModifiers)
   let totalHpDamage = 0
 
@@ -480,6 +533,7 @@ function scoreNode(
   const statusValue = scoreStatuses(node)
   const energyValue = Math.min(6, node.player.energy) * 0.12
   const drawValue = node.cardsDrawn * 4.5
+  const retaliationValue = expectedRetaliationDamage(node.enemies, node.player)
 
   return (
     node.damageToEnemies * 1.15 +
@@ -489,8 +543,32 @@ function scoreNode(
     lethalPenalty +
     statusValue +
     energyValue +
-    drawValue
+    drawValue +
+    retaliationValue * 1.1
   )
+}
+
+function expectedRetaliationDamage(enemies: SimEnemy[], player: SimPlayer): number {
+  const retaliationPerHit = [...player.statuses, ...player.powers].reduce(
+    (total, power) => total + (power.retaliationDamagePerHit ?? 0) * Math.max(0, power.amount),
+    0
+  )
+  if (retaliationPerHit <= 0) return 0
+  let total = 0
+  for (const enemy of enemies) {
+    if (enemy.hp <= 0) continue
+    let hits = 0
+    for (const intent of enemy.intents) {
+      if (intent.type.endsWith('SingleAttackIntent') || intent.type.endsWith('DeathBlowIntent')) hits += 1
+      else if (intent.type.endsWith('MultiAttackIntent')) {
+        const label = (intent.valueLabel ?? '').replace(/\[[^\]]+\]/g, '').trim()
+        const match = /^(-?\d+(?:\.\d+)?)\s*[x×]\s*(\d+)$/.exec(label)
+        if (match) hits += Math.max(0, Number(match[2]))
+      }
+    }
+    total += Math.min(enemy.hp, hits * retaliationPerHit)
+  }
+  return total
 }
 
 function scoreStatuses(node: SimNode): number {
@@ -523,6 +601,9 @@ function collectCoverageWarnings(input: CombatPlanInput, unsupportedCardCount: n
   for (const card of input.hand) {
     const rule = input.rules[card.id]
     for (const limitation of rule?.limitations ?? []) warnings.push(card.id + ': ' + limitation)
+  }
+  if (input.hand.some((card) => input.rules[card.id]?.effects.some((effect) => effect.type === 'createCard'))) {
+    warnings.push('Generated cards with verified rules can be sequenced after their creator; generated-card interactions and conditional modifications are not all modeled.')
   }
   if (input.hand.some((card) => input.rules[card.id]?.effects.some((effect) => effect.type === 'draw'))) {
     warnings.push('Cards drawn by the suggested sequence are counted for card advantage, but the drawn cards are not added to the simulated hand or sequenced.')
@@ -592,6 +673,13 @@ function combinedDamageBonus(modifiers: Sts2CombatModifier[]): number {
   return modifiers.reduce(
     (total, modifier) =>
       total + (modifier.damageDealtBonusPerStack ?? 0) * modifier.amount,
+    0
+  )
+}
+
+function combinedShivDamageBonus(modifiers: Sts2CombatModifier[]): number {
+  return modifiers.reduce(
+    (total, modifier) => total + (modifier.shivDamageBonusPerStack ?? 0) * modifier.amount,
     0
   )
 }
