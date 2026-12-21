@@ -291,7 +291,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   return {
     schemaVersion: 2,
     combatActive: enemiesState
-      ? knownValue(enemiesState.isCombatInProgress)
+      ? booleanKnowledge(enemiesState.isCombatInProgress)
       : unknownValue("snapshot-unavailable"),
     turnPhase,
     player: {
