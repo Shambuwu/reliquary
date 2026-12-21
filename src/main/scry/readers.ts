@@ -160,6 +160,7 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
 export interface RawPileState {
   draw: RawCard[]
   discard: RawCard[]
+  play: RawCard[]
   hand: RawCard[]
   /** Exhaust pile — not drawable this combat, but part of the owned deck. */
   exhaust: RawCard[]
@@ -182,6 +183,8 @@ export interface RawPileState {
       exhaust: boolean
     }
     compositions: {
+      draw: boolean
+      play: boolean
       hand: boolean
       discard: boolean
       exhaust: boolean
@@ -238,6 +241,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
   let deck: RawCard[] = []
   let relics: string[] | null = null
   let relicsComplete = false
+  let relicInstances: Array<{ id: string; status: number | null; stackCount: number | null; isWax: boolean | null; isMelted: boolean | null }> | null = null
+  let relicInstancesComplete = false
+  let potionSlots: Array<{ id: string | null; readable: boolean }> | null = null
+  let potionSlotsComplete = false
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
@@ -258,6 +265,51 @@ export function readPileState(context: GodotContext): RawPileState | null {
       // invalidate the owned-deck snapshot used by draft recommendations.
       relics = null
       relicsComplete = false
+    }
+    try {
+      if (player) {
+        relicInstances = []
+        relicInstancesComplete = true
+        for (const relic of player.Relics) {
+          if (!relic) {
+            relicInstancesComplete = false
+            break
+          }
+          let status: number | null = null
+          let stackCount: number | null = null
+          let isWax: boolean | null = null
+          let isMelted: boolean | null = null
+          try { status = relic.Status } catch { relicInstancesComplete = false }
+          try { stackCount = relic.StackCount } catch { relicInstancesComplete = false }
+          try { isWax = relic.IsWax } catch { relicInstancesComplete = false }
+          try { isMelted = relic.IsMelted } catch { relicInstancesComplete = false }
+          relicInstances.push({ id: relic.Id.Entry, status, stackCount, isWax, isMelted })
+        }
+      }
+    } catch {
+      relicInstances = null
+      relicInstancesComplete = false
+    }
+    try {
+      if (player) {
+        potionSlots = []
+        potionSlotsComplete = true
+        for (const potion of player.PotionSlots) {
+          if (!potion) {
+            potionSlots.push({ id: null, readable: true })
+          } else {
+            try {
+              potionSlots.push({ id: potion.Id.Entry, readable: true })
+            } catch {
+              potionSlots.push({ id: null, readable: false })
+              potionSlotsComplete = false
+            }
+          }
+        }
+      }
+    } catch {
+      potionSlots = null
+      potionSlotsComplete = false
     }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
@@ -293,6 +345,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
       exhaust: [],
       deck,
       relics,
+      relicInstances,
+      relicInstancesComplete,
+      potionSlots,
+      potionSlotsComplete,
       availability: {
         counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
         compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
@@ -332,6 +388,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
     play: playCards,
     deck,
     relics,
+    relicInstances,
+    relicInstancesComplete,
+    potionSlots,
+    potionSlotsComplete,
     availability: {
       // Counts remain known when a card slot fails to materialize.
       counts: {
