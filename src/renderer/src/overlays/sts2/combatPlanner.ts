@@ -33,6 +33,8 @@ export interface CombatCardRule {
   explanation?: string
   /** A known secondary mechanic omitted from this turn-level model. */
   limitations?: string[]
+  /** Whether the card itself Exhausts after its effects resolve. */
+  exhausts?: boolean
 }
 
 /** A power is interpreted only after its id and behavior have been verified. */
@@ -50,6 +52,8 @@ export interface CombatPowerRule {
   blockPerAttackCard?: number
   preventsDraw?: boolean
   damageCapPerHit?: number
+  blockPerExhaustedCard?: number
+  strengthPerGeneratedCard?: number
 }
 
 export interface CombatPlanInput {
@@ -366,7 +370,9 @@ function resolvePowers(
       blockPerCardPlayed: rule?.blockPerCardPlayed,
       blockPerAttackCard: rule?.blockPerAttackCard,
       preventsDraw: rule?.preventsDraw,
-      damageCapPerHit: rule?.damageCapPerHit
+      damageCapPerHit: rule?.damageCapPerHit,
+      blockPerExhaustedCard: rule?.blockPerExhaustedCard,
+      strengthPerGeneratedCard: rule?.strengthPerGeneratedCard
     }
   })
 }
@@ -426,11 +432,26 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       next.blockGained += amount
       if (amount > 0) descriptionParts.push('gain ' + amount + ' Block from ' + count + ' hand card(s)')
     } else if (effect.type === 'exhaustAll') {
+      const count = next.handSize
+      const feelNoPainBlock = count * [...next.player.statuses, ...next.player.powers].reduce(
+        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+        0
+      )
       next.handSize = 0
+      next.player.block += feelNoPainBlock
+      next.blockGained += feelNoPainBlock
+      if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
       descriptionParts.push('exhaust the rest of the hand')
     } else if (effect.type === 'exhaust') {
       const amount = Math.min(Math.max(0, effect.amount), next.handSize)
       next.handSize -= amount
+      const feelNoPainBlock = amount * [...next.player.statuses, ...next.player.powers].reduce(
+        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+        0
+      )
+      next.player.block += feelNoPainBlock
+      next.blockGained += feelNoPainBlock
+      if (feelNoPainBlock > 0) descriptionParts.push('gain ' + feelNoPainBlock + ' Block from Exhaust')
       if (amount > 0) descriptionParts.push('exhaust ' + amount + (amount === 1 ? ' card' : ' cards'))
     } else if (effect.type === 'loseHp') {
       const amount = Math.max(0, effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel)
@@ -462,6 +483,16 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       const amount = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
       if (amount > 0) {
         next.handSize += amount
+        const arsenalStrength = [...next.player.statuses, ...next.player.powers].reduce(
+          (total, power) => total + (power.strengthPerGeneratedCard ?? 0) * Math.max(0, power.amount) * amount,
+          0
+        )
+        if (arsenalStrength > 0) {
+          next.player.statuses = addAppliedModifier(next.player.statuses, next.player.powers, {
+            id: 'STRENGTH_POWER', amount: arsenalStrength, damageDealtBonusPerStack: 1
+          })
+          descriptionParts.push('gain ' + arsenalStrength + ' Strength from generated cards')
+        }
         descriptionParts.push('create ' + amount + ' ' + effect.cardId.replace(/_/g, ' '))
       }
     } else if (effect.type === 'increaseCardDamage') {
@@ -497,6 +528,18 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
         }
       }
     }
+  }
+
+  const cardExhaustsBlock = candidate.rule.exhausts
+    ? [...next.player.statuses, ...next.player.powers].reduce(
+        (total, power) => total + (power.blockPerExhaustedCard ?? 0) * Math.max(0, power.amount),
+        0
+      )
+    : 0
+  if (cardExhaustsBlock > 0) {
+    next.player.block += cardExhaustsBlock
+    next.blockGained += cardExhaustsBlock
+    descriptionParts.push('gain ' + cardExhaustsBlock + ' Block from card Exhaust')
   }
 
   const afterimageBlock = [...next.player.statuses, ...next.player.powers].reduce(
