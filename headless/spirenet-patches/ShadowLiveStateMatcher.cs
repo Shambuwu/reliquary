@@ -171,6 +171,7 @@ internal static class ShadowLiveStateMatcher
             CheckInt(item, "enchantment_status", card.Enchantment == null ? 0 : (int)card.Enchantment.Status, prefix + ".enchantment_status", mismatches, ref compared);
             CheckInt(item, "affliction_amount", card.Affliction?.Amount ?? 0, prefix + ".affliction_amount", mismatches, ref compared);
             CheckBool(item, "costs_x", card.EnergyCost.CostsX, prefix + ".costs_x", mismatches, ref compared);
+            CheckInt(item, "current_cost", card.EnergyCost.GetResolved(), prefix + ".current_cost", mismatches, ref compared);
             CheckInt(item, "default_cost", card.EnergyCost.Canonical, prefix + ".default_cost", mismatches, ref compared);
         }
     }
