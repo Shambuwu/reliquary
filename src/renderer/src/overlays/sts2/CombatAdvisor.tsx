@@ -138,34 +138,61 @@ export function CombatAdvisor({
           {!isStub ? (
             <EngineStatus $status={headlessState?.status ?? 'idle'}>
               <EngineStatusTop>
-                <span>SP IRENET ENGINE</span>
+                <span>SPIRENET ENGINE</span>
                 <EngineStatusValue>
-                  {headlessState?.status === 'verified'
-                    ? 'STATE VERIFIED'
-                    : headlessState?.status === 'verifying'
-                      ? 'VERIFYING'
-                      : headlessState?.status === 'preparing'
-                        ? 'PREPARING'
-                        : headlessState?.status === 'unavailable'
-                          ? 'NOT INSTALLED'
-                          : headlessState?.status === 'rejected'
-                            ? 'STATE REJECTED'
-                            : headlessState?.status === 'error'
-                              ? 'ENGINE ERROR'
-                              : 'NOT VERIFIED'}
+                  {headlessState?.status === 'recommended'
+                    ? 'ACTION SEQUENCE READY'
+                    : headlessState?.status === 'searching'
+                      ? 'SEARCHING BRANCHES'
+                      : headlessState?.status === 'verified'
+                        ? 'STATE VERIFIED'
+                        : headlessState?.status === 'verifying'
+                          ? 'REPLAYING'
+                          : headlessState?.status === 'preparing'
+                            ? 'PREPARING'
+                            : headlessState?.status === 'unavailable'
+                              ? 'NOT INSTALLED'
+                              : headlessState?.status === 'rejected'
+                                ? 'STATE REJECTED'
+                                : headlessState?.status === 'error'
+                                  ? 'ENGINE ERROR'
+                                  : 'NOT VERIFIED'}
                 </EngineStatusValue>
               </EngineStatusTop>
               <EngineStatusDetail>
                 {headlessState?.detail ?? 'Waiting for an exact live combat replay.'}
               </EngineStatusDetail>
-              {headlessState?.status === 'verified' ? (
+              {headlessState?.liveStateMatch === true ? (
                 <EngineStatusDetail>
-                  Compared {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
+                  Matched {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
                 </EngineStatusDetail>
               ) : null}
-              {headlessState?.status === 'verified' ? null : (
+              {headlessState?.recommendation ? (
+                <>
+                  <EngineStatusDetail>
+                    **Recommended next action:** {headlessState.recommendation.label}
+                  </EngineStatusDetail>
+                  {headlessState.recommendation.sequence.length > 1 ? (
+                    <EngineStatusDetail>
+                      Sequence: {headlessState.recommendation.sequence.join(' → ')}
+                    </EngineStatusDetail>
+                  ) : null}
+                  {headlessState.alternatives.length > 0 ? (
+                    <EngineStatusDetail>
+                      Alternatives: {headlessState.alternatives.map(item => item.label).join(' · ')}
+                    </EngineStatusDetail>
+                  ) : null}
+                  <EngineStatusDetail>
+                    Explored {headlessState.searchNodes} branches to depth {headlessState.searchDepth} in {headlessState.searchElapsedMs} ms. {headlessState.searchComplete ? 'Configured search budget completed.' : 'Search stopped at its configured budget.'} Recommendation quality: {headlessState.confidence ?? 'uncertain'}.
+                  </EngineStatusDetail>
+                </>
+              ) : headlessState?.liveStateMatch === true ? (
                 <EngineStatusDetail>
-                  Current card sequence is a limited rules estimate, not a SpireNet simulation result.
+                  Live state was reconstructed, but no engine-backed action sequence is currently available.
+                </EngineStatusDetail>
+              ) : (
+                <EngineStatusDetail>
+                  The existing card sequence is a limited rules estimate, not a SpireNet simulation result.
                 </EngineStatusDetail>
               )}
             </EngineStatus>
