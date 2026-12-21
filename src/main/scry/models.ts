@@ -222,7 +222,7 @@ export class CombatState extends ScryObject {
   }
   /** Game execution iterates this list, not the Godot enemy-node children. */
   get Enemies(): List<Creature> {
-    return new List(this.object('Enemies'), Creature)
+    return new List(this.unsafe('Enemies'), Creature)
   }
 }
 
