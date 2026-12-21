@@ -579,7 +579,7 @@ export interface Sts2CombatReplayState {
 }
 
 export interface Sts2HeadlessAdvisorState {
-  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'rejected' | 'unavailable' | 'error'
+  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
   replayEvents: number
   comparedFields: number
@@ -589,6 +589,28 @@ export interface Sts2HeadlessAdvisorState {
   updatedAt: number
   /** RNG was replayed from the saved checkpoint but is not independently observable through the Scry contract. */
   rngValidation: 'replayed-not-directly-compared' | null
+  recommendation: {
+    label: string
+    verb: string
+    cardId: string | null
+    targetId: number | null
+    score: number
+    sequence: string[]
+  } | null
+  alternatives: Array<{
+    label: string
+    verb: string
+    cardId: string | null
+    targetId: number | null
+    score: number
+    sequence: string[]
+  }>
+  searchNodes: number
+  searchDepth: number
+  searchBudgetMs: number
+  searchElapsedMs: number
+  searchComplete: boolean
+  confidence: 'approximate' | 'uncertain' | null
 }
 
 /** The keyed data contract. `useIpc(key)` returns the matching value type. */
