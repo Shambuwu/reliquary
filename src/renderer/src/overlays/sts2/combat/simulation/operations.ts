@@ -343,7 +343,7 @@ export function drawUnknownCards(
 
   const next = cloneCombatState(state);
   const drawn = next.piles.draw.knownCards.splice(0, amount);
-  next.piles.draw.count = knownValue(next.piles.draw.count.kind === "known" ? next.piles.draw.count.value - amount : 0);
+  next.piles.draw.count = knownValue(draw.count.value - amount);
   next.piles.draw.unidentifiedCount = knownValue(0);
   next.piles.draw.compositionComplete = true;
 
