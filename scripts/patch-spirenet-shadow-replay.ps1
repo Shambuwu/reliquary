@@ -410,7 +410,7 @@ $decisionMethods = @'
             {
                 throw new InvalidOperationException("Branch action " + actionIndex + " is outside the current legal-action list.");
             }
-            string actual = ShadowDecisionSnapshot.Fingerprint(decision.Actions[actionIndex]);
+            string actual = ShadowDecisionSnapshot.Fingerprint(decision.Actions[actionIndex], ctx);
             string expected = _branchActionFingerprints[_branchActionIndex];
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
             {
