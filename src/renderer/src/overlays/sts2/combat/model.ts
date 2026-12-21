@@ -36,6 +36,8 @@ export interface CombatPower {
   duration: Knowledge<number>;
   /** Some powers skip a duration tick; current live observation is unknown. */
   skipNextDurationTick: Knowledge<boolean>;
+  /** False unless ModifyPowerAmountReceived hooks for a decrement are modeled. */
+  durationDecrementHooksVerified?: boolean;
 }
 
 export interface CombatPotion {
