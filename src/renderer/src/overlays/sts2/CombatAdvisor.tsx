@@ -1,7 +1,7 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2Card, Sts2CardData, Sts2EnemiesState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 import { planCombat } from './combatPlanner'
 import {
@@ -33,7 +33,8 @@ export function CombatAdvisor({
   cardData,
   enemiesState,
   currentSide,
-  mode
+  mode,
+  headlessState
 }: {
   hand: Sts2Card[]
   drawPileCount: number
@@ -41,6 +42,7 @@ export function CombatAdvisor({
   enemiesState: Sts2EnemiesState
   currentSide?: number
   mode: 'live' | 'stub'
+  headlessState: Sts2HeadlessAdvisorState | null
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const isStub = mode === 'stub'
@@ -133,6 +135,42 @@ export function CombatAdvisor({
 
       {!collapsed ? (
         <Body>
+          {!isStub ? (
+            <EngineStatus $status={headlessState?.status ?? 'idle'}>
+              <EngineStatusTop>
+                <span>SP IRENET ENGINE</span>
+                <EngineStatusValue>
+                  {headlessState?.status === 'verified'
+                    ? 'STATE VERIFIED'
+                    : headlessState?.status === 'verifying'
+                      ? 'VERIFYING'
+                      : headlessState?.status === 'preparing'
+                        ? 'PREPARING'
+                        : headlessState?.status === 'unavailable'
+                          ? 'NOT INSTALLED'
+                          : headlessState?.status === 'rejected'
+                            ? 'STATE REJECTED'
+                            : headlessState?.status === 'error'
+                              ? 'ENGINE ERROR'
+                              : 'NOT VERIFIED'}
+                </EngineStatusValue>
+              </EngineStatusTop>
+              <EngineStatusDetail>
+                {headlessState?.detail ?? 'Waiting for an exact live combat replay.'}
+              </EngineStatusDetail>
+              {headlessState?.status === 'verified' ? (
+                <EngineStatusDetail>
+                  Compared {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
+                </EngineStatusDetail>
+              ) : null}
+              {headlessState?.status === 'verified' ? null : (
+                <EngineStatusDetail>
+                  Current card sequence is a limited rules estimate, not a SpireNet simulation result.
+                </EngineStatusDetail>
+              )}
+            </EngineStatus>
+          ) : null}
+
           <StateGrid>
             <StateValue>
               <StateLabel>ENERGY</StateLabel>
@@ -346,6 +384,42 @@ const Body = styled.div`
   gap: 9px;
   scrollbar-color: rgba(190, 154, 102, 0.55) rgba(255, 255, 255, 0.05);
   scrollbar-width: thin;
+`
+
+const EngineStatus = styled.div<{ $status: Sts2HeadlessAdvisorState['status'] }>`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid ${(p) =>
+    p.$status === 'verified'
+      ? 'rgba(112, 190, 139, 0.48)'
+      : p.$status === 'rejected' || p.$status === 'error'
+        ? 'rgba(222, 113, 99, 0.48)'
+        : 'rgba(218, 187, 131, 0.2)'};
+  border-radius: 6px;
+`
+
+const EngineStatusTop = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #c4a878;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.65px;
+`
+
+const EngineStatusValue = styled.strong`
+  color: #ead9b9;
+  font-size: 8px;
+`
+
+const EngineStatusDetail = styled.div`
+  color: rgba(255, 243, 220, 0.76);
+  font-size: 9px;
+  line-height: 1.35;
 `
 
 const StateGrid = styled.div`
