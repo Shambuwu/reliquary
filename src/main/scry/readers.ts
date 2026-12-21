@@ -642,7 +642,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   if (rawEnemyCount === null || !Number.isInteger(rawEnemyCount) || rawEnemyCount < 0) {
     enemiesComplete = false
   }
-  let enemyItems: { at: (index: number) => Creature } | null = null
+  let enemyItems: { at: (index: number) => any } | null = null
   try {
     enemyItems = orderedEnemies.items
   } catch {
