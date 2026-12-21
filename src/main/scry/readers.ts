@@ -270,16 +270,20 @@ export function readPileState(context: GodotContext): RawPileState | null {
   }
 
   const readPileCards = (
-    list: { length: number; version: number; at: (index: number) => CardModel | undefined } | undefined | null
+    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null
   ): { cards: RawCard[]; count: number | null; complete: boolean } => {
     if (!list) return { cards: [], count: null, complete: false }
     try {
       const versionBefore = list.version
-      const count = list.length
+      const count = list.number('_size')
+      if (count === null || !Number.isInteger(count) || count < 0) {
+        return { cards: [], count: null, complete: false }
+      }
+      const items = list.items
       const result: RawCard[] = []
       for (let index = 0; index < count; index++) {
         try {
-          const card = toCardData(list.at(index))
+          const card = toCardData(items.at(index))
           if (card) result.push(card)
         } catch {
           // Keep the readable prefix/slots. Composition will be marked incomplete.
@@ -314,11 +318,15 @@ export function readPileState(context: GodotContext): RawPileState | null {
       if (player) {
         const relicList = player.Relics
         const relicVersion = relicList.version
+        const relicCount = relicList.number('_size')
+        if (relicCount === null || !Number.isInteger(relicCount) || relicCount < 0) throw new Error('Invalid relic list size')
+        const relicItems = relicList.items
         relics = []
         relicsComplete = true
         relicInstances = []
         relicInstancesComplete = true
-        for (const relic of relicList) {
+        for (let relicIndex = 0; relicIndex < relicCount; relicIndex++) {
+          const relic = relicItems.at(relicIndex)
           if (!relic) {
             relicsComplete = false
             relicInstancesComplete = false
@@ -358,9 +366,13 @@ export function readPileState(context: GodotContext): RawPileState | null {
       if (player) {
         const potionList = player.PotionSlots
         const potionVersion = potionList.version
+        const potionCount = potionList.number('_size')
+        if (potionCount === null || !Number.isInteger(potionCount) || potionCount < 0) throw new Error('Invalid potion slot list size')
+        const potionItems = potionList.items
         potionSlots = []
         potionSlotsComplete = true
-        for (const potion of potionList) {
+        for (let potionIndex = 0; potionIndex < potionCount; potionIndex++) {
+          const potion = potionItems.at(potionIndex)
           if (!potion) {
             potionSlots.push({ id: null, readable: true })
           } else {
@@ -580,11 +592,14 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     try {
       const list = creature._powers
       const versionBefore = list.version
+      const count = list.number('_size')
+      if (count === null || !Number.isInteger(count) || count < 0) return { powers: null, complete: false }
+      const items = list.items
       const powers: RawCombatPower[] = []
       let complete = true
-      for (let index = 0; index < list.length; index++) {
+      for (let index = 0; index < count; index++) {
         try {
-          const power = list.at(index)
+          const power = items.at(index)
           if (!power) {
             complete = false
             break
@@ -620,8 +635,13 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   // than assuming Godot child order is game execution order.
   const orderedEnemies = room._visuals.CombatState.Enemies
   const enemyListVersion = orderedEnemies.version
-  for (let index = 0; index < orderedEnemies.length; index++) {
-    const entity = orderedEnemies.at(index)
+  const enemyCount = orderedEnemies.number('_size')
+  if (enemyCount === null || !Number.isInteger(enemyCount) || enemyCount < 0) {
+    return null
+  }
+  const enemyItems = orderedEnemies.items
+  for (let index = 0; index < enemyCount; index++) {
+    const entity = enemyItems.at(index)
     if (!entity) {
       enemiesComplete = false
       continue
