@@ -23,6 +23,7 @@ export function Sts2Overlay(): JSX.Element {
   const cardData = useIpc('sts2.cardData')
   const pileState = useIpc('sts2.pileState')
   const enemiesState = useIpc('sts2.enemiesState')
+  const headlessAdvisor = useIpc('sts2.headlessAdvisor')
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
   const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
@@ -115,6 +116,7 @@ export function Sts2Overlay(): JSX.Element {
             enemiesState={enemiesState}
             currentSide={enemiesState.currentSide ?? undefined}
             mode={diagnostics?.mode ?? 'live'}
+            headlessState={headlessAdvisor}
           />
         </ErrorBoundary>
       ) : null}
