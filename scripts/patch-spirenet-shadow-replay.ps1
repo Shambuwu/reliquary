@@ -76,6 +76,10 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
         {
             throw new InvalidOperationException("replay_events must be a JSON array.");
         }
+        if (exactReplay && replayEvents == null)
+        {
+            throw new InvalidOperationException("exact_replay=true requires typed replay_events.");
+        }
         if (replayEvents != null)
         {
             if (!exactReplay)
