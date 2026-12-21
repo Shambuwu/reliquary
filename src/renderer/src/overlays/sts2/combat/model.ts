@@ -41,9 +41,17 @@ export interface CombatPower {
   durationDecrementHooksVerified?: boolean;
 }
 
-export interface CombatPotion {
+export interface CombatPotionSlot {
+  slotIndex: number;
+  potionId: Knowledge<string | null>;
+}
+
+export interface CombatRelic {
   id: string;
-  name?: string;
+  status: Knowledge<number>;
+  stackCount: Knowledge<number>;
+  isWax: Knowledge<boolean>;
+  isMelted: Knowledge<boolean>;
 }
 
 export interface CombatCardInstance {
@@ -164,9 +172,8 @@ export interface CombatPlayer {
   maxEnergy: Knowledge<number>;
   stars: Knowledge<number>;
   powers: Knowledge<CombatPower[]>;
-  relics: Knowledge<string[]>;
-  /** Potion slots/actions are not part of the current Scry combat snapshot. */
-  potions: Knowledge<CombatPotion[]>;
+  relics: Knowledge<CombatRelic[]>;
+  potions: Knowledge<CombatPotionSlot[]>;
 }
 
 export interface CombatEnemy {
