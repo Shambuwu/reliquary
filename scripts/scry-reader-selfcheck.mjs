@@ -44,6 +44,17 @@ if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
     !readerSource.includes('candidate.Entity.baseAddress === entity.baseAddress')) {
   throw new Error('Scry enemy reader must match ordered creature models to live NCreature intent nodes.');
 }
+
+if (!readerSource.includes('combat inventory incomplete:') ||
+    !readerSource.includes('Player.Relics list access:') ||
+    !readerSource.includes('Player.PotionSlots list access:') ||
+    !readerSource.includes("'.Status: '") ||
+    !readerSource.includes("'.StackCount: '") ||
+    !readerSource.includes("'.IsWax: '") ||
+    !readerSource.includes("'.IsMelted: '") ||
+    !readerSource.includes('PotionSlots[')) {
+  throw new Error('Scry combat inventory reader must preserve field-level relic and potion failure diagnostics.');
+}
 if (!watchlistSource.includes('reliquary.run-intelligence.collapsed.v1') ||
     !watchlistSource.includes('useState(initialCollapsed)') ||
     !watchlistSource.includes('localStorage.setItem(PANEL_COLLAPSE_STORAGE_KEY')) {
