@@ -466,7 +466,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
           // Repeats is a public game-model getter. DamageCalc is a delegate
           // and GetSingleDamage is a hook-aware method, neither of which the
           // Scry property reader can safely invoke.
-          hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats')) : null,
+          hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
           damagePerHit: null,
           damageAlreadyModified: isAttack ? true : null,
           attackDataComplete: false
