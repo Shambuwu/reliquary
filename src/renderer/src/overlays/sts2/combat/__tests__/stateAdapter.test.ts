@@ -22,6 +22,13 @@ export function runStateAdapterTests(): void {
   assert.deepEqual(state.player.maxEnergy, { kind: "known", value: 3 });
   assert.deepEqual(state.player.stars, { kind: "known", value: 0 });
   assert.deepEqual(state.rng, { kind: "unknown", reason: "exact-state-unavailable" });
+  const unavailablePhase = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: { ...fixture.enemies, isCombatInProgress: null, currentSide: null }
+  });
+  assert.deepEqual(unavailablePhase.combatActive, { kind: "unknown", reason: "field-not-observed" });
+  assert.deepEqual(unavailablePhase.turnPhase, { kind: "unknown", reason: "field-not-observed" });
+
   if (state.enemies.kind === "known") assert.deepEqual(state.enemies.value[0].nextMoveId, { kind: "known", value: "ATTACK" });
 
   // Readable empty piles are known-empty, not confused with missing data.
