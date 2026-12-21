@@ -65,18 +65,17 @@ export function runStateAdapterTests(): void {
     "known-cards-exceed-total", "unidentified-count-required"
   ]);
 
-  // Power amount does not establish duration or tick lifecycle.
+  // Weak/Vulnerable Amount is the countdown decremented by TickDownDuration.
+  // The reader can separately observe SkipNextDurationTick.
   const powerFixture = createCombatSnapshotFixture();
-  powerFixture.enemies.player!.powers = [{ id: "WEAK", amount: 2 }];
+  powerFixture.enemies.player!.powers = [{
+    id: "WEAK_POWER", amount: 2, skipNextDurationTick: true
+  }];
   const powerState = adaptCombatSnapshot(powerFixture);
   assert.equal(powerState.player.powers.kind, "known");
   if (powerState.player.powers.kind === "known") {
-    assert.deepEqual(powerState.player.powers.value[0].duration, {
-      kind: "unknown", reason: "field-not-observed"
-    });
-    assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, {
-      kind: "unknown", reason: "field-not-observed"
-    });
+    assert.deepEqual(powerState.player.powers.value[0].duration, { kind: "known", value: 2 });
+    assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, { kind: "known", value: true });
   }
 
   // Raw attack intents are not promoted to known per-hit damage from labels.
@@ -88,7 +87,14 @@ export function runStateAdapterTests(): void {
       assert.equal(intents.value[0].type, "SingleAttackIntent");
       assert.equal(intents.value[0].valueLabel, "6");
       assert.deepEqual(intents.value[0].attack, {
-        kind: "unknown", reason: "field-not-observed"
+        kind: "known",
+        value: {
+          damagePerHit: { kind: "unknown", reason: "field-not-observed" },
+          hitCount: { kind: "unknown", reason: "field-not-observed" },
+          damageAlreadyModified: { kind: "unknown", reason: "field-not-observed" },
+          complete: false,
+          moveExecutionVerified: false
+        }
       });
     }
   }
