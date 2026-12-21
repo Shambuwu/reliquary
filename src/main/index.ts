@@ -139,6 +139,7 @@ let settingsStore: SettingsStore | null = null
 let updater: UpdateManager | null = null
 let usingScry = false
 let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
+let lastCheckpointTelemetryToken: string | null = null
 let journalDemo: JournalDemoDriver | null = null
 
 /**
@@ -412,6 +413,22 @@ function wireScry(): void {
     emit: emitSnapshot,
     onCombatReplay: (replay, save) => {
       latestLiveCombatCheckpoint = { replay, save }
+      if (
+        save?.status === 'matched' &&
+        replay.replayToken !== null &&
+        replay.replayToken !== lastCheckpointTelemetryToken
+      ) {
+        lastCheckpointTelemetryToken = replay.replayToken
+        telemetry.capture('combat_replay_checkpoint_matched', {
+          replay_events: replay.eventCount,
+          checkpoint_players: replay.checkpointPlayerCount,
+          checkpoint_act: replay.checkpointActIndex
+        })
+      }
+      if (replay.status === 'inactive') {
+        latestLiveCombatCheckpoint = null
+        lastCheckpointTelemetryToken = null
+      }
     },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
