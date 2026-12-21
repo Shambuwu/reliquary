@@ -260,6 +260,34 @@ export function readPileState(context: GodotContext): RawPileState | null {
     return result
   }
 
+  const readPileCards = (
+    list: { length: number; version: number; at: (index: number) => CardModel | undefined } | undefined | null
+  ): { cards: RawCard[]; count: number | null; complete: boolean } => {
+    if (!list) return { cards: [], count: null, complete: false }
+    try {
+      const versionBefore = list.version
+      const count = list.length
+      const result: RawCard[] = []
+      for (let index = 0; index < count; index++) {
+        try {
+          const card = toCardData(list.at(index))
+          if (card) result.push(card)
+        } catch {
+          // Keep the readable prefix/slots. Composition will be marked incomplete.
+        }
+      }
+      const versionAfter = list.version
+      const stable = versionBefore === versionAfter
+      return {
+        cards: result,
+        count: stable ? count : null,
+        complete: stable && result.length === count
+      }
+    } catch {
+      return { cards: [], count: null, complete: false }
+    }
+  }
+
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
@@ -398,11 +426,16 @@ export function readPileState(context: GodotContext): RawPileState | null {
   const exhaust = combatState?.ExhaustPile._cards ?? null
   const play = combatState?.PlayPile._cards ?? null
 
-  const drawCards = cards(draw)
-  const handCards = cards(hand)
-  const discardCards = cards(discard)
-  const exhaustCards = cards(exhaust)
-  const playCards = cards(play)
+  const drawRead = readPileCards(draw)
+  const handRead = readPileCards(hand)
+  const discardRead = readPileCards(discard)
+  const exhaustRead = readPileCards(exhaust)
+  const playRead = readPileCards(play)
+  const drawCards = drawRead.cards
+  const handCards = handRead.cards
+  const discardCards = discardRead.cards
+  const exhaustCards = exhaustRead.cards
+  const playCards = playRead.cards
 
   return {
     draw: drawCards,
@@ -419,26 +452,26 @@ export function readPileState(context: GodotContext): RawPileState | null {
     availability: {
       // Counts remain known when a card slot fails to materialize.
       counts: {
-        draw: draw != null,
-        play: play != null,
-        hand: hand != null,
-        discard: discard != null,
-        exhaust: exhaust != null
+        draw: drawRead.count !== null,
+        play: playRead.count !== null,
+        hand: handRead.count !== null,
+        discard: discardRead.count !== null,
+        exhaust: exhaustRead.count !== null
       },
       compositions: {
-        draw: draw != null && drawCards.length === draw.length,
-        play: play != null && playCards.length === play.length,
-        hand: hand != null && handCards.length === hand.length,
-        discard: discard != null && discardCards.length === discard.length,
-        exhaust: exhaust != null && exhaustCards.length === exhaust.length
+        draw: drawRead.complete,
+        play: playRead.complete,
+        hand: handRead.complete,
+        discard: discardRead.complete,
+        exhaust: exhaustRead.complete
       },
       relics: relics !== null && relicsComplete
     },
-    drawCount: draw == null ? null : draw.length,
-    playCount: play == null ? null : play.length,
-    handCount: hand == null ? null : hand.length,
-    discardCount: discard == null ? null : discard.length,
-    exhaustCount: exhaust == null ? null : exhaust.length,
+    drawCount: drawRead.count,
+    playCount: playRead.count,
+    handCount: handRead.count,
+    discardCount: discardRead.count,
+    exhaustCount: exhaustRead.count,
     deckSize,
     deckPartial
   }
