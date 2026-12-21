@@ -346,7 +346,6 @@ export function readPileState(context: GodotContext): RawPileState | null {
 export interface RawCombatPower {
   id: string
   amount: number
-  skipNextDurationTick: boolean | null
 }
 
 export interface RawEnemiesState {
@@ -405,14 +404,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     try {
       const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
         id: power.Id.Entry,
-        amount: power.Amount,
-        skipNextDurationTick: (() => {
-          try {
-            return power.SkipNextDurationTick
-          } catch {
-            return null
-          }
-        })()
+        amount: power.Amount
       }))
       // Preserve the filtered powers array used by the existing advisor while
       // recording whether the new engine may treat the list as complete.
