@@ -678,6 +678,7 @@ function pushJournal(message: JournalPushMessage): void {
 }
 
 function wireScry(): void {
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
   scryProvider = new Sts2ScryProvider({
     emit: emitSnapshot,
     onCombatReplay: (replay, save) => {
@@ -749,6 +750,7 @@ function wireScry(): void {
 }
 
 function wireStub(): void {
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
   stub = new Sts2Stub(emitSnapshot)
   stub.start()
 }
