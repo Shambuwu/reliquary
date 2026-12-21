@@ -159,33 +159,61 @@ The adapter deliberately omits draw-pile identities and order, even though the l
 
 A draw creates only an unidentified hand slot. It never samples or invents a card identity. Unknown draw counts and unmodeled reshuffles stop the transition.
 
-### Verified enemy intent damage
+### Enemy-turn source investigation and current boundary
 
-The current reader obtains each intent's runtime model class and `getIntentLabelText()`. The decompiled source mirror shows:
+The current reader exposes the runtime intent model class and rendered label for diagnostics. It now also reads the public `Repeats` getter for ordinary single/multi attack intents, records that the corresponding `GetSingleDamage` semantics are hook-modified, and explicitly marks the attack data incomplete. It does not derive damage from the rendered label.
 
-- `SingleAttackIntent.GetIntentLabel` uses `GetSingleDamage` as its displayed damage.
-- `MultiAttackIntent.GetIntentLabel` uses the same `GetSingleDamage` per hit and supplies `Repeats` separately. The displayed per-hit value is not total damage.
-- `AttackIntent.GetSingleDamage` invokes `Hook.ModifyDamage` for the local player and truncates the result to a non-negative integer. Therefore the recognized display value already includes the game damage hooks and must not receive another Strength/Weak/Vulnerable adjustment.
-- `DeathBlowIntent` inherits single-attack display calculation, but its special move execution is not implemented here and remains unsupported.
+The decompiled source mirror at commit `64ed626b7ec9692bc54536b0123fc3cb580c28da` establishes:
 
-The simulator accepts only `SingleAttackIntent` with a strict numeric label or `MultiAttackIntent` with a strict per-hit × repeat label. It strips formatting markup, not arbitrary localized prose. Unknown types, malformed labels, multi-intent compound actions, and DeathBlow execution are unsupported. The state adapter still marks the structured attack field unknown because it is not transported directly; the parser uses only the source-verified runtime class and its corresponding rendered label.
+- `SingleAttackIntent.GetIntentLabel` calls `GetTotalDamage`, which is `GetSingleDamage`; its `Repeats` getter returns 1.
+- `MultiAttackIntent.GetIntentLabel` adds `GetSingleDamage` and `Repeats` separately. Its total is per-hit damage multiplied by the repeat count. The displayed per-hit value is not total damage.
+- `AttackIntent.GetSingleDamage` calls `Hook.ModifyDamage` for the local player and truncates the result to a non-negative integer. A value obtained from this method is already modified and must not receive another Strength/Weak/Vulnerable adjustment.
+- `DeathBlowIntent` derives from `SingleAttackIntent`, but has a distinct intent type and special move execution. It remains unsupported.
+- The Scry property reader can read model properties such as `Repeats`, but cannot safely invoke the hook-aware `GetSingleDamage` method or execute the `DamageCalc` delegate. The numeric label is deliberately not treated as structured input, even when it looks like an integer or `NxM`.
 
-Source references: [AttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/AttackIntent.cs), [SingleAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/SingleAttackIntent.cs), [MultiAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/MultiAttackIntent.cs), and [DeathBlowIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/DeathBlowIntent.cs).
+The game executes enemies in `CombatManager.ExecuteEnemyTurn` by iterating `_state.Enemies.ToList()`. For each creature still contained in the combat state, it performs the visual intent, calls `Creature.TakeTurn`, waits, and calls `CheckWinCondition` before proceeding to the next enemy. `Creature.TakeTurn` delegates to `MonsterModel.PerformMove` unless the monster spawned this turn. The intent is therefore a preview of the current `MoveState`, not proof that the move action consists only of the displayed attack. A move can carry multiple intents or action-side effects.
 
-### Power lifecycle and unsupported mechanics
+The Scry reader now obtains `CombatState.Enemies` directly and matches each creature to its `NCreature` node by object identity. This preserves the same model-list order used by `ExecuteEnemyTurn`; Godot child order is no longer treated as execution order. `CombatState.SortEnemiesBySlotName` and `SetEnemyIndex` further confirm that this list is the game-managed order.
 
-Power amount is not assumed to be duration. The model stores `duration` and `skipNextDurationTick` independently. The current reader captures only power ID and amount, so both lifecycle fields remain unknown for a live snapshot. Weak/Vulnerable expiration is simulated only when both values are known and consistent with the observed amount. A player-applied debuff can have `SkipNextDurationTick` set; the simulator honors that flag only when it is explicitly known. Applying or reapplying a supported power currently leaves lifecycle fields unknown because amount-given/received hooks and the final duration are not modeled.
+The combat engine's primitive damage handling is visible in `Creature.DamageBlockInternal` and `Creature.LoseHpInternal`: ordinary damage consumes Block before HP, while unblockable damage bypasses Block. The simulator's per-hit arithmetic follows the ordinary Block/HP path, but it does not claim support for unblockable or other move-specific damage behavior.
 
-Source references: [PowerCmd.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Commands/PowerCmd.cs), [WeakPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/WeakPower.cs), and [VulnerablePower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/main/Slay%20the%20Spire%202/src/Core/Models/Powers/VulnerablePower.cs).
+**Deterministic enemy actions are currently disabled for live reader data.** The adapter records per-hit damage as unknown, hit count when the public getter is readable, hook-modification status, and an explicit completeness flag. It also marks MoveState execution as unverified. Consequently, a current intent preview cannot produce a deterministic enemy-turn successor. The transition code can exercise per-hit Block/HP arithmetic only when a caller supplies a complete hook-modified attack and separately attests that the MoveState action is verified. The live reader never makes that attestation.
 
-Other explicit boundaries:
+Source references (community decompile, not an official compatibility guarantee):
+- [AttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/AttackIntent.cs)
+- [SingleAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/SingleAttackIntent.cs)
+- [MultiAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/MultiAttackIntent.cs)
+- [DeathBlowIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/DeathBlowIntent.cs)
+- [CombatManager.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatManager.cs)
+- [CombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatState.cs)
+- [Creature.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Entities/Creatures/Creature.cs)
+- [MonsterModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/MonsterModel.cs)
 
-- Nonempty or unknown relic lists are not treated as inert; effects with unmodeled relic hooks are unsupported or uncertain.
-- Cards with unknown or non-null enchantment/affliction data, X-cost cards, unsupported card IDs, and unknown card costs cannot create playable actions.
-- Unknown powers or powers outside Strength, Weak, and Vulnerable stop affected transitions.
-- End turn discards only a fully identified hand whose card definitions and unmodified discard behavior are supported. It resolves the currently displayed enemy attack and then stops at `awaiting-observation`. It does not create future intents, draw a new hand, or reset energy.
-- Multi-enemy attack ordering is currently uncertain because the correspondence between `room.getEnemyNCreatures()` order and the game's execution order has not been verified. This is intentionally not approximated.
-- Player death cleanup, non-attack enemy actions, DeathBlow execution, compound enemy moves, unknown enemy intent formats, reshuffles, random outcomes, and unsupported card/power/relic triggers are not simulated.
+### Strength, Weak, and Vulnerable lifecycle
+
+Source inspection confirms the following lifecycle rules:
+
+- `StrengthPower` is a Counter power with negative values allowed. It contributes additively to powered attacks when its owner is the damage dealer. It has no `AfterTurnEnd` duration decrement, so this implementation does not tick Strength down.
+- `WeakPower` and `VulnerablePower` are Counter powers. Their `AfterTurnEnd` overrides call `PowerCmd.TickDownDuration` only when the ending side is Enemy.
+- `PowerCmd.TickDownDuration` first checks `SkipNextDurationTick`. If set, it clears the flag without decrementing. Otherwise it calls `Decrement`, which changes the power amount by -1. For these two powers, the current Amount is therefore the countdown value.
+- The reader now captures the public `SkipNextDurationTick` property. The adapter treats observed Weak/Vulnerable Amount as their countdown and preserves an unknown skip flag if the property could not be read. The lifecycle simulator only ticks when both values are known.
+- Applying or reapplying a power still does not fabricate a new duration or skip flag. The final amount can be affected by the game's power-application and amount-modification hooks; the simulator leaves those lifecycle values unknown until observed.
+
+Source references:
+- [PowerModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/PowerModel.cs)
+- [PowerCmd.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Commands/PowerCmd.cs)
+- [StrengthPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/Powers/StrengthPower.cs)
+- [WeakPower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/Powers/WeakPower.cs)
+- [VulnerablePower.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/Powers/VulnerablePower.cs)
+
+### Remaining enemy-turn boundaries
+
+- Live enemy attack damage is unknown because the reader cannot invoke the hook-aware damage method. Rendered labels remain diagnostic only.
+- Live hit count can be observed through `Repeats`, but it is insufficient without structured damage and a verified MoveState action.
+- Move-specific secondary effects, multiple-intent move behavior, summons, non-attack actions, DeathBlow, random branches, and enemy-specific action logic remain unsupported.
+- Game execution checks combat-end conditions between enemies. The reader does not expose all state required to reproduce `IsEnding`, pending-loss handling, death cleanup, and hook-driven combat suppression. A lethal player hit therefore returns unsupported without a successor state.
+- The game checks `_state.ContainsCreature(enemy)` before an enemy acts. The reader's current snapshot does not preserve the full membership/history semantics needed to prove every simulated removal. HP-zero entries are skipped in the arithmetic helper, but this is not yet a live-verified enemy-death transition.
+- The simulator does not predict future intents, draw a new hand, or synthesize random outcomes.
 
 ### Transition and event safety
 
