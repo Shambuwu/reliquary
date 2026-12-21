@@ -32,15 +32,16 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
       // The state adapter must not copy them into CombatState.
       draw: [card("HIDDEN_DRAW_CARD_A", 1), card("HIDDEN_DRAW_CARD_B", 2)],
       drawCount: 2,
+      handCount: 1,
+      discardCount: 0,
+      exhaustCount: 2,
       hand: [card("STRIKE", 1)],
       discard: [],
       exhaust: [],
       relics: ["BURNING_BLOOD"],
       availability: {
-        draw: true,
-        hand: true,
-        discard: true,
-        exhaust: false,
+        counts: { draw: true, hand: true, discard: true, exhaust: true },
+        compositions: { hand: true, discard: true, exhaust: false },
         relics: true
       }
     },

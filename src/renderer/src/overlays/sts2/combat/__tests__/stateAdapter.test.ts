@@ -24,10 +24,7 @@ export function runStateAdapterTests(): void {
     kind: "unknown",
     reason: "pile-unavailable"
   });
-  assert.deepEqual(state.piles.exhaust.count, {
-    kind: "unknown",
-    reason: "pile-unavailable"
-  });
+  assert.deepEqual(state.piles.exhaust.count, { kind: "known", value: 2 });
 
   // Hand composition is known only because the provider explicitly marked it readable.
   assert.equal(state.piles.hand.composition.kind, "known");
@@ -78,7 +75,14 @@ export function runStateAdapterTests(): void {
   const countUnavailable = adaptCombatSnapshot({
     piles: {
       ...fixture.piles,
-      drawCount: null
+      drawCount: null,
+      availability: {
+        ...fixture.piles.availability,
+        counts: {
+          ...fixture.piles.availability.counts,
+          draw: true
+        }
+      }
     },
     enemies: fixture.enemies
   });

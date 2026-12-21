@@ -22,6 +22,9 @@ export interface CombatSnapshotInput {
   cardData?: Sts2CardData | null;
 }
 
+type CountedPile = "draw" | "hand" | "discard" | "exhaust";
+type VisiblePile = "hand" | "discard" | "exhaust";
+
 function numberKnowledge(value: number | null | undefined): Knowledge<number> {
   return typeof value === "number" && Number.isFinite(value)
     ? knownValue(value)
@@ -45,16 +48,41 @@ function availabilityReason(piles: Sts2PileState | null): UnknownReason {
   return "pile-unavailable";
 }
 
-function isAvailable(
-  piles: Sts2PileState | null,
-  pile: "draw" | "hand" | "discard" | "exhaust" | "relics"
-): boolean {
-  return piles?.availability?.[pile] === true;
+function countFor(piles: Sts2PileState | null, pile: CountedPile): number | null | undefined {
+  switch (pile) {
+    case "draw":
+      return piles?.drawCount;
+    case "hand":
+      return piles?.handCount;
+    case "discard":
+      return piles?.discardCount;
+    case "exhaust":
+      return piles?.exhaustCount;
+  }
+}
+
+function countAvailability(piles: Sts2PileState | null, pile: CountedPile): boolean {
+  return piles?.availability?.counts[pile] === true;
+}
+
+function compositionAvailability(piles: Sts2PileState | null, pile: VisiblePile): boolean {
+  return piles?.availability?.compositions[pile] === true;
+}
+
+function pileCount(piles: Sts2PileState | null, pile: CountedPile): Knowledge<number> {
+  if (!countAvailability(piles, pile)) {
+    return unknownValue(availabilityReason(piles));
+  }
+
+  const count = countFor(piles, pile);
+  return typeof count === "number" && Number.isInteger(count) && count >= 0
+    ? knownValue(count)
+    : unknownValue("count-not-reported");
 }
 
 function cardInstance(
   card: Sts2Card,
-  pileName: "hand" | "discard" | "exhaust",
+  pileName: VisiblePile,
   index: number,
   cardData: Sts2CardData | null | undefined
 ): CombatCardInstance {
@@ -81,51 +109,42 @@ function cardInstance(
 
 function visiblePile(
   piles: Sts2PileState | null,
-  pileName: "hand" | "discard" | "exhaust",
+  pileName: VisiblePile,
   cards: Sts2Card[] | undefined,
   cardData: Sts2CardData | null | undefined
 ): CombatPile {
-  if (!isAvailable(piles, pileName) || !cards) {
-    const reason = availabilityReason(piles);
+  const count = pileCount(piles, pileName);
+  if (!compositionAvailability(piles, pileName) || !cards) {
     return {
-      composition: unknownValue(reason),
-      count: unknownValue(reason)
+      composition: unknownValue(availabilityReason(piles)),
+      count
     };
   }
 
   return {
-    composition: knownValue(cards.map((card, index) => cardInstance(card, pileName, index, cardData))),
-    count: knownValue(cards.length)
+    composition: knownValue(
+      cards.map((card, index) => cardInstance(card, pileName, index, cardData))
+    ),
+    count
   };
 }
 
 function drawPile(piles: Sts2PileState | null): CombatPile {
-  if (!isAvailable(piles, "draw")) {
-    const reason = availabilityReason(piles);
-    return {
-      composition: unknownValue("not-visible-to-player"),
-      count: unknownValue(reason)
-    };
-  }
-
-  const count = piles?.drawCount;
   return {
     // Deliberately do not read or copy piles.draw. Scry can observe card
     // identities here, but draw-pile composition and ordering are not player
     // information and must not enter the search engine's state.
     composition: unknownValue("not-visible-to-player"),
-    count:
-      typeof count === "number" && Number.isInteger(count) && count >= 0
-        ? knownValue(count)
-        : unknownValue("count-not-reported")
+    count: pileCount(piles, "draw")
   };
 }
 
 function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
-  if (!isAvailable(piles, "relics") || !piles?.relics) {
+  const relics = piles?.relics;
+  if (!piles?.availability || piles.availability.relics !== true || relics == null) {
     return unknownValue(availabilityReason(piles));
   }
-  return knownValue([...piles.relics]);
+  return knownValue([...relics]);
 }
 
 function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
@@ -153,9 +172,9 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
 /**
  * Converts a renderer-facing snapshot into the independent combat model.
  *
- * The adapter is fail-closed: pile composition is trusted only when the Scry
- * provider explicitly marks that pile as available. Draw-pile identities are
- * never copied, even when present in the input snapshot.
+ * The adapter is fail-closed: pile composition is trusted only when the
+ * provider explicitly marks it as completely materialized. Draw-pile
+ * identities are never copied, even when present in the input snapshot.
  */
 export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   const piles = input.piles;

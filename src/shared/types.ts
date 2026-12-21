@@ -106,15 +106,22 @@ export interface Sts2CardInfo {
 export type Sts2CardData = Record<string, Sts2CardInfo>
 
 /**
- * Availability of each Scry pile/list snapshot. For hand/discard/exhaust,
- * true means every list entry was materialized. For draw, true means its native
- * count was read; draw identities are not made available to the combat engine.
+ * Count and composition availability are independent. Composition is marked
+ * available only when every entry in that pile was materialized. Draw has a
+ * count but intentionally has no player-visible composition.
  */
 export interface Sts2PileAvailability {
-  draw: boolean
-  hand: boolean
-  discard: boolean
-  exhaust: boolean
+  counts: {
+    draw: boolean
+    hand: boolean
+    discard: boolean
+    exhaust: boolean
+  }
+  compositions: {
+    hand: boolean
+    discard: boolean
+    exhaust: boolean
+  }
   relics: boolean
 }
 
@@ -129,8 +136,11 @@ export interface Sts2PileState {
   discard: Sts2Card[]
   /** Present when the exhaust pile was read. */
   exhaust?: Sts2Card[]
-  /** Read from the native draw-list size, independent of card materialisation. */
+  /** Native list sizes, independent of successful card materialisation. */
   drawCount?: number | null
+  handCount?: number | null
+  discardCount?: number | null
+  exhaustCount?: number | null
   /** Owned local-player relic IDs, or null when their list could not be read. */
   relics?: string[] | null
   /** Explicitly distinguishes an empty readable list from an unavailable list. */

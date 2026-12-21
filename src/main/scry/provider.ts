@@ -569,12 +569,13 @@ export class Sts2ScryProvider {
           discard: [],
           exhaust: [],
           drawCount: null,
+          handCount: null,
+          discardCount: null,
+          exhaustCount: null,
           relics: null,
           availability: {
-            draw: false,
-            hand: false,
-            discard: false,
-            exhaust: false,
+            counts: { draw: false, hand: false, discard: false, exhaust: false },
+            compositions: { hand: false, discard: false, exhaust: false },
             relics: false
           }
         }
@@ -1075,6 +1076,9 @@ export class Sts2ScryProvider {
       discard: conv(raw.discard),
       exhaust: conv(raw.exhaust),
       drawCount: raw.drawCount,
+      handCount: raw.handCount,
+      discardCount: raw.discardCount,
+      exhaustCount: raw.exhaustCount,
       relics: raw.relics,
       availability: raw.availability
     }

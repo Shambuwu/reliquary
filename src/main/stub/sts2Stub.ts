@@ -105,12 +105,13 @@ function combatPiles(): Sts2PileState {
     discard: [mk('strike'), mk('defend'), mk('inflame'), mk('wound', { hasBeenCycled: true })],
     exhaust: [],
     drawCount: 11,
+    handCount: 5,
+    discardCount: 4,
+    exhaustCount: 0,
     relics: ['BURNING_BLOOD'],
     availability: {
-      draw: true,
-      hand: true,
-      discard: true,
-      exhaust: true,
+      counts: { draw: true, hand: true, discard: true, exhaust: true },
+      compositions: { hand: true, discard: true, exhaust: true },
       relics: true
     }
   }

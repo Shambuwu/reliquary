@@ -52,18 +52,21 @@ planner or overlay in this phase.
 
 ### Information visibility and unknown state
 
-The engine has separate fields for pile composition and pile count. It never
-copies draw-pile card identities or ordering into `CombatState`, even though
-the underlying Scry snapshot can contain those identities for the pre-existing
-draw-pile UI. Draw-pile count is read separately from the native list size and
-is known only when the provider reports that list as available.
+The engine has separate fields for pile composition and pile count. They have
+independent availability, so a known count can coexist with unknown
+composition. It never copies draw-pile card identities or ordering into
+`CombatState`, even though the underlying Scry snapshot can contain those
+identities for the pre-existing draw-pile UI. Draw-pile count is read separately
+from the native list size and is known only when the provider reports that count
+as available.
 
 Hand, discard, and exhaust composition are considered known only when the Scry
 provider explicitly reports the corresponding list as completely materialized.
-If any list entry cannot be read, that pile remains unknown rather than
-presenting a partial list as complete. An empty available list is known-empty.
-An unavailable list, a missing snapshot, or a legacy snapshot without
-availability metadata remains unknown.
+If any list entry cannot be read, that pile's composition remains unknown
+rather than presenting a partial list as complete. Its native count can still
+be known independently. An empty available list is known-empty. An unavailable
+list, a missing snapshot, or a legacy snapshot without availability metadata
+remains unknown.
 
 Stars and potion inventory are currently absent from the combat Scry snapshot
 and therefore remain unknown. Current displayed enemy intents are observations;

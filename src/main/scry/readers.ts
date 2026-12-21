@@ -170,14 +170,24 @@ export interface RawPileState {
   relics: string[] | null
   /** Availability flags preserve the difference between empty and unreadable piles. */
   availability: {
-    draw: boolean
-    hand: boolean
-    discard: boolean
-    exhaust: boolean
+    counts: {
+      draw: boolean
+      hand: boolean
+      discard: boolean
+      exhaust: boolean
+    }
+    compositions: {
+      hand: boolean
+      discard: boolean
+      exhaust: boolean
+    }
     relics: boolean
   }
-  /** Native draw-list size, independent of successfully materialised card identities. */
+  /** Native list sizes, independent of successfully materialised card identities. */
   drawCount: number | null
+  handCount: number | null
+  discardCount: number | null
+  exhaustCount: number | null
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -274,13 +284,14 @@ export function readPileState(context: GodotContext): RawPileState | null {
       deck,
       relics,
       availability: {
-        draw: false,
-        hand: false,
-        discard: false,
-        exhaust: false,
+        counts: { draw: false, hand: false, discard: false, exhaust: false },
+        compositions: { hand: false, discard: false, exhaust: false },
         relics: relics !== null
       },
       drawCount: null,
+      handCount: null,
+      discardCount: null,
+      exhaustCount: null,
       deckSize,
       deckPartial
     }
@@ -306,15 +317,24 @@ export function readPileState(context: GodotContext): RawPileState | null {
     deck,
     relics,
     availability: {
-      // Draw availability means the native list size was readable. Its card
-      // identities are deliberately not part of the combat-engine contract.
-      draw: draw != null,
-      hand: hand != null && handCards.length === hand.length,
-      discard: discard != null && discardCards.length === discard.length,
-      exhaust: exhaust != null && exhaustCards.length === exhaust.length,
+      // Counts remain known when a card slot fails to materialize.
+      counts: {
+        draw: draw != null,
+        hand: hand != null,
+        discard: discard != null,
+        exhaust: exhaust != null
+      },
+      compositions: {
+        hand: hand != null && handCards.length === hand.length,
+        discard: discard != null && discardCards.length === discard.length,
+        exhaust: exhaust != null && exhaustCards.length === exhaust.length
+      },
       relics: relics !== null
     },
     drawCount: draw == null ? null : draw.length,
+    handCount: hand == null ? null : hand.length,
+    discardCount: discard == null ? null : discard.length,
+    exhaustCount: exhaust == null ? null : exhaust.length,
     deckSize,
     deckPartial
   }
