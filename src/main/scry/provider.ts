@@ -139,7 +139,8 @@ export class Sts2ScryProvider {
   private currentRunSaveReader: CurrentRunSaveReader | null = null
   private currentRunSave: LiveRunSaveResult | null = null
   private currentRunSaveToken: string | null = null
-  private currentRunSaveReadInFlight = false
+  private currentRunSaveReadInFlightToken: string | null = null
+  private currentRunSaveNextAttemptAt = 0
   private readerPid: number | null = null
   private connectError: string | null = null
   private moduleLoaded = false
@@ -492,11 +493,14 @@ export class Sts2ScryProvider {
     if (delta.status === 'inactive') {
       this.currentRunSave = null
       this.currentRunSaveToken = null
-      this.currentRunSaveReadInFlight = false
+      this.currentRunSaveReadInFlightToken = null
+      this.currentRunSaveNextAttemptAt = 0
     } else if (delta.status === 'recording') {
       if (this.currentRunSaveToken !== delta.replayToken) {
         this.currentRunSave = null
         this.currentRunSaveToken = delta.replayToken
+        this.currentRunSaveReadInFlightToken = null
+        this.currentRunSaveNextAttemptAt = 0
       }
       this.readCurrentRunSave(delta)
     }
@@ -509,12 +513,23 @@ export class Sts2ScryProvider {
 
   private readCurrentRunSave(delta: import('./readers').RawCombatReplay): void {
     const reader = this.currentRunSaveReader
-    if (!reader || this.currentRunSaveReadInFlight || this.currentRunSave?.status === 'matched') return
-    if (!delta.checkpointPresent || delta.checkpointStartTime === null) return
-    if (delta.runStartTime === null || delta.checkpointStartTime !== delta.runStartTime) {
+    const token = delta.replayToken
+    if (!reader || !token || !delta.headerComplete) return
+    if (this.currentRunSaveReadInFlightToken === token) return
+    if (this.currentRunSave?.status === 'matched' || this.currentRunSave?.status === 'mismatch') return
+    if (Date.now() < this.currentRunSaveNextAttemptAt) return
+    if (
+      !delta.checkpointPresent ||
+      delta.checkpointStartTime === null ||
+      delta.runStartTime === null ||
+      delta.checkpointStartTime !== delta.runStartTime
+    ) {
       this.currentRunSave = {
         status: 'invalid-start-time',
-        startTime: delta.checkpointStartTime,
+        startTime: delta.checkpointStartTime ?? 0,
+        actIndex: null,
+        playerCount: null,
+        hasPreFinishedRoom: null,
         saveJson: null,
         sizeBytes: null,
         mtimeMs: null,
@@ -522,27 +537,64 @@ export class Sts2ScryProvider {
       }
       return
     }
-    this.currentRunSaveReadInFlight = true
-    const token = delta.replayToken
-    void reader.read(delta.checkpointStartTime).then((result) => {
-      if (this.running && this.currentRunSaveToken === token) {
-        this.currentRunSave = result
-        const state = this.replayAccumulator.current
-        this.cb.onCombatReplay?.(state, result)
+
+    const checkpointStartTime = delta.checkpointStartTime
+    this.currentRunSaveReadInFlightToken = token
+    this.currentRunSaveNextAttemptAt = Date.now() + 2_000
+
+    void reader.read(checkpointStartTime).then((result) => {
+      if (!this.running || this.currentRunSaveToken !== token) return
+
+      let verified = result
+      if (result.status === 'matched') {
+        const mismatches: string[] = []
+        if (result.actIndex === null || result.actIndex !== delta.checkpointActIndex) {
+          mismatches.push('act index')
+        }
+        if (result.playerCount === null || result.playerCount !== delta.checkpointPlayerCount) {
+          mismatches.push('player count')
+        }
+        if (
+          result.hasPreFinishedRoom === null ||
+          result.hasPreFinishedRoom !== delta.checkpointHasPreFinishedRoom
+        ) {
+          mismatches.push('pre-finished room')
+        }
+        if (mismatches.length) {
+          verified = {
+            ...result,
+            status: 'mismatch',
+            saveJson: null,
+            diag: 'current_run.save does not match the in-memory MCR checkpoint: ' +
+              mismatches.join(', ')
+          }
+        }
       }
+
+      this.currentRunSave = verified
+      if (verified.status === 'matched' || verified.status === 'mismatch') {
+        this.currentRunSaveNextAttemptAt = Number.POSITIVE_INFINITY
+      }
+      this.cb.onCombatReplay?.(this.replayAccumulator.current, verified)
     }).catch((error) => {
       if (this.currentRunSaveToken === token) {
         this.currentRunSave = {
           status: 'unreadable',
-          startTime: delta.checkpointStartTime!,
+          startTime: checkpointStartTime,
+          actIndex: null,
+          playerCount: null,
+          hasPreFinishedRoom: null,
           saveJson: null,
           sizeBytes: null,
           mtimeMs: null,
           diag: error instanceof Error ? error.message : String(error)
         }
+        this.currentRunSaveNextAttemptAt = Date.now() + 2_000
       }
     }).finally(() => {
-      this.currentRunSaveReadInFlight = false
+      if (this.currentRunSaveReadInFlightToken === token) {
+        this.currentRunSaveReadInFlightToken = null
+      }
     })
   }
 
