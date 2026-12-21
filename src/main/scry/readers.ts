@@ -573,6 +573,7 @@ export interface RawCombatReplayEvent {
   actionId: number | null
   choiceId: number | null
   choiceType: number | null
+  choicePlayerId: string | null
   choiceIndexes: number[] | null
   choiceCombatCardIndexes: number[] | null
   choiceDeckCardIndexes: number[] | null
@@ -686,6 +687,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
     actionId: null,
     choiceId: null,
     choiceType: null,
+    choicePlayerId: null,
     choiceIndexes: null,
     choiceCombatCardIndexes: null,
     choiceDeckCardIndexes: null,
@@ -805,14 +807,20 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
         const choiceCombatCardIndexes = event.ChoiceCombatCardIndexes;
         const choiceDeckCardIndexes = event.ChoiceDeckCardIndexes;
         const choiceCanonicalCardIds = event.ChoiceCanonicalCardIds;
-        // PlayerChoiceType: CanonicalCard=0, CombatCard=1, DeckCard=2,
-        // MutableCard=3, Player=4, Index=5. MutableCard and Player need
-        // additional serialized values not represented by this transport yet.
+        // PlayerChoiceType: None=0, CanonicalCard=1, CombatCard=2,
+        // DeckCard=3, MutableCard=4, Player=5, Index=6. MutableCard needs
+        // serialized card bodies not represented by this transport yet.
+        const choiceResult = replayObjectField(event, "playerChoiceResult");
+        const choicePlayerIdRead = choiceResult.ok && choiceResult.value
+          ? replayIdField(choiceResult.value, "playerId")
+          : { ok: false as const, value: null };
+        const choicePlayerId = choicePlayerIdRead.value;
         const choicePayloadComplete =
-          choiceType === 0 ? choiceCanonicalCardIds !== null :
-          choiceType === 1 ? choiceCombatCardIndexes !== null :
-          choiceType === 2 ? choiceDeckCardIndexes !== null :
-          choiceType === 5 ? choiceIndexes !== null :
+          choiceType === 1 ? choiceCanonicalCardIds !== null :
+          choiceType === 2 ? choiceCombatCardIndexes !== null :
+          choiceType === 3 ? choiceDeckCardIndexes !== null :
+          choiceType === 5 ? choiceResult.ok && choiceResult.value !== null && choicePlayerIdRead.ok :
+          choiceType === 6 ? choiceIndexes !== null :
           false;
         return {
           ...base,
@@ -820,6 +828,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
           playerId,
           choiceId,
           choiceType,
+          choicePlayerId,
           choiceIndexes,
           choiceCombatCardIndexes,
           choiceDeckCardIndexes,
