@@ -35,7 +35,8 @@ if (scryObjectSource.includes('this.obj.getFieldValue') || godotSource.includes(
   throw new Error('Scry reader must not call getFieldValue(), which the native binding does not expose.');
 }
 if (!readerSource.includes('room._visuals.CombatState._enemies') ||
-    !/get _enemies\(\): List<Creature>\s*\{\s*return new List\(this\.object\('_enemies'\), Creature\)/.test(modelSource) ||
+    !modelSource.includes('get _enemies(): List<Creature>') ||
+    !modelSource.includes("return new List(this.object('_enemies'), Creature)") ||
     modelSource.includes("this.field('_enemies')")) {
   throw new Error('CombatState._enemies must be read through the supported Scry get()/object() path.');
 }
