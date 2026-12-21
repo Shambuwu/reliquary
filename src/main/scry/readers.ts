@@ -11,7 +11,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
-import { ScryObject } from './scryObject'
+
+// Per-reader-process cursor for incremental reads from the game's live MCR list.
+let lastCombatReplayToken: string | null = null
+let lastCombatReplayEventCount = 0
+
+function resetCombatReplayCursor(): void {
+  lastCombatReplayToken = null
+  lastCombatReplayEventCount = 0
+}
+import { List, ScryObject } from './scryObject'
 import {
   CombatManager,
   CombatReplayEventModel,
