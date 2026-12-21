@@ -179,6 +179,7 @@ export interface CombatPlayer {
 export interface CombatEnemy {
   id: string;
   modelId: Knowledge<string>;
+  nextMoveId: Knowledge<string>;
   name: Knowledge<string>;
   hp: Knowledge<number>;
   maxHp: Knowledge<number>;
