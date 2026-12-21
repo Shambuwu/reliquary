@@ -1,22 +1,28 @@
 /**
- * Source-level regression guard for the live Scry enemy reader and overlay state.
+ * Regression guard for the live Scry enemy reader and overlay persistence.
  *
- * The game-backed enemy list is validated against SpireNet v1.1's
- * CombatHandler source contract. This check is intentionally independent of
- * the legacy replay fixture tests.
+ * The native DotNetCore object contract exposes get(), not getFieldValue().
+ * Exercise ScryObject + List against that contract so an unsupported native
+ * method cannot pass on a source-string check alone.
  *
  *   npm run scry:reader:selfcheck
  */
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = dirname(here);
 
-const [readerSource, modelSource, watchlistSource] = await Promise.all([
+const [readerSource, modelSource, scryObjectSource, watchlistSource] = await Promise.all([
   readFile(join(repo, 'src/main/scry/readers.ts'), 'utf8'),
   readFile(join(repo, 'src/main/scry/models.ts'), 'utf8'),
+  readFile(join(repo, 'src/main/scry/scryObject.ts'), 'utf8'),
   readFile(join(repo, 'src/renderer/src/overlays/sts2/WatchlistPanel.tsx'), 'utf8')
 ]);
 
@@ -25,9 +31,9 @@ if (readerSource.includes('room._visuals.CombatState.Enemies') ||
   throw new Error('Scry enemy reader still depends on the nonexistent CombatState.Enemies member.');
 }
 if (!readerSource.includes('room._visuals.CombatState._enemies') ||
-    !modelSource.includes("get _enemies(): List<Creature>") ||
-    !modelSource.includes("this.field('_enemies')")) {
-  throw new Error('Scry enemy reader must use a CLR field read for the ordered CombatState._enemies backing list.');
+    !/get _enemies\(\): List<Creature>\s*\{\s*return new List\(this\.object\('_enemies'\), Creature\)/.test(modelSource) ||
+    modelSource.includes("this.field('_enemies')")) {
+  throw new Error('CombatState._enemies must be read through the supported Scry get()/object() path.');
 }
 if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
     !readerSource.includes('candidate.Entity.baseAddress === entity.baseAddress')) {
@@ -39,4 +45,45 @@ if (!watchlistSource.includes('reliquary.run-intelligence.collapsed.v1') ||
   throw new Error('Card synergy panel collapse state is not persisted across overlay remounts.');
 }
 
-console.log('Scry enemy-reader and card-synergy persistence checks passed.');
+// Execute the actual ScryObject/List implementation with a minimal native
+// wrapper matching DotNetCoreScry: get(), getClassName(), getBaseAddress().
+// Deliberately omit getFieldValue(), which the native binding does not expose.
+const transpiled = ts.transpileModule(scryObjectSource, {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022
+  }
+}).outputText;
+const runtimeModule = { exports: {} };
+runInNewContext(transpiled, {
+  module: runtimeModule,
+  exports: runtimeModule.exports
+});
+const { ScryObject, List } = runtimeModule.exports;
+const enemy = { id: 'enemy-model-1' };
+const backingList = {
+  get(key) {
+    if (key === '_size') return 1;
+    if (key === '_version') return 4;
+    if (key === '_items') return { length: 1, at: (index) => index === 0 ? enemy : undefined };
+    throw new Error(`No such member: ${key}`);
+  },
+  getClassName: () => 'System.Collections.Generic.List<Creature>',
+  getBaseAddress: () => '0x2000'
+};
+const combatStateNative = {
+  get(key) {
+    if (key === '_enemies') return backingList;
+    throw new Error(`No such member: ${key}`);
+  },
+  getClassName: () => 'MegaCrit.Sts2.Core.Combat.CombatState',
+  getBaseAddress: () => '0x1000'
+};
+assert.equal(typeof combatStateNative.getFieldValue, 'undefined');
+const combatState = new ScryObject(combatStateNative);
+const enemies = new List(combatState.object('_enemies'));
+assert.equal(enemies.length, 1, 'ordered enemy list size should be readable');
+assert.equal(enemies.version, 4, 'ordered enemy list version should be readable');
+assert.equal(enemies.at(0)?.id, 'enemy-model-1', 'ordered enemy model should be readable');
+
+console.log('Scry enemy-reader native get() contract and card-synergy persistence checks passed.');
