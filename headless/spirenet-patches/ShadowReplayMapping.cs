@@ -1,0 +1,434 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Models;
+using SpireHost.Driver;
+
+namespace SpireHost.Search;
+
+/// <summary>
+/// Converts the live MCR's typed network actions and choice results into the
+/// actual legal actions offered by SpireNet's production combat/card-selection
+/// handlers. No action is synthesized outside the host's decision list.
+/// </summary>
+internal static class ShadowReplayMapping
+{
+    public static bool IsPolicyAction(string? actionType) =>
+        actionType is "NetPlayCardAction"
+            or "NetUsePotionAction"
+            or "NetDiscardPotionGameAction"
+            or "NetEndPlayerTurnAction"
+            or "NetUndoEndPlayerTurnAction";
+
+    public static int FindCombatAction(Decision decision, RunContext ctx, JsonObject step)
+    {
+        if (decision.Kind != DecisionKind.Combat)
+        {
+            return -1;
+        }
+
+        string? actionType = String(step, "actionType");
+        switch (actionType)
+        {
+            case "NetPlayCardAction":
+            {
+                uint? cardIndex = UInt32(step, "cardIndex");
+                string? modelId = String(step, "modelId");
+                uint? targetId = UInt32(step, "targetId");
+                if (!cardIndex.HasValue || string.IsNullOrWhiteSpace(modelId))
+                {
+                    return -1;
+                }
+
+                for (int i = 0; i < decision.Actions.Count; i++)
+                {
+                    LegalAction action = decision.Actions[i];
+                    if (action.Verb != Verb.PlayCard || action.Source.Kind != RefKind.Card)
+                    {
+                        continue;
+                    }
+                    CardModel card = action.Source.Card;
+                    if (card.Id.Entry != modelId ||
+                        !NetCombatCardDb.Instance.TryGetCardId(card, out uint actualIndex) ||
+                        actualIndex != cardIndex.Value ||
+                        !TargetMatches(action, targetId))
+                    {
+                        continue;
+                    }
+                    return i;
+                }
+                return -1;
+            }
+
+            case "NetUsePotionAction":
+            {
+                uint? potionIndex = UInt32(step, "potionIndex");
+                uint? targetId = UInt32(step, "targetId");
+                ulong? targetPlayerId = UInt64(step, "targetPlayerId");
+                if (!potionIndex.HasValue)
+                {
+                    return -1;
+                }
+                if (targetPlayerId.HasValue && targetPlayerId.Value != ctx.LocalPlayer.NetId)
+                {
+                    return -1;
+                }
+
+                for (int i = 0; i < decision.Actions.Count; i++)
+                {
+                    LegalAction action = decision.Actions[i];
+                    if (action.Verb != Verb.UsePotion || action.Source.Kind != RefKind.PotionSlot ||
+                        action.Source.Index != (int)potionIndex.Value)
+                    {
+                        continue;
+                    }
+
+                    bool aimedAtEnemy = !action.Target.IsNone &&
+                        !ReferenceEquals(action.Target.Creature, ctx.LocalPlayer.Creature);
+                    if (targetId.HasValue)
+                    {
+                        if (action.Target.IsNone || action.Target.Creature.CombatId != targetId.Value)
+                        {
+                            continue;
+                        }
+                    }
+                    else if (aimedAtEnemy)
+                    {
+                        continue;
+                    }
+                    return i;
+                }
+                return -1;
+            }
+
+            case "NetDiscardPotionGameAction":
+            {
+                uint? potionSlotIndex = UInt32(step, "potionSlotIndex");
+                if (!potionSlotIndex.HasValue)
+                {
+                    return -1;
+                }
+                for (int i = 0; i < decision.Actions.Count; i++)
+                {
+                    LegalAction action = decision.Actions[i];
+                    if (action.Verb == Verb.DiscardPotion &&
+                        action.Source.Kind == RefKind.PotionSlot &&
+                        action.Source.Index == (int)potionSlotIndex.Value)
+                    {
+                        return i;
+                    }
+                }
+                return -1;
+            }
+
+            case "NetEndPlayerTurnAction":
+                return FindVerb(decision, Verb.EndTurn);
+
+            case "NetUndoEndPlayerTurnAction":
+                return FindVerb(decision, Verb.UndoEndTurn);
+
+            default:
+                return -1;
+        }
+    }
+
+    private static bool TargetMatches(in LegalAction action, uint? targetId)
+    {
+        if (!targetId.HasValue)
+        {
+            return action.Target.IsNone;
+        }
+        return !action.Target.IsNone && action.Target.Creature.CombatId == targetId.Value;
+    }
+
+    private static int FindVerb(Decision decision, Verb verb)
+    {
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            if (decision.Actions[i].Verb == verb)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    internal static ShadowReplaySelection CreateSelection(Decision decision, RunContext ctx, JsonObject step)
+    {
+        if (decision.Kind != DecisionKind.CardSelect ||
+            decision.Source is not ICardSelectHostView view ||
+            decision.Context is not CardSelectContext context)
+        {
+            throw new InvalidOperationException("The replay contains a player choice but the host is not at a card-selection frame.");
+        }
+
+        List<CardModel> picks = new List<CardModel>();
+        int? choiceType = Int32(step, "choiceType");
+        if (!choiceType.HasValue)
+        {
+            throw new InvalidOperationException("The replay's player choice has no readable type.");
+        }
+
+        switch (choiceType.Value)
+        {
+            case 1: // CanonicalCard: match the canonical model id to exactly one candidate.
+            {
+                foreach (string id in StringArray(step, "choiceCanonicalCardIds"))
+                {
+                    List<CardModel> matches = view.RawOptions.Where(card => card.Id.Entry == id).ToList();
+                    if (matches.Count != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "Canonical card choice '" + id + "' matched " + matches.Count + " host candidates.");
+                    }
+                    picks.Add(matches[0]);
+                }
+                break;
+            }
+
+            case 2: // CombatCard: exact live card instance from the combat-card database.
+            {
+                foreach (int index in IntArray(step, "choiceCombatCardIndexes"))
+                {
+                    if (!NetCombatCardDb.Instance.TryGetCard((uint)index, out CardModel? card) || card == null)
+                    {
+                        throw new InvalidOperationException("Combat-card choice index " + index + " is not present in the restored combat.");
+                    }
+                    if (!view.RawOptions.Any(candidate => ReferenceEquals(candidate, card)))
+                    {
+                        throw new InvalidOperationException("The combat-card choice is not a candidate in the current selection frame.");
+                    }
+                    picks.Add(card);
+                }
+                break;
+            }
+
+            case 3: // DeckCard: index into the restored player's persistent deck.
+            {
+                IReadOnlyList<CardModel> deck = ctx.LocalPlayer.Deck.Cards;
+                foreach (int index in IntArray(step, "choiceDeckCardIndexes"))
+                {
+                    if (index < 0 || index >= deck.Count)
+                    {
+                        throw new InvalidOperationException("Deck-card choice index " + index + " is outside the restored deck.");
+                    }
+                    CardModel card = deck[index];
+                    if (!view.RawOptions.Any(candidate => ReferenceEquals(candidate, card)))
+                    {
+                        throw new InvalidOperationException("The deck-card choice is not a candidate in the current selection frame.");
+                    }
+                    picks.Add(card);
+                }
+                break;
+            }
+
+            case 6: // Index: indexes are relative to the raw list passed to the game's selector.
+            {
+                foreach (int index in IntArray(step, "choiceIndexes"))
+                {
+                    if (index < 0)
+                    {
+                        continue; // Negative index is the game's explicit skip sentinel.
+                    }
+                    if (index >= view.RawOptions.Count)
+                    {
+                        throw new InvalidOperationException("Selection index " + index + " is outside the raw candidate list.");
+                    }
+                    picks.Add(view.RawOptions[index]);
+                }
+                break;
+            }
+
+            case 4:
+                throw new InvalidOperationException("MutableCard player choices are not decoded by the live Scry replay contract.");
+            case 5:
+                throw new InvalidOperationException("Player-target choices are not supported by the single-seat combat replay adapter.");
+            default:
+                throw new InvalidOperationException("Unsupported player-choice type " + choiceType.Value + ".");
+        }
+
+        return new ShadowReplaySelection(view, context, picks);
+    }
+
+    private static string? String(JsonObject obj, string name)
+    {
+        JsonNode? node = obj[name];
+        if (node is JsonValue value && value.TryGetValue(out string? text))
+        {
+            return text;
+        }
+        return null;
+    }
+
+    private static int? Int32(JsonObject obj, string name)
+    {
+        JsonNode? node = obj[name];
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue(out int number)) return number;
+        if (value.TryGetValue(out long wide) && wide >= int.MinValue && wide <= int.MaxValue) return (int)wide;
+        return null;
+    }
+
+    private static uint? UInt32(JsonObject obj, string name)
+    {
+        JsonNode? node = obj[name];
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue(out uint number)) return number;
+        if (value.TryGetValue(out int signed) && signed >= 0) return (uint)signed;
+        if (value.TryGetValue(out long wide) && wide >= 0 && wide <= uint.MaxValue) return (uint)wide;
+        return null;
+    }
+
+    private static ulong? UInt64(JsonObject obj, string name)
+    {
+        JsonNode? node = obj[name];
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue(out ulong number)) return number;
+        if (value.TryGetValue(out long signed) && signed >= 0) return (ulong)signed;
+        if (value.TryGetValue(out string? text) && ulong.TryParse(text, out ulong parsed)) return parsed;
+        return null;
+    }
+
+    private static IEnumerable<int> IntArray(JsonObject obj, string name)
+    {
+        if (obj[name] is not JsonArray array)
+        {
+            throw new InvalidOperationException("Player choice field '" + name + "' is missing.");
+        }
+        foreach (JsonNode? item in array)
+        {
+            if (item is JsonValue value && value.TryGetValue(out int number))
+            {
+                yield return number;
+            }
+            else
+            {
+                throw new InvalidOperationException("Player choice field '" + name + "' contains a non-integer.");
+            }
+        }
+    }
+
+    private static IEnumerable<string> StringArray(JsonObject obj, string name)
+    {
+        if (obj[name] is not JsonArray array)
+        {
+            throw new InvalidOperationException("Player choice field '" + name + "' is missing.");
+        }
+        foreach (JsonNode? item in array)
+        {
+            if (item is JsonValue value && value.TryGetValue(out string? text) && text != null)
+            {
+                yield return text;
+            }
+            else
+            {
+                throw new InvalidOperationException("Player choice field '" + name + "' contains a non-string.");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Advances one choice through a production CARD_SELECT frame. The host must
+/// offer every recorded selection and any required confirmation action.
+/// </summary>
+internal sealed class ShadowReplaySelection
+{
+    private readonly ICardSelectHostView _view;
+    private readonly CardSelectContext _context;
+    private readonly IReadOnlyList<CardModel> _picks;
+    private int _next;
+    private bool _emptyChoiceApplied;
+
+    public bool AllPicksApplied => _next == _picks.Count;
+    public bool Completed { get; private set; }
+
+    public ShadowReplaySelection(ICardSelectHostView view, CardSelectContext context, IReadOnlyList<CardModel> picks)
+    {
+        _view = view;
+        _context = context;
+        _picks = picks;
+    }
+
+    public int Next(Decision decision)
+    {
+        if (decision.Kind != DecisionKind.CardSelect || !ReferenceEquals(decision.Source, _view))
+        {
+            throw new InvalidOperationException("The host changed card-selection frames while a recorded choice was being applied.");
+        }
+        if (Completed)
+        {
+            throw new InvalidOperationException("The host kept a card-selection frame open after the recorded answer completed.");
+        }
+
+        if (_picks.Count == 0)
+        {
+            int skip = Find(decision, Verb.Skip);
+            if (skip >= 0)
+            {
+                _emptyChoiceApplied = true;
+                Completed = true;
+                return skip;
+            }
+            int confirmEmpty = Find(decision, Verb.ConfirmSelection);
+            if (confirmEmpty >= 0)
+            {
+                _emptyChoiceApplied = true;
+                Completed = true;
+                return confirmEmpty;
+            }
+            return -1;
+        }
+
+        if (_next < _picks.Count)
+        {
+            CardModel instance = _picks[_next];
+            int ordinal = _view.OrdinalOf(instance);
+            int action = ordinal < 0 ? -1 : FindSelect(decision, ordinal);
+            if (action < 0)
+            {
+                return -1;
+            }
+            if (_context.Merged && !_view.PreferInstance(instance))
+            {
+                return -1;
+            }
+            _next++;
+            return action;
+        }
+
+        int confirm = Find(decision, Verb.ConfirmSelection);
+        if (confirm < 0)
+        {
+            return -1;
+        }
+        Completed = true;
+        return confirm;
+    }
+
+    private static int Find(Decision decision, Verb verb)
+    {
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            if (decision.Actions[i].Verb == verb) return i;
+        }
+        return -1;
+    }
+
+    private static int FindSelect(Decision decision, int ordinal)
+    {
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            LegalAction action = decision.Actions[i];
+            if (action.Verb == Verb.SelectCard && action.Source.Kind == RefKind.Card && action.Source.Index == ordinal)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
