@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { adaptCombatSnapshot } from "../stateAdapter";
 import { createCombatSnapshotFixture } from "./fixtures";
 import { simulateCombatAction } from "../simulation/simulator";
-import { drawUnknownCards } from "../simulation/operations";
+import { drawUnknownCards, validatePileAccounting } from "../simulation/operations";
 import { parseDisplayedAttackIntent, resolveCurrentEnemyTurn } from "../simulation/enemyTurn";
 import { knownValue, unknownValue, type CombatPower, type CombatState } from "../model";
 
@@ -40,6 +40,19 @@ export function runSimulatorTests(): void {
   fixture.piles.relics = [];
   const state = adaptCombatSnapshot(fixture);
   const card = state.piles.hand.knownCards[0];
+  const duplicateIdentityState = {
+    ...state,
+    piles: {
+      ...state.piles,
+      draw: {
+        ...state.piles.draw,
+        knownCards: [...state.piles.draw.knownCards, state.piles.hand.knownCards[0]]
+      }
+    }
+  };
+  const duplicateIdentityCheck = validatePileAccounting(duplicateIdentityState);
+  assert.equal(duplicateIdentityCheck.kind, "unsupported");
+
   if (card.instanceId.kind !== "known") throw new Error("Expected fixture card instance identity.");
   const cardInstanceId = card.instanceId.value;
   // A complete hidden draw pile is simulated in observed top-to-bottom order.
