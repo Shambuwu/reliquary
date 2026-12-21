@@ -207,6 +207,62 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     effects: [{ type: 'damage', amount: 12, upgradeAmount: 6, target: 'selectedEnemy' }],
     limitations: ['Also grants a Free Skill power; the resulting skill-cost discounts are not simulated.']
   },
+  BATTLE_TRANCE: {
+    cardId: 'BATTLE_TRANCE',
+    supported: true,
+    effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }],
+    limitations: ['Applies No Draw for the rest of the turn; the planner does not model additional card-play restrictions after drawing.']
+  },
+  BLOODLETTING: {
+    cardId: 'BLOODLETTING',
+    supported: true,
+    effects: [
+      { type: 'loseHp', amount: 3, target: 'player' },
+      { type: 'gainEnergy', amount: 2, upgradeAmount: 1, target: 'player' }
+    ]
+  },
+  COOLHEADED: {
+    cardId: 'COOLHEADED',
+    supported: true,
+    effects: [{ type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' }],
+    limitations: ['Channels a Frost orb; orb capacity, passive Block and evoke effects are not simulated.']
+  },
+  EXPERTISE: {
+    cardId: 'EXPERTISE',
+    supported: true,
+    effects: [{ type: 'draw', amount: 6, target: 'player' }],
+    limitations: ['Draw count is dynamic based on hand size. This route uses a six-card upper bound and does not compute the exact post-play hand count.']
+  },
+  HEMOKINESIS: {
+    cardId: 'HEMOKINESIS',
+    supported: true,
+    effects: [
+      { type: 'loseHp', amount: 2, target: 'player' },
+      { type: 'damage', amount: 15, upgradeAmount: 5, target: 'selectedEnemy' }
+    ]
+  },
+  OFFERING: {
+    cardId: 'OFFERING',
+    supported: true,
+    effects: [
+      { type: 'loseHp', amount: 6, target: 'player' },
+      { type: 'gainEnergy', amount: 2, target: 'player' },
+      { type: 'draw', amount: 3, upgradeAmount: 2, target: 'player' }
+    ]
+  },
+  RAMPAGE: {
+    cardId: 'RAMPAGE',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 9, target: 'selectedEnemy' },
+      { type: 'increaseCardDamage', cardId: 'RAMPAGE', amount: 5, upgradeAmount: 4, target: 'player' }
+    ]
+  },
+  SUNDER: {
+    cardId: 'SUNDER',
+    supported: true,
+    effects: [{ type: 'damage', amount: 24, upgradeAmount: 8, gainEnergyOnKill: 3, target: 'selectedEnemy' }]
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
