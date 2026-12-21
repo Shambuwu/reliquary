@@ -48,6 +48,7 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
       }
     },
     enemies: {
+      enemiesComplete: true,
       enemies: [
         {
           id: "enemy-1",
