@@ -435,6 +435,8 @@ internal sealed class ShadowReplaySelection
     public bool AllPicksApplied => _next == _picks.Count;
     public bool Completed { get; private set; }
     public bool CanCloseFrame => Completed || AllPicksApplied;
+    public bool IsCurrentFrame(Decision decision) =>
+        decision.Kind == DecisionKind.CardSelect && ReferenceEquals(decision.Source, _view);
 
     public ShadowReplaySelection(ICardSelectHostView view, CardSelectContext context, IReadOnlyList<CardModel> picks)
     {
