@@ -539,6 +539,7 @@ export interface Sts2CombatReplayEvent {
   actionId: number | null
   choiceId: number | null
   choiceType: number | null
+  choicePlayerId: string | null
   choiceIndexes: number[] | null
   choiceCombatCardIndexes: number[] | null
   choiceDeckCardIndexes: number[] | null
