@@ -75,7 +75,7 @@ async function findGameAssembly(gameDir) {
     } catch { /* one platform folder may not contain the assembly */ }
   }
   if (matches.length !== 1) {
-    throw new Error(\`Expected exactly one sts2.dll in \${gameDir} or its data_sts2_* folders, found \${matches.length}.\`);
+    throw new Error('Expected exactly one sts2.dll in ' + gameDir + ' or its data_sts2_* folders, found ' + matches.length + '.');
   }
   return matches[0];
 }
@@ -95,7 +95,7 @@ export async function inspectInstall(gameDir) {
   try {
     releaseInfo = JSON.parse(releaseText);
   } catch (error) {
-    throw new Error(\`Could not parse \${releaseInfoPath}: \${error instanceof Error ? error.message : String(error)}\`);
+    throw new Error('Could not parse ' + releaseInfoPath + ': ' + (error instanceof Error ? error.message : String(error)));
   }
   const sha256 = createHash('sha256').update(assembly).digest('hex');
   const classification = classifyBuild(sha256, releaseInfo);
@@ -118,7 +118,7 @@ export async function inspectInstall(gameDir) {
 export async function runSelfcheck() {
   for (const build of KNOWN_BUILDS) {
     const result = classifyBuild(build.sha256, { version: build.version, commit: build.commit });
-    assert.equal(result.status, 'exact-known-build', \`\${build.id} should match exactly\`);
+    assert.equal(result.status, 'exact-known-build', build.id + ' should match exactly');
     assert.equal(result.matchedBuild.id, build.id);
   }
 
@@ -148,7 +148,7 @@ export async function runSelfcheck() {
 }
 
 function usage() {
-  return 'Usage: node scripts/inspect-sts2-install.mjs --game-dir "<Slay the Spire 2 install directory>"\n' +
+  return 'Usage: node scripts/inspect-sts2-install.mjs --game-dir "<game install directory>"\n' +
     '       node scripts/inspect-sts2-install.mjs --selfcheck\n' +
     'The game directory must contain release_info.json and SlayTheSpire2.pck, plus sts2.dll either directly or in data_sts2_*.';
 }
@@ -168,7 +168,7 @@ async function main(argv) {
       gameDir = argv[++i] ?? null;
       if (!gameDir) throw new Error('--game-dir requires a path.');
     } else {
-      throw new Error(\`Unknown argument: \${argv[i]}\`);
+      throw new Error('Unknown argument: ' + argv[i]);
     }
   }
   gameDir ??= process.env.STS2_GAME_DIR ?? process.env.SPIREHOST_GAME_DIR ?? null;
@@ -181,7 +181,7 @@ async function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }).catch((error) => {
-    process.stderr.write(\`inspect-sts2-install: \${error instanceof Error ? error.message : String(error)}\n\`);
+    process.stderr.write('inspect-sts2-install: ' + (error instanceof Error ? error.message : String(error)) + '\n');
     process.exitCode = 1;
   });
 }
