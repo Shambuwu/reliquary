@@ -18,6 +18,17 @@ export function runModelTests(): void {
   assert.notStrictEqual(copy.piles.play.knownCards, source.piles.play.knownCards);
   assert.deepEqual(copy.rng, { kind: "unknown", reason: "exact-state-unavailable" });
   assert.deepEqual(copy.player.maxEnergy, source.player.maxEnergy);
+  assert.equal(copy.enemies.kind, "known");
+  if (copy.enemies.kind === "known" && source.enemies.kind === "known") {
+    const incompleteIntent = {
+      kind: "incomplete" as const,
+      known: [{ type: "SingleAttackIntent", valueLabel: "6", attack: { kind: "unknown" as const, reason: "field-not-observed" as const } }],
+      reason: "incomplete-data" as const
+    };
+    copy.enemies.value[0].currentIntents = incompleteIntent;
+    assert.equal(source.enemies.value[0].currentIntents.kind, "known");
+  }
+
 
   const enemyFixture = createCombatSnapshotFixture();
   enemyFixture.enemies.enemies[0].powers = [{ id: "WEAK_POWER", amount: 1 }];
