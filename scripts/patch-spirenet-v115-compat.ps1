@@ -413,13 +413,13 @@ Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
 $ledgerPath = Join-Path $HostRoot "FIDELITY.md"
 if (-not (Test-Path $ledgerPath)) { throw "SpireNet FIDELITY.md is missing." }
 $ledger = Get-Content -Raw -Path $ledgerPath
-$ledger = Replace-ExactOnce $ledger \`
-    'LocManager.Instance is populated from a pinned eng bundle (46 tables, 7749 entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' \`
-    'LocManager.Instance is populated from the selected game''s locally extracted English bundle instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' \`
+$ledger = Replace-ExactOnce $ledger `
+    'LocManager.Instance is populated from a pinned eng bundle (46 tables, 7749 entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' `
+    'LocManager.Instance is populated from the selected game''s locally extracted English bundle instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.' `
     "v0.115.0 localization ledger description"
-$ledger = Replace-ExactOnce $ledger \`
-    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext' \`
-    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext' \`
+$ledger = Replace-ExactOnce $ledger `
+    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext' `
+    'MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext' `
     "v0.115.0 CreatureCmd.Kill async state-machine target"
 if (-not $ledger.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext') -or
     $ledger.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext') -or
