@@ -816,11 +816,14 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
         }
 
         if (actionType === "NetEndPlayerTurnAction" || actionType === "NetUndoEndPlayerTurnAction") {
-          const combatRound = replayNumberField(action, "combatRound");
+          // The v0.115 INetAction structs expose their turn index as the
+          // public field turnNumber, not combatRound. Normalize it to
+          // combatRound for the replay transport consumed by SpireNet.
+          const turnNumber = replayNumberField(action, "turnNumber");
           return {
             ...common,
-            combatRound: combatRound.value,
-            complete: combatRound.ok && Number.isInteger(combatRound.value)
+            combatRound: turnNumber.value,
+            complete: turnNumber.ok && Number.isInteger(turnNumber.value)
           };
         }
 
