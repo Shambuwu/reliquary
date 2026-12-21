@@ -299,3 +299,110 @@ A deterministic transition is returned only after every required input, action, 
 The event queue is intentionally small: deterministic FIFO dispatch, stable listener ordering, a finite event budget, and explicit failure when a listener throws or loops. No speculative listener collection for every relic or power is included.
 
 The source used for these checks is a decompiled community mirror, not an official compatibility guarantee. Runtime labels and hooks must still be checked against each supported game build. The simulator is not connected to the existing advisor and this phase does not implement Beam Search.
+
+
+## Phase 4: full internal-state simulation investigation
+
+### Scope and source quality
+
+This investigation permits reading hidden game state for hypothetical simulation. It does not relax the requirement that no hypothetical action may mutate the live game. The game implementation was inspected through the public decompiled source mirror at commit [64ed626b7ec9692bc54536ed0ae88722270c28da](https://github.com/Hexpion/Slay-the-spire-2/tree/64ed626b7ec9692bc54536ed0ae88722270c28da). This is source evidence for that mirror revision, not an official API or compatibility guarantee.
+
+### Internal state inventory
+
+The live game has a richer object graph than the current advisor snapshot:
+
+- `CombatState` owns ally and enemy `Creature` collections, the encounter, round number, current side, escaped creatures, modifiers, multiplayer scaling, and an `_allCards` registry. It exposes `Creatures`, `Players`, `Enemies`, and hook-listener enumeration. See [CombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatState.cs).
+- `PlayerCombatState` owns ordered Hand, Draw, Discard, Exhaust, and Play `CardPile` instances, Energy, Stars, pets, and the OrbQueue. The pile lists contain actual mutable `CardModel` objects. See [PlayerCombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Entities/Players/PlayerCombatState.cs) and [CardPile.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Entities/Cards/CardPile.cs).
+- `Creature` holds HP, Block, powers, side, creature identity, and its player or monster relationship. `MonsterModel` owns a move state machine, `NextMove`, a per-monster `Rng`, and the run RNG set. See [Creature.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Entities/Creatures/Creature.cs) and [MonsterModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/MonsterModel.cs).
+- `Player` owns its Deck, relic instances, potion slots, player RNG streams, PlayerCombatState, character, and RunState reference. Card instances carry upgrade level, energy cost state, enchantment and affliction objects, temporary costs, and owner/pile relationships. Powers and relics have mutable model fields beyond their displayed ID and amount. See [Player.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Entities/Players/Player.cs), [CardModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/CardModel.cs), [PowerModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/PowerModel.cs), [RelicModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/RelicModel.cs), and [PotionModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/PotionModel.cs).
+
+The existing Scry reader already observes more than the independent simulator consumes. `readPileState` reads the ordered draw, hand, discard, and exhaust lists, including card ID, upgrade level, enchantment, affliction, X-cost, current/default energy cost, and permanent/deck-version marker. It reads relic IDs. `readEnemiesState` reads creature HP, max HP, Block, power IDs/amounts, intent runtime class, rendered label, and the public repeat count where present. The player snapshot reads energy, HP, max HP, Block, and powers. Relevant implementation: [readers.ts](../src/main/scry/readers.ts) and [models.ts](../src/main/scry/models.ts).
+
+This means the following is accessible in principle through additional, version-specific Scry property/field reads, without invoking game methods:
+
+| Internal value | Current reader status | Assessment |
+|---|---|---|
+| Complete ordered draw, hand, discard, exhaust piles | Already read as card identities and ordering | Accessible, subject to torn-read/completeness checks |
+| Player HP, max HP, Block, Energy | Current player snapshot | Accessible |
+| Player Stars and other combat resources | Not in current combat snapshot | Additional reads required |
+| Enemy HP, max HP, Block, current powers | Current enemy snapshot | Accessible for current observed fields |
+| Enemy move state machine and upcoming state | Only current intent class/label and attack repeats are read | Private state can be investigated, but a readable state is not an executable or complete move prediction |
+| Power duration, tick flags, internal data | Current snapshot reads ID and Amount only | Additional per-power field reads and type-specific validation required |
+| Relic instances and counters/state | Current reader reads relic IDs only | Additional reads required; a generic counter does not represent every relic's internal state |
+| Potion slots and potion instance state | Not in current combat snapshot | Additional reads required |
+| Card upgrades, costs, enchantments, afflictions | Several are already read | Additional reads required for other modifications and temporary state |
+| Combat and monster RNG seeds/counters | Not in current snapshot | Additional reads required |
+| Managers, hook subscribers, event delegates | Not currently read | Object references may be inspectable, but this does not isolate or safely clone them |
+
+Scry's current wrapper is a memory/property reader. `ScryObject` delegates field access to the native object wrapper, and `GodotContext` exposes field reads. The connector does not expose a managed method invocation API or a safe delegate invocation boundary. Therefore hidden object reads are feasible, but reading a method, move delegate, hook, or event subscription does not provide a safe way to execute it. The reader runs in a separate utility process because native pointer faults can crash that process; that process boundary protects Reliquary, not the live game from mutation by a hypothetical in-process call.
+
+### Clone and serialization findings
+
+There is no whole-`CombatState` clone method in the inspected source. `CombatState.CloneCard` clones and registers one card only. `AbstractModel.MutableClone` starts with `MemberwiseClone`, then calls a model-specific `DeepCloneFields` and `AfterCloned`. Those methods are local model policies, not a graph traversal with reference remapping. See [AbstractModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Models/AbstractModel.cs).
+
+Concrete clone behavior exposes live-reference hazards:
+
+- `CardModel.DeepCloneFields` clones dynamic variables, energy-cost state, and enchantment/affliction models, but does not clear or remap its owner reference. `AfterCloned` resets presentation/event fields, not the owner graph. A clone of a mutable live card can therefore still point at the live Player and its live CombatState.
+- `PowerModel.AfterCloned` clears its owner, but `Applier` and `Target` are creature references and are not cleared or remapped by the shown clone methods. A clone can retain live Creature references through those fields.
+- `RelicModel.DeepCloneFields` clones dynamic variables. `AfterCloned` resets events and removed-state metadata, but does not clear or remap its owner Player reference.
+- `PotionModel.AfterCloned` resets event/removal metadata, but does not clear or remap its owner Player reference.
+- `MonsterModel` has per-instance RNG and move-state-machine fields, but its model clone path is not a clone of the Creature, CombatState, move machine, captured delegates, or run context.
+- `Creature`, `Player`, `PlayerCombatState`, `CardPile`, `CombatManager`, and `RunState` do not expose a general deep-clone operation in the inspected source.
+
+These are sufficient blockers for a safe POC. Even if each mutable model were cloned individually, their references would not be consistently redirected to cloned owners, creatures, cards, and managers. The `CombatState` constructor itself accepts existing Encounter, RunState, Modifiers, and MultiplayerScalingModel references. `AddPlayer` attaches the Player's existing Creature; it does not clone a Player. The `PlayerCombatState` constructor subscribes itself and its piles to `CombatManager.Instance.StateTracker`. Creating a second player combat state is therefore not a side-effect-free local operation.
+
+There is a useful serialization facility, but it is not a restorable isolated runtime clone. `NetFullCombatState.FromRun` builds a multiplayer/checksum/rejoin DTO. It serializes creature HP/Block and power IDs/amounts; player energy/Stars, five pile contents, orb states, potion IDs, serialized relics, player RNG counters, and the run RNG set. Its `CardState` carries a serialized card, affliction ID/count, optional modified energy cost, and keywords. It does not serialize the object graph or provide a method that reconstructs a second runnable CombatState. The DTO omits, among other things, enemy move-state-machine state, arbitrary power lifecycle/internal fields, potion instance state, manager/event subscriptions, and the object-reference graph. See [NetFullCombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Entities/Multiplayer/NetFullCombatState.cs).
+
+The run save system can deserialize a run, and the multiplayer rejoin response pairs a serialized run with a `NetFullCombatState`. That is a recovery/network synchronization design, not a documented clone API. Reconstructing a second live RunState would still require safely constructing players, creatures, piles, powers, relics, potions, monster move state machines, hook listeners, and managers without attaching them to the live singleton context. No such isolated reconstruction path was found.
+
+### Actual mechanics execution and global dependencies
+
+The real game paths are not pure state transformations:
+
+- Card play runs through `CardCmd.AutoPlay` and `CardModel.OnPlayWrapper`. It spends resources, calls card-specific `OnPlay`, moves cards between piles, invokes hooks, updates combat history, and checks hand/combat conditions. The path references `CombatManager.Instance`, `RunManager.Instance`, the action queue, choice context, and `NCombatRoom.Instance` for visuals and interaction.
+- Pile operations subscribe/unsubscribe cards and piles through `CombatManager.Instance.StateTracker`. Shuffling consumes the supplied RNG and invokes `Hook.ModifyShuffleOrder`.
+- Power application/removal invokes owner/power methods and global hook dispatch. Hook listener enumeration comes from the current CombatState, RunState, and mod subscribers.
+- Potion use enqueues a game action and its wrapper waits on CombatManager, invokes hooks, uses combat scene nodes, records history, and checks the hand.
+- Enemy turns run through the singleton CombatManager, execute each monster's current move delegate, update its move state machine and combat history, and use combat scene nodes.
+- Damage and death paths include asynchronous hooks, action scheduling, visuals, history, and combat-end checks.
+
+The `CombatManager` is a singleton with one current `_state`; `SetUpCombat` rejects setup when a state is already active. It owns a state tracker and history and coordinates turn transitions, action execution, checksum generation, and enemy turns. `PlayerCombatState` and combat piles register with that singleton tracker. `RunManager.Instance` owns the run/action executor/action queue synchronizers/checksum and replay services. Hooks enumerate models attached to the supplied state, but also include mod-provided combat-state subscribers. The game scene is referenced by `NCombatRoom.Instance`. These dependencies are not injectable per simulation branch in the inspected API.
+
+Executing these methods against a copied subset is not safe. Some methods accept a CombatState argument, but they also consult singletons and shared services. A copied state passed into a live singleton manager is not an isolated sandbox. Calling a real card or enemy action against the live manager, even if the primary Creature/Card was cloned, could mutate live history, RNG, action queues, event subscriptions, run state, visuals, or live entities through retained references.
+
+### RNG and reproducibility
+
+The game uses multiple named RNG streams rather than one combat-only generator. `RunRngSet` owns independent streams for shuffle, combat card generation, potion generation, card selection, energy costs, targets, monster AI, niche generation, and other run systems. Players also own separate `PlayerRngSet` streams. Each `MonsterModel` has a per-monster `Rng` and a reference to the run RNG set. The source exposes seed and counter and serializes run/player RNG sets as seed plus per-stream counters. See [Rng.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Random/Rng.cs), [RunRngSet.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Runs/RunRngSet.cs), and [PlayerRngSet.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536ed0ae88722270c28da/Slay%20the%20Spire%202/src/Core/Random/PlayerRngSet.cs).
+
+A new `Rng(seed, counter)` can reconstruct the stream position for the ordinary one-draw methods represented by the counter. However, the inspected implementation's counter increments once per public call, not once per underlying `System.Random` draw. Gaussian methods can consume multiple `NextDouble` calls per counter increment, and `NextGaussianInt` consumes random values without incrementing the counter. Replaying `Counter` calls with `_random.Next()` therefore cannot generally reproduce the exact internal PRNG state after every supported RNG method. The RNG serialization is useful for game synchronization, but it is not a proof of branch-identical RNG state for arbitrary mechanics. Exact cloning would need either a verified PRNG-state snapshot or a complete audit/replacement of all RNG consumption patterns, including per-monster RNGs and modded consumers.
+
+Copying the draw pile alone is not enough. Shuffles and random card effects use named streams and may run hook-based shuffle modifications. Multiple hypothetical branches would need independent copies of every relevant stream, including monster-local streams, and an exact draw-count contract. The current source does not establish that guarantee for all RNG methods.
+
+### Architecture comparison
+
+| Criterion | A. Independent simulator with full observations | B. Hybrid state projection and verified game helpers | C. Full game-engine sandbox |
+|---|---|---|---|
+| Accuracy | High only for explicitly modeled mechanics; hidden state removes observation gaps | Potentially highest for helper methods proven pure and state-local | Theoretical highest if the entire runtime graph and services are isolated |
+| Complexity | Moderate and bounded by supported mechanics | High, with explicit boundaries between projected state and engine helpers | Very high; requires cloning/rebinding the entire run/combat runtime |
+| Performance | Predictable and cheap | Depends on projection and helper costs | Likely heavier due to duplicate models, hooks, action processing, and setup |
+| Version compatibility | Rules and readers need updates, but failures can be contained | Tight coupling to private fields and exact game method signatures | Extremely tight coupling to internals, singleton layout, scene and action systems |
+| Hidden state | Available if Scry reads are extended | Available in projection and internal helpers | Available |
+| RNG reproducibility | Can use explicit branch-local RNG with documented semantics | Possible only for audited helpers and reproducible branch-local streams | Not established by current seed/counter serialization for every RNG method |
+| Live mutation risk | Low if state is immutable/branch-cloned plain data | Medium to high unless every helper is proven pure and reference-safe | Unacceptable with current singleton and clone behavior |
+| Arbitrary card/relic interactions | Requires reimplementation | Some supported game logic can be reused; global hooks remain blockers | In principle, but mod hooks and global dependencies must also be isolated |
+
+**Recommendation: B as a long-term research direction, A as the production fallback today.** Extend the reader to capture complete hidden state where the data is stable and useful, then construct a plain-data, independently cloned simulation projection. Reuse only small game helpers that are proven pure, deterministic, and independent of global managers, scene nodes, live model references, and event dispatch. Do not invoke arbitrary card, relic, power, potion, or enemy execution methods. Keep the existing independent simulator as a fallback and reference implementation. C is not viable without a game-side sandbox API or a substantial refactor that makes run/combat managers, hooks, RNG, and action execution instance-scoped.
+
+### Proof of concept decision
+
+No POC was implemented and no hypothetical game action was executed. The clone paths demonstrably retain or do not remap live references, and player combat state construction subscribes to the singleton CombatManager tracker. The engine's execution methods also use global managers, action queues, hooks, and scene nodes. A test that modified a purported copy would not establish isolation because the object graph itself cannot currently be constructed and audited as independent. Attempting to do so would violate the live-game integrity requirement.
+
+### Required blockers before any engine-backed POC
+
+1. A game-side factory that creates a complete isolated RunState and CombatState graph with explicit reference remapping for players, creatures, cards, piles, powers, relics, potions, orbs, monsters, move state machines, modifiers, and encounter state.
+2. Instance-scoped CombatManager, RunManager/action executor, history, state tracker, choice context, and hook dispatch. No singleton lookup may resolve to the live game context.
+3. Explicit isolation of mod-provided hook subscribers and event listeners. Either clone them with supported contracts or disable and mark affected mechanics unsupported.
+4. An exact RNG snapshot/restore contract covering run streams, player streams, monster-local streams, and all methods that consume random values.
+5. A headless execution mode for card, potion, damage, death, pile, turn, and enemy actions that does not require live Godot scene nodes, animation waits, VFX, audio, or multiplayer synchronization.
+6. Automated graph-identity checks and before/after fingerprints for all live entities, piles, powers, relics, potions, managers, events, and RNG streams. A branch must be created isolated from the start; restoring the live game after execution is not an acceptable substitute.
+
