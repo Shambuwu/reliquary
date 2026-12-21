@@ -72,16 +72,16 @@ Copy-Item -Recurse -Force $sourceHost $hostRoot
 # Compile Reliquary's replay adapter into the pinned host and register its
 # one-shot lifecycle after the normal production modules. The lifecycle is
 # inert unless a shadow replay request arms it.
-$patchRoot = Join-Path $repoRoot "headless\\spirenet-patches"
+$patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
 $bootstrapSource = Join-Path $patchRoot "ShadowReplayBootstrap.cs"
 $mappingSource = Join-Path $patchRoot "ShadowReplayMapping.cs"
 if (-not (Test-Path $bootstrapSource) -or -not (Test-Path $mappingSource)) {
     throw "Reliquary SpireNet replay adapter sources are missing."
 }
-Copy-Item -Force $bootstrapSource (Join-Path $hostRoot "SpireHost.Driver\\ShadowReplayBootstrap.cs")
-Copy-Item -Force $mappingSource (Join-Path $hostRoot "SpireHost.Search\\ShadowReplayMapping.cs")
+Copy-Item -Force $bootstrapSource (Join-Path $hostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
+Copy-Item -Force $mappingSource (Join-Path $hostRoot "SpireHost.Search\ShadowReplayMapping.cs")
 
-$sessionPath = Join-Path $hostRoot "SpireHost.Driver\\HostSession.cs"
+$sessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
 $sessionSource = Get-Content -Raw -Path $sessionPath
 $moduleRegistration = @"
         foreach (IDriverModule module in options.Modules)
@@ -108,10 +108,10 @@ Set-Content -Path $sessionPath -Value $sessionSource -NoNewline -Encoding utf8
 # Add an explicit exact-replay switch to SpireNet's shadow worker. Normal
 # shadow search keeps fair-play re-randomisation; exact replay skips only that
 # transformation so the restored live RNG and pile order remain untouched.
-$shadowServePath = Join-Path $hostRoot "SpireHost.Search\\ShadowServe.cs"
+$shadowServePath = Join-Path $hostRoot "SpireHost.Search\ShadowServe.cs"
 $shadowServe = Get-Content -Raw -Path $shadowServePath
 $readMacro = 'bool resampleMacro = ReadBool(req, "resample_macro", false);'
-$readExact = $readMacro + "`r`n        bool exactReplay = ReadBool(req, `"exact_replay`", false);"
+$readExact = $readMacro + "`n        bool exactReplay = ReadBool(req, `"exact_replay`", false);"
 if (-not $shadowServe.Contains($readMacro)) {
     throw "SpireNet ShadowServe request parser changed; refusing exact-replay patch."
 }
@@ -137,19 +137,19 @@ $field = '        private readonly bool _resampleMacro;'
 if (-not $shadowServe.Contains($field)) {
     throw "SpireNet ShadowServe driver fields changed; refusing exact-replay patch."
 }
-$shadowServe = $shadowServe.Replace($field, $field + "`r`n        private readonly bool _exactReplay;")
+$shadowServe = $shadowServe.Replace($field, $field + "`n        private readonly bool _exactReplay;")
 
 $ctorParameter = '            bool resampleMacro,'
 if (-not $shadowServe.Contains($ctorParameter)) {
     throw "SpireNet ShadowServe constructor changed; refusing exact-replay patch."
 }
-$shadowServe = $shadowServe.Replace($ctorParameter, $ctorParameter + "`r`n            bool exactReplay,")
+$shadowServe = $shadowServe.Replace($ctorParameter, $ctorParameter + "`n            bool exactReplay,")
 
 $assignment = '            _resampleMacro = resampleMacro;'
 if (-not $shadowServe.Contains($assignment)) {
     throw "SpireNet ShadowServe constructor assignments changed; refusing exact-replay patch."
 }
-$shadowServe = $shadowServe.Replace($assignment, $assignment + "`r`n            _exactReplay = exactReplay;")
+$shadowServe = $shadowServe.Replace($assignment, $assignment + "`n            _exactReplay = exactReplay;")
 
 $resampleBlock = @"
                 bool doMacroResample = _resampleMacro || _mode == "macro";
