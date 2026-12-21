@@ -34,7 +34,13 @@ internal static class ShadowDecisionSnapshot
             LegalAction action = decision.Actions[i];
             Creature? target = action.Target.IsNone ? null : action.Target.Creature;
             CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
-            string fingerprint = Fingerprint(action);
+            string fingerprint = Fingerprint(action, ctx);
+            string? sourceId = card?.Id.Entry;
+            if (sourceId == null && action.Source.Kind == RefKind.PotionSlot &&
+                action.Source.Index >= 0 && action.Source.Index < player.PotionSlots.Count)
+            {
+                sourceId = player.PotionSlots[action.Source.Index]?.Id.Entry;
+            }
             JsonObject item = new JsonObject
             {
                 ["index"] = i,
@@ -42,6 +48,7 @@ internal static class ShadowDecisionSnapshot
                 ["verb"] = action.Verb.ToString(),
                 ["source_kind"] = action.Source.Kind.ToString(),
                 ["source_index"] = action.Source.Index,
+                ["source_id"] = sourceId,
                 ["card_id"] = card?.Id.Entry,
                 ["card_upgrade"] = card?.CurrentUpgradeLevel,
                 ["card_cost"] = card?.EnergyCost.GetResolved(),
@@ -116,7 +123,10 @@ internal static class ShadowDecisionSnapshot
             ["decision_kind"] = decision.Kind.ToString(),
             ["action_count"] = decision.Actions.Count,
             ["actions"] = actions,
-            ["state_signature"] = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16"),
+            // StateSignature captures the complete game state, including hidden RNG.
+            // Append decision context because nested choice frames are not part of RunState.
+            ["state_signature"] = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
+                "|" + decision.Kind + "|" + string.Join(";", decision.Actions.Select(FingerprintForDecision).Select(x => x)),
             ["state"] = new JsonObject
             {
                 ["round_number"] = combat.RoundNumber,
@@ -166,15 +176,33 @@ internal static class ShadowDecisionSnapshot
         return result;
     }
 
-    public static string Fingerprint(LegalAction action)
+    private static string FingerprintForDecision(LegalAction action) =>
+        Fingerprint(action, HostSession.Current?.CurrentEpisode);
+
+    public static string Fingerprint(LegalAction action, RunContext? ctx)
     {
         Creature? target = action.Target.IsNone ? null : action.Target.Creature;
         CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
+        string sourceId = "-";
+        if (card != null)
+        {
+            sourceId = card.Id.Entry;
+        }
+        else if (ctx != null && action.Source.Kind == RefKind.PotionSlot &&
+                 action.Source.Index >= 0 && action.Source.Index < ctx.LocalPlayer.PotionSlots.Count)
+        {
+            sourceId = ctx.LocalPlayer.PotionSlots[action.Source.Index]?.Id.Entry ?? "-";
+        }
+
         string cardPart = card == null
             ? "-"
             : card.Id.Entry + ":" + card.CurrentUpgradeLevel + ":" +
-              (card.Enchantment?.Id.Entry ?? "-") + ":" + (card.Affliction?.Id.Entry ?? "-");
+              (card.Enchantment?.Id.Entry ?? "-") + ":" + (card.Enchantment?.Amount ?? 0) + ":" +
+              (card.Affliction?.Id.Entry ?? "-") + ":" + (card.Affliction?.Amount ?? 0) + ":" +
+              card.EnergyCost.GetResolved() + ":" + card.EnergyCost.CostsX;
         string targetPart = target?.CombatId?.ToString() ?? "-";
-        return action.Verb + "|" + action.Source.Kind + "|" + action.Source.Index + "|" + cardPart + "|" + targetPart;
+        string targetModel = target?.ModelId.Entry ?? "-";
+        return action.Verb + "|" + action.Source.Kind + "|" + action.Source.Index + "|" +
+               sourceId + "|" + cardPart + "|" + targetPart + "|" + targetModel;
     }
 }
