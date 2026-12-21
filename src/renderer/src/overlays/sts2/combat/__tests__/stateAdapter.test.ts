@@ -7,13 +7,21 @@ export function runStateAdapterTests(): void {
   const fixture = createCombatSnapshotFixture();
   const state = adaptCombatSnapshot(fixture);
 
-  // The draw-pile count is observed separately from hidden composition.
+  // Hidden draw identities and their exact CardPile order are retained.
   assert.deepEqual(state.piles.draw.count, { kind: "known", value: 2 });
-  assert.deepEqual(state.piles.draw.knownCards, []);
-  assert.deepEqual(state.piles.draw.unidentifiedCount, { kind: "known", value: 2 });
-  assert.equal(state.piles.draw.compositionComplete, false);
-  assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_A"), false);
-  assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_B"), false);
+  assert.deepEqual(state.piles.draw.knownCards.map((card) => card.cardId), [
+    "HIDDEN_DRAW_CARD_A", "HIDDEN_DRAW_CARD_B"
+  ]);
+  assert.deepEqual(state.piles.draw.unidentifiedCount, { kind: "known", value: 0 });
+  assert.equal(state.piles.draw.compositionComplete, true);
+  assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_A"), true);
+  assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_B"), true);
+  assert.deepEqual(state.piles.play.count, { kind: "known", value: 0 });
+  assert.equal(state.piles.play.compositionComplete, true);
+  assert.deepEqual(state.roundNumber, { kind: "known", value: 1 });
+  assert.deepEqual(state.player.maxEnergy, { kind: "known", value: 3 });
+  assert.deepEqual(state.player.stars, { kind: "known", value: 0 });
+  assert.deepEqual(state.rng, { kind: "unknown", reason: "exact-state-unavailable" });
 
   // Readable empty piles are known-empty, not confused with missing data.
   assert.deepEqual(state.piles.discard.knownCards, []);
@@ -130,8 +138,63 @@ export function runStateAdapterTests(): void {
     });
   }
 
-  assert.deepEqual(state.player.stars, { kind: "unknown", reason: "field-not-observed" });
+
   assert.deepEqual(state.player.potions, { kind: "unknown", reason: "field-not-observed" });
+  // Intent absence, successful empty, and incomplete materialization are distinct.
+  const unknownIntentState = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: {
+      ...fixture.enemies,
+      enemies: [{ ...fixture.enemies.enemies[0], intents: null, intentsComplete: false }]
+    }
+  });
+  if (unknownIntentState.enemies.kind !== "known") throw new Error("Expected enemy list.");
+  assert.deepEqual(unknownIntentState.enemies.value[0].currentIntents, {
+    kind: "unknown", reason: "field-not-observed"
+  });
+
+  const partialIntentState = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: {
+      ...fixture.enemies,
+      enemies: [{ ...fixture.enemies.enemies[0], intentsComplete: false }]
+    }
+  });
+  if (partialIntentState.enemies.kind !== "known") throw new Error("Expected enemy list.");
+  assert.deepEqual(partialIntentState.enemies.value[0].currentIntents, {
+    kind: "unknown", reason: "incomplete-data"
+  });
+
+  const emptyIntentState = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: {
+      ...fixture.enemies,
+      enemies: [{ ...fixture.enemies.enemies[0], intents: [], intentsComplete: true }]
+    }
+  });
+  if (emptyIntentState.enemies.kind !== "known") throw new Error("Expected enemy list.");
+  assert.deepEqual(emptyIntentState.enemies.value[0].currentIntents, { kind: "known", value: [] });
+
+  // Instance identity is independent of pile/index and survives a modeled move.
+  const movedFixture = createCombatSnapshotFixture();
+  const moving = movedFixture.piles.draw[0];
+  movedFixture.piles.draw = [movedFixture.piles.draw[1]];
+  movedFixture.piles.drawCount = 1;
+  movedFixture.piles.hand = [...movedFixture.piles.hand, moving];
+  movedFixture.piles.handCount = 2;
+  const movedState = adaptCombatSnapshot(movedFixture);
+  if (movedState.piles.draw.knownCards.length !== 1) throw new Error("Expected one draw card.");
+  assert.equal(movedState.piles.hand.knownCards[1].instanceId, moving.instanceId);
+
+  // Draw identities are retained even if the materialized list is incomplete.
+  const partialDrawFixture = createCombatSnapshotFixture();
+  partialDrawFixture.piles.draw = [partialDrawFixture.piles.draw[0]];
+  partialDrawFixture.piles.availability!.compositions.draw = false;
+  const partialDrawState = adaptCombatSnapshot(partialDrawFixture);
+  assert.equal(partialDrawState.piles.draw.knownCards.length, 1);
+  assert.equal(partialDrawState.piles.draw.compositionComplete, false);
+  assert.deepEqual(partialDrawState.piles.draw.unidentifiedCount, { kind: "known", value: 1 });
+
 
   const legacyState = adaptCombatSnapshot({
     piles: { draw: [], hand: [], discard: [] },
@@ -155,7 +218,7 @@ export function runStateAdapterTests(): void {
     piles: {
       ...fixture.piles,
       drawCount: null,
-      availability: { ...availability, counts: { ...availability.counts, draw: true } }
+      availability: { ...availability, counts: { ...availability.counts, draw: true }, compositions: { ...availability.compositions, draw: false } }
     },
     enemies: fixture.enemies
   });
