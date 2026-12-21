@@ -574,6 +574,10 @@ export class Sts2ScryProvider {
           discardCount: null,
           exhaustCount: null,
           relics: null,
+          relicInstances: null,
+          relicInstancesComplete: false,
+          potionSlots: null,
+          potionSlotsComplete: false,
           availability: {
             counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
             compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
@@ -1087,6 +1091,10 @@ export class Sts2ScryProvider {
       discardCount: raw.discardCount,
       exhaustCount: raw.exhaustCount,
       relics: raw.relics,
+      relicInstances: raw.relicInstances,
+      relicInstancesComplete: raw.relicInstancesComplete,
+      potionSlots: raw.potionSlots,
+      potionSlotsComplete: raw.potionSlotsComplete,
       availability: raw.availability
     }
   }
