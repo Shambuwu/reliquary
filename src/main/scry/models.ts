@@ -1330,22 +1330,15 @@ export class CombatReplayModel extends ScryObject {
     return this.field('nextHookId') as number
   }
   get RewardIds(): number[] {
-    try {
-      const list = new List<number>(this.field('rewardIds'))
-      const out: number[] = []
-      for (const value of list) {
-        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-          throw new ScryError('replay rewardIds contains an invalid value')
-        }
-        out.push(value)
+    const list = new List<number>(this.field('rewardIds'))
+    const out: number[] = []
+    for (const value of list) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw new ScryError('replay rewardIds contains an invalid value')
       }
-      return out
-    } catch {
-      // Reward id fast-forward exists in some supported game revisions. Missing
-      // optional field is reported as an empty list; the replay version/hash gate
-      // is still checked by the host before execution.
-      return []
+      out.push(value)
     }
+    return out
   }
   get CheckpointStartTime(): number | null {
     try {
