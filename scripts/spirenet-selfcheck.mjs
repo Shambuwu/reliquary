@@ -67,6 +67,8 @@ assert.ok(builder.includes('localization bundle profile'));
 assert.ok(builder.includes('hostGameDir = (Join-Path $hostRoot "game")'));
 assert.ok(builder.includes('dotnetRoot = (Split-Path -Parent $DotnetExe)'));
 assert.ok(bootstrap.includes('Python 3.14.11'));
+assert.ok(bootstrap.includes('https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip'));
+assert.ok(!bootstrap.includes('3.13.17/python-3.14.11'));
 assert.ok(bootstrap.includes('52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'));
 assert.ok(bootstrap.includes('dotnet-install.ps1'));
 
