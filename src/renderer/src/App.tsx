@@ -9,6 +9,7 @@ import {
 import { Shell } from './dashboard/Shell'
 import { Home } from './dashboard/Home'
 import { Settings } from './dashboard/Settings'
+import { SpireNet } from './dashboard/SpireNet'
 import { codexRouteTree } from './codex/routes'
 import { journalRouteTree } from './journal/routes'
 import { Sts2Overlay } from './overlays/sts2/Sts2Overlay'
@@ -75,6 +76,12 @@ const codexRoute = codexRouteTree(shellRoute)
  */
 const journalRoute = journalRouteTree(shellRoute)
 
+const spireNetRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/spirenet',
+  component: SpireNet
+})
+
 const overlayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/overlay/sts2',
@@ -118,7 +125,7 @@ const devRoutes = import.meta.env.DEV
   : []
 
 const routeTree = rootRoute.addChildren([
-  shellRoute.addChildren([indexRoute, settingsRoute, codexRoute, journalRoute]),
+  shellRoute.addChildren([indexRoute, settingsRoute, codexRoute, journalRoute, spireNetRoute]),
   overlayRoute,
   ...devRoutes
 ])
