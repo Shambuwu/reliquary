@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import { readCombatReplay } from './readers';
+import type { GodotContext } from './godot';
+
+class FakeArray<T> {
+  constructor(public values: T[]) {}
+  get length(): number { return this.values.length; }
+  at(index: number): T | undefined { return this.values[index]; }
+}
+
+class FakeObject {
+  constructor(
+    private readonly properties: Record<string, unknown> = {},
+    private readonly fields: Record<string, unknown> = {},
+    private readonly className = 'FakeObject',
+    private readonly address: string = className
+  ) {}
+
+  get(key: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(this.properties, key)) {
+      return this.properties[key];
+    }
+    throw new Error('No such property: ' + key);
+  }
+
+  getFieldValue(key: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(this.fields, key)) {
+      return this.fields[key];
+    }
+    throw new Error('No such field: ' + key);
+  }
+
+  getClassName(): string { return this.className; }
+  getBaseAddress(): string { return this.address; }
+}
+
+class FakeList extends FakeObject {
+  constructor(private values: unknown[], private revision = 1) {
+    super({}, {}, 'System.Collections.Generic.List', 'list');
+  }
+
+  override get(key: string): unknown {
+    if (key === '_size') return this.values.length;
+    if (key === '_version') return this.revision;
+    if (key === '_items') return new FakeArray(this.values);
+    return super.get(key);
+  }
+
+  append(value: unknown): void {
+    this.values.push(value);
+    this.revision++;
+  }
+
+  replace(index: number, value: unknown): void {
+    this.values[index] = value;
+    this.revision++;
+  }
+
+  bumpRevision(): void { this.revision++; }
+}
+
+function modelId(entry: string): FakeObject {
+  return new FakeObject({ Entry: entry }, {}, 'ModelId');
+}
+
+function netCard(index: number): FakeObject {
+  return new FakeObject({ CombatCardIndex: index }, {}, 'NetCombatCard');
+}
+
+function netAction(type: string, fields: Record<string, unknown>): FakeObject {
+  return new FakeObject({}, fields, type);
+}
+
+function gameActionEvent(action: FakeObject): FakeObject {
+  return new FakeObject({}, { eventType: 1, action }, 'CombatReplayEvent');
+}
+
+function hookEvent(hookId: number, gameActionType: number): FakeObject {
+  return new FakeObject({}, {
+    eventType: 2,
+    hookId,
+    gameActionType
+  }, 'CombatReplayEvent');
+}
+
+function resumeEvent(actionId: number): FakeObject {
+  return new FakeObject({}, {
+    eventType: 3,
+    actionId
+  }, 'CombatReplayEvent');
+}
+
+function choiceEvent(choiceId: number, indexes: number[], combatCardIndexes: number[]): FakeObject {
+  return new FakeObject({}, {
+    eventType: 4,
+    choiceId,
+    playerChoiceResult: new FakeObject({}, {
+      type: 5,
+      indexes: new FakeList(indexes),
+      combatCards: new FakeList(combatCardIndexes.map(netCard))
+    }, 'NetPlayerChoiceResult')
+  }, 'CombatReplayEvent');
+}
+
+function makeReplay(address: string, events: FakeList): FakeObject {
+  return new FakeObject({}, {
+    _replay: new FakeObject({}, {
+      version: 'v0.113.1',
+      gitCommit: 'd09d48e5',
+      modelIdHash: 123,
+      serializableRun: new FakeObject({}, {}, 'SerializableRun'),
+      events,
+      checksumData: new FakeList([])
+    }, 'CombatReplay', address)
+  }, 'CombatReplayWriter');
+}
+
+function contextWithReplay(replay: FakeObject | null): GodotContext {
+  const writer = new FakeObject({}, { _replay: replay }, 'CombatReplayWriter');
+  const manager = new FakeObject({ CombatReplayWriter: writer }, {}, 'RunManager');
+  const klass = new FakeObject({ Instance: manager }, {}, 'RunManagerType');
+  return {
+    getClass: () => klass as never
+  } as unknown as GodotContext;
+}
+
+export function runCombatReplayTests(): void {
+  // A complete first delta preserves the exact event ordering and payloads.
+  const play = netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+    modelId: modelId('STRIKE'),
+    card: netCard(17),
+    targetId: 3
+  });
+  const events = new FakeList([
+    gameActionEvent(play),
+    hookEvent(22, 4),
+    resumeEvent(7),
+    choiceEvent(91, [1, 3], [17, 18])
+  ]);
+  const replay = makeReplay('replay-1', events);
+  const first = readCombatReplay(contextWithReplay(replay));
+
+  assert.equal(first.status, 'recording');
+  assert.equal(first.replayReset, true);
+  assert.equal(first.deltaComplete, true);
+  assert.equal(first.eventsFrom, 0);
+  assert.equal(first.eventCount, 4);
+  assert.deepEqual(first.events.map((event) => event.kind), [
+    'game-action', 'hook-action', 'resume-action', 'player-choice'
+  ]);
+  assert.equal(first.events[0].actionType, 'NetPlayCardAction');
+  assert.equal(first.events[0].modelId, 'STRIKE');
+  assert.equal(first.events[0].cardIndex, 17);
+  assert.equal(first.events[0].targetId, 3);
+  assert.equal(first.events[1].hookId, 22);
+  assert.equal(first.events[1].gameActionType, 4);
+  assert.equal(first.events[2].actionId, 7);
+  assert.equal(first.events[3].choiceId, 91);
+  assert.equal(first.events[3].choiceType, 5);
+  assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
+  assert.deepEqual(first.events[3].choiceCombatCardIndexes, [17, 18]);
+  assert.equal(first.checkpointPresent, true);
+  assert.equal(first.modelIdHash, 123);
+
+  // The next poll includes only the newly appended absolute event index.
+  events.append(gameActionEvent(netAction('NetEndPlayerTurnAction', { combatRound: 2 })));
+  const appended = readCombatReplay(contextWithReplay(replay));
+  assert.equal(appended.replayReset, false);
+  assert.equal(appended.deltaComplete, true);
+  assert.equal(appended.eventsFrom, 4);
+  assert.equal(appended.eventCount, 5);
+  assert.equal(appended.events.length, 1);
+  assert.equal(appended.events[0].index, 4);
+  assert.equal(appended.events[0].combatRound, 2);
+
+  // Unknown event kinds block the cursor. Replacing the unreadable entry later
+  // must return it at the same index, rather than silently skipping it.
+  const retryEvents = new FakeList([new FakeObject({}, { eventType: 99 }, 'CombatReplayEvent')]);
+  const retryReplay = makeReplay('replay-retry', retryEvents);
+  const unreadable = readCombatReplay(contextWithReplay(retryReplay));
+  assert.equal(unreadable.deltaComplete, false);
+  assert.equal(unreadable.events.length, 0);
+  retryEvents.replace(0, hookEvent(44, 2));
+  const retried = readCombatReplay(contextWithReplay(retryReplay));
+  assert.equal(retried.replayReset, true);
+  assert.equal(retried.deltaComplete, true);
+  assert.equal(retried.eventsFrom, 0);
+  assert.equal(retried.events[0].hookId, 44);
+
+  // A concurrent list mutation invalidates the entire delta. A stable retry
+  // returns the same event index, proving that no half-read is committed.
+  let mutateDuringRead = true;
+  const mutatingEvent = new FakeObject({}, { eventType: 2, hookId: 55, gameActionType: 3 }, 'CombatReplayEvent');
+  const originalGetField = mutatingEvent.getFieldValue.bind(mutatingEvent);
+  mutatingEvent.getFieldValue = (key: string) => {
+    const value = originalGetField(key);
+    if (key === 'eventType' && mutateDuringRead) {
+      mutateDuringRead = false;
+      unstableEvents.bumpRevision();
+    }
+    return value;
+  };
+  const unstableEvents = new FakeList([mutatingEvent]);
+  const unstableReplay = makeReplay('replay-unstable', unstableEvents);
+  const unstable = readCombatReplay(contextWithReplay(unstableReplay));
+  assert.equal(unstable.deltaComplete, false);
+  assert.equal(unstable.events.length, 0);
+  const stable = readCombatReplay(contextWithReplay(unstableReplay));
+  assert.equal(stable.deltaComplete, true);
+  assert.equal(stable.eventsFrom, 0);
+  assert.equal(stable.events[0].hookId, 55);
+
+  // Replacing the replay object resets the absolute event cursor.
+  const replacementEvents = new FakeList([resumeEvent(99)]);
+  const replacement = makeReplay('replay-2', replacementEvents);
+  const reset = readCombatReplay(contextWithReplay(replacement));
+  assert.equal(reset.replayReset, true);
+  assert.equal(reset.eventsFrom, 0);
+  assert.equal(reset.events[0].actionId, 99);
+
+  // Writer inactive is an explicit reset, not a stale replay.
+  const inactive = readCombatReplay(contextWithReplay(null));
+  assert.equal(inactive.status, 'inactive');
+  assert.equal(inactive.deltaComplete, true);
+  assert.equal(inactive.replayReset, true);
+
+  // Missing private-field access must fail closed rather than inventing an empty replay.
+  const brokenWriter = new FakeObject({}, {}, 'CombatReplayWriter');
+  const brokenManager = new FakeObject({ CombatReplayWriter: brokenWriter }, {}, 'RunManager');
+  const brokenClass = new FakeObject({ Instance: brokenManager }, {}, 'RunManagerType');
+  const unavailable = readCombatReplay({
+    getClass: () => brokenClass as never
+  } as unknown as GodotContext);
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.deltaComplete, false);
+  assert.match(unavailable.diag ?? '', /field/i);
+}
