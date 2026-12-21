@@ -171,7 +171,7 @@ export function runSimulatorTests(): void {
   });
   assert.equal("kind" in unknownIntent && unknownIntent.kind, "unsupported");
 
-  // Multi-enemy ordering in the Scry list is not yet mapped to game action order.
+  // Multi-enemy order follows CombatState.Enemies, the list used by CombatManager.
   if (state.enemies.kind === "known") {
     const twoEnemyState: CombatState = withVerifiedEnemyAttacks({
       ...enemyPhase,
@@ -186,11 +186,13 @@ export function runSimulatorTests(): void {
       );
     }
 
+    if (twoEnemyState.enemies.kind !== "known") throw new Error("Expected known test enemy list.");
+    const orderedEnemies = twoEnemyState.enemies.value;
     const enemyKilledBeforeAction: CombatState = {
       ...twoEnemyState,
       enemies: knownValue([
-        { ...state.enemies.value[0], hp: knownValue(0) },
-        { ...state.enemies.value[0], id: "enemy-2" }
+        { ...orderedEnemies[0], hp: knownValue(0) },
+        orderedEnemies[1]
       ])
     };
     const afterKill = resolveCurrentEnemyTurn(enemyKilledBeforeAction);
