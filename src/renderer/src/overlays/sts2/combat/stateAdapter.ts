@@ -56,8 +56,7 @@ function powerKnowledge(
         duration: power.id === "WEAK_POWER" || power.id === "VULNERABLE_POWER"
           ? knownValue(power.amount)
           : unknownValue("field-not-observed"),
-        // SkipNextDurationTick is internal lifecycle state, not player-visible.
-        // It must come from verified simulated history, never from Scry.
+        // This is read directly from the game's public PowerModel property.
         skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
         durationDecrementHooksVerified: false
       }))
@@ -276,9 +275,8 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
 /**
  * Converts a renderer-facing snapshot into the independent combat model.
  *
- * Draw-pile identities are never copied. For visible piles, partially
- * materialized identities are retained alongside an explicit unknown-slot
- * count rather than being discarded or misrepresented as a complete list.
+ * Ordered internal pile identities are copied as plain data. Partially
+ * materialized identities remain alongside an explicit unknown-slot count.
  */
 export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   const piles = input.piles;
