@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { cloneCombatState } from "../clone";
 import { adaptCombatSnapshot } from "../stateAdapter";
+import { validateCombatPile } from "../model";
 import { createCombatSnapshotFixture } from "./fixtures";
 import type { StateTransition, SearchProblem } from "../search/contracts";
 
@@ -22,16 +23,10 @@ export function runModelTests(): void {
     assert.equal(source.player.powers.value.length, 0);
   }
 
-  assert.equal(copy.piles.hand.composition.kind, "known");
-  assert.equal(source.piles.hand.composition.kind, "known");
-  if (
-    copy.piles.hand.composition.kind === "known" &&
-    source.piles.hand.composition.kind === "known"
-  ) {
-    assert.notStrictEqual(copy.piles.hand.composition.value, source.piles.hand.composition.value);
-    copy.piles.hand.composition.value[0].upgradeLevel = 2;
-    assert.equal(source.piles.hand.composition.value[0].upgradeLevel, 0);
-  }
+  assert.equal(copy.piles.hand.knownCards.length, 1);
+  assert.notStrictEqual(copy.piles.hand.knownCards, source.piles.hand.knownCards);
+  copy.piles.hand.knownCards[0].upgradeLevel = 2;
+  assert.equal(source.piles.hand.knownCards[0].upgradeLevel, 0);
 
   assert.equal(copy.enemies.kind, "known");
   assert.equal(source.enemies.kind, "known");
@@ -49,6 +44,15 @@ export function runModelTests(): void {
       assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
     }
   }
+
+  // The pile equation is enforced for fully known and partially known piles.
+  assert.deepEqual(validateCombatPile(source.piles.hand), []);
+  const inconsistent = {
+    ...source.piles.hand,
+    count: { kind: "known" as const, value: 3 },
+    unidentifiedCount: { kind: "known" as const, value: 0 }
+  };
+  assert.equal(validateCombatPile(inconsistent)[0]?.code, "pile-count-mismatch");
 
   const deterministic: StateTransition<number> = {
     kind: "deterministic",

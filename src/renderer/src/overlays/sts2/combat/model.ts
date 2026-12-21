@@ -2,8 +2,8 @@
  * Search-engine domain model.
  *
  * This module deliberately has no dependency on React, Scry, IPC, or the
- * existing Combat Advisor planner. Information that is not observable by the
- * player is represented explicitly as unknown rather than inferred.
+ * existing Combat Advisor planner. Information not observable by the player
+ * is represented explicitly as unknown rather than inferred.
  */
 
 export type UnknownReason =
@@ -14,7 +14,8 @@ export type UnknownReason =
   | "field-not-observed"
   | "metadata-unavailable"
   | "pile-unavailable"
-  | "incomplete-data";
+  | "incomplete-data"
+  | "inconsistent-data";
 
 export type Knowledge<T> =
   | { kind: "known"; value: T }
@@ -41,8 +42,7 @@ export interface CombatPotion {
 export interface CombatCardInstance {
   /**
    * Snapshot-local identity. It is stable within a single adapted state, not
-   * across game polls. A future adapter can use a game instance identity if one
-   * becomes available and is safe to expose.
+   * across game polls. A future adapter can use a game identity if available.
    */
   instanceId: string;
   cardId: string;
@@ -59,12 +59,68 @@ export interface CombatCardInstance {
 
 export interface CombatPile {
   /**
-   * Card identities are available only for piles the player can inspect.
-   * Draw-pile composition is always unknown to the combat engine.
+   * Identities that were successfully materialized. This can be a strict
+   * subset of the native pile when the reader could not materialize every slot.
    */
-  composition: Knowledge<CombatCardInstance[]>;
-  /** Count can be known even when composition is hidden or unavailable. */
+  knownCards: CombatCardInstance[];
+  /** Number of cards whose identities are not known to the engine. */
+  unidentifiedCount: Knowledge<number>;
+  /** Native total size, independent of successful card materialization. */
   count: Knowledge<number>;
+  /** True only when the reader confirms every card slot was materialized. */
+  compositionComplete: boolean;
+}
+
+export interface PileInvariantIssue {
+  code: string;
+  message: string;
+}
+
+/**
+ * Validates the pile accounting invariant:
+ * total count = known identities + unidentified slots.
+ *
+ * An incomplete pile with an unknown total may also have an unknown number of
+ * unidentified slots. A complete pile must have no unidentified slots.
+ */
+export function validateCombatPile(pile: CombatPile): PileInvariantIssue[] {
+  const issues: PileInvariantIssue[] = [];
+  const knownCount = pile.knownCards.length;
+
+  if (pile.count.kind === "known") {
+    const total = pile.count.value;
+    if (!Number.isInteger(total) || total < 0) {
+      issues.push({ code: "invalid-total-count", message: "Pile total must be a non-negative integer." });
+    } else if (knownCount > total) {
+      issues.push({ code: "known-cards-exceed-total", message: "Known card identities exceed the observed total." });
+    }
+
+    if (pile.unidentifiedCount.kind !== "known") {
+      issues.push({ code: "unidentified-count-required", message: "A known total requires a known unidentified-slot count." });
+    } else if (
+      !Number.isInteger(pile.unidentifiedCount.value) ||
+      pile.unidentifiedCount.value < 0 ||
+      knownCount + pile.unidentifiedCount.value !== total
+    ) {
+      issues.push({ code: "pile-count-mismatch", message: "Known identities plus unidentified slots must equal the total." });
+    }
+  }
+
+  if (pile.unidentifiedCount.kind === "known" &&
+      (!Number.isInteger(pile.unidentifiedCount.value) || pile.unidentifiedCount.value < 0)) {
+    issues.push({ code: "invalid-unidentified-count", message: "Unidentified slots must be a non-negative integer." });
+  }
+
+  if (pile.compositionComplete) {
+    if (pile.unidentifiedCount.kind !== "known" || pile.unidentifiedCount.value !== 0) {
+      issues.push({ code: "complete-pile-has-unknown-slots", message: "A complete pile cannot contain unidentified slots." });
+    }
+    if (pile.count.kind === "known" && pile.count.value !== knownCount) {
+      issues.push({ code: "complete-pile-count-mismatch", message: "A complete pile's total must equal its known identity count." });
+    }
+  }
+
+  return issues;
 }
 
 export interface CombatIntent {
@@ -97,7 +153,7 @@ export interface CombatEnemy {
   currentIntents: Knowledge<CombatIntent[]>;
 }
 
-export type CombatTurnPhase = "player" | "enemy";
+export type CombatTurnPhase = "player" | "enemy" | "awaiting-observation";
 
 export interface CombatState {
   schemaVersion: 1;

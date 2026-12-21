@@ -109,6 +109,42 @@ function cardInstance(
   };
 }
 
+function makePile(
+  observedCount: Knowledge<number>,
+  knownCards: CombatCardInstance[],
+  compositionComplete: boolean
+): CombatPile {
+  let count = observedCount;
+  let complete = compositionComplete;
+
+  // A contradictory native count cannot be used to calculate unidentified
+  // slots. Keep known identities but invalidate the conflicting count.
+  if (count.kind === "known" && count.value < knownCards.length) {
+    count = unknownValue("inconsistent-data");
+    complete = false;
+  }
+
+  // A complete materialized list itself establishes the total when the native
+  // count was unavailable.
+  if (complete && count.kind === "unknown") {
+    count = knownValue(knownCards.length);
+  }
+
+  const unidentifiedCount =
+    count.kind === "known"
+      ? knownValue(count.value - knownCards.length)
+      : complete
+        ? knownValue(0)
+        : unknownValue("count-not-reported");
+
+  return {
+    knownCards,
+    unidentifiedCount,
+    count,
+    compositionComplete: complete && unidentifiedCount.kind === "known" && unidentifiedCount.value === 0
+  };
+}
+
 function visiblePile(
   piles: Sts2PileState | null,
   pileName: VisiblePile,
@@ -116,29 +152,17 @@ function visiblePile(
   cardData: Sts2CardData | null | undefined
 ): CombatPile {
   const count = pileCount(piles, pileName);
-  if (!compositionAvailability(piles, pileName) || !cards) {
-    return {
-      composition: unknownValue(availabilityReason(piles)),
-      count
-    };
-  }
-
-  return {
-    composition: knownValue(
-      cards.map((card, index) => cardInstance(card, pileName, index, cardData))
-    ),
-    count
-  };
+  const knownCards = (cards ?? []).map((card, index) =>
+    cardInstance(card, pileName, index, cardData)
+  );
+  const complete = compositionAvailability(piles, pileName) && cards != null;
+  return makePile(count, knownCards, complete);
 }
 
 function drawPile(piles: Sts2PileState | null): CombatPile {
-  return {
-    // Deliberately do not read or copy piles.draw. Scry can observe card
-    // identities here, but draw-pile composition and ordering are not player
-    // information and must not enter the search engine's state.
-    composition: unknownValue("not-visible-to-player"),
-    count: pileCount(piles, "draw")
-  };
+  // Deliberately do not read or copy piles.draw. Scry can observe draw identities,
+  // but draw-pile composition and ordering are not player information.
+  return makePile(pileCount(piles, "draw"), [], false);
 }
 
 function playerRelics(piles: Sts2PileState | null): Knowledge<string[]> {
@@ -174,9 +198,9 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
 /**
  * Converts a renderer-facing snapshot into the independent combat model.
  *
- * The adapter is fail-closed: pile composition is trusted only when the
- * provider explicitly marks it as completely materialized. Draw-pile
- * identities are never copied, even when present in the input snapshot.
+ * Draw-pile identities are never copied. For visible piles, partially
+ * materialized identities are retained alongside an explicit unknown-slot
+ * count rather than being discarded or misrepresented as a complete list.
  */
 export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
   const piles = input.piles;
@@ -188,7 +212,7 @@ export function adaptCombatSnapshot(input: CombatSnapshotInput): CombatState {
       ? knownValue("player" as const)
       : enemiesState?.currentSide === 2
         ? knownValue("enemy" as const)
-        : unknownValue<"player" | "enemy">("field-not-observed");
+        : unknownValue<"player" | "enemy" | "awaiting-observation">("field-not-observed");
 
   return {
     schemaVersion: 1,

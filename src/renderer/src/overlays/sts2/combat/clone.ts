@@ -29,8 +29,10 @@ function cloneCard(card: CombatCardInstance): CombatCardInstance {
 
 function clonePile(pile: CombatPile): CombatPile {
   return {
-    composition: cloneKnowledge(pile.composition, (cards) => cards.map(cloneCard)),
-    count: cloneKnowledge(pile.count, (count) => count)
+    knownCards: pile.knownCards.map(cloneCard),
+    unidentifiedCount: cloneKnowledge(pile.unidentifiedCount, (value) => value),
+    count: cloneKnowledge(pile.count, (value) => value),
+    compositionComplete: pile.compositionComplete
   };
 }
 

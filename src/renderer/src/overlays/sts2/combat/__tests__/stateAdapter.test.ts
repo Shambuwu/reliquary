@@ -1,39 +1,68 @@
 import assert from "node:assert/strict";
 import { adaptCombatSnapshot } from "../stateAdapter";
+import { validateCombatPile } from "../model";
 import { createCombatSnapshotFixture } from "./fixtures";
 
 export function runStateAdapterTests(): void {
   const fixture = createCombatSnapshotFixture();
   const state = adaptCombatSnapshot(fixture);
 
-  // The draw-pile count is observed separately from its hidden composition.
+  // The draw-pile count is observed separately from hidden composition.
   assert.deepEqual(state.piles.draw.count, { kind: "known", value: 2 });
-  assert.deepEqual(state.piles.draw.composition, {
-    kind: "unknown",
-    reason: "not-visible-to-player"
-  });
+  assert.deepEqual(state.piles.draw.knownCards, []);
+  assert.deepEqual(state.piles.draw.unidentifiedCount, { kind: "known", value: 2 });
+  assert.equal(state.piles.draw.compositionComplete, false);
   assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_A"), false);
   assert.equal(JSON.stringify(state).includes("HIDDEN_DRAW_CARD_B"), false);
 
   // Readable empty piles are known-empty, not confused with missing data.
-  assert.deepEqual(state.piles.discard.composition, { kind: "known", value: [] });
+  assert.deepEqual(state.piles.discard.knownCards, []);
+  assert.deepEqual(state.piles.discard.unidentifiedCount, { kind: "known", value: 0 });
   assert.deepEqual(state.piles.discard.count, { kind: "known", value: 0 });
+  assert.equal(state.piles.discard.compositionComplete, true);
 
-  // An unavailable pile is unknown even if the transport has an empty array.
-  assert.deepEqual(state.piles.exhaust.composition, {
-    kind: "unknown",
-    reason: "pile-unavailable"
-  });
+  // A non-materialized pile preserves the total as unidentified slots.
+  assert.deepEqual(state.piles.exhaust.knownCards, []);
+  assert.deepEqual(state.piles.exhaust.unidentifiedCount, { kind: "known", value: 2 });
   assert.deepEqual(state.piles.exhaust.count, { kind: "known", value: 2 });
+  assert.equal(state.piles.exhaust.compositionComplete, false);
 
-  // Hand composition is known only because the provider explicitly marked it readable.
-  assert.equal(state.piles.hand.composition.kind, "known");
-  if (state.piles.hand.composition.kind === "known") {
-    assert.equal(state.piles.hand.composition.value[0].cardId, "STRIKE");
-  }
+  // Hand identities remain available even if a future read materializes only
+  // some entries. The unknown slot count is derived from the native total.
+  assert.equal(state.piles.hand.knownCards.length, 1);
+  assert.equal(state.piles.hand.knownCards[0].cardId, "STRIKE");
+  assert.deepEqual(state.piles.hand.unidentifiedCount, { kind: "known", value: 0 });
+  assert.equal(state.piles.hand.compositionComplete, true);
+  assert.deepEqual(validateCombatPile(state.piles.hand), []);
 
-  // A filtered powers list is retained for legacy UI consumers but marked unknown
-  // to the new engine when the reader reports an incomplete collection.
+  const partialFixture = createCombatSnapshotFixture();
+  partialFixture.piles.hand = [
+    partialFixture.piles.hand[0]
+  ];
+  partialFixture.piles.handCount = 3;
+  partialFixture.piles.availability!.compositions.hand = false;
+  const partial = adaptCombatSnapshot(partialFixture);
+  assert.equal(partial.piles.hand.knownCards.length, 1);
+  assert.deepEqual(partial.piles.hand.count, { kind: "known", value: 3 });
+  assert.deepEqual(partial.piles.hand.unidentifiedCount, { kind: "known", value: 2 });
+  assert.equal(partial.piles.hand.compositionComplete, false);
+  assert.deepEqual(validateCombatPile(partial.piles.hand), []);
+
+  // A complete list establishes its total even if the native count is absent.
+  const inferredCountFixture = createCombatSnapshotFixture();
+  inferredCountFixture.piles.handCount = null;
+  const inferredCount = adaptCombatSnapshot(inferredCountFixture);
+  assert.deepEqual(inferredCount.piles.hand.count, { kind: "known", value: 1 });
+  assert.deepEqual(inferredCount.piles.hand.unidentifiedCount, { kind: "known", value: 0 });
+
+  // Contradictory native counts are not propagated as known totals.
+  const inconsistentFixture = createCombatSnapshotFixture();
+  inconsistentFixture.piles.handCount = 0;
+  const inconsistent = adaptCombatSnapshot(inconsistentFixture);
+  assert.deepEqual(inconsistent.piles.hand.count, { kind: "unknown", reason: "inconsistent-data" });
+  assert.deepEqual(inconsistent.piles.hand.unidentifiedCount, { kind: "unknown", reason: "count-not-reported" });
+
+  // Filtered powers remain unknown to the isolated engine.
   const partialPowers = adaptCombatSnapshot({
     piles: fixture.piles,
     enemies: {
@@ -62,63 +91,40 @@ export function runStateAdapterTests(): void {
     });
   }
 
-  // No current Scry fields exist for Stars or potions. They remain unknown.
-  assert.deepEqual(state.player.stars, {
-    kind: "unknown",
-    reason: "field-not-observed"
-  });
-  assert.deepEqual(state.player.potions, {
-    kind: "unknown",
-    reason: "field-not-observed"
-  });
+  assert.deepEqual(state.player.stars, { kind: "unknown", reason: "field-not-observed" });
+  assert.deepEqual(state.player.potions, { kind: "unknown", reason: "field-not-observed" });
 
-  // Missing availability metadata fails closed instead of treating arrays as verified.
   const legacyState = adaptCombatSnapshot({
     piles: { draw: [], hand: [], discard: [] },
     enemies: fixture.enemies,
     cardData: fixture.cardData
   });
-  assert.deepEqual(legacyState.piles.hand.composition, {
+  assert.equal(legacyState.piles.hand.count.kind, "unknown");
+  assert.equal(legacyState.piles.hand.compositionComplete, false);
+  assert.deepEqual(legacyState.piles.hand.unidentifiedCount, {
     kind: "unknown",
-    reason: "availability-not-reported"
-  });
-  assert.deepEqual(legacyState.piles.draw.count, {
-    kind: "unknown",
-    reason: "availability-not-reported"
+    reason: "count-not-reported"
   });
 
-  // A missing snapshot is different from a known-empty set of piles.
-  const missingState = adaptCombatSnapshot({
-    piles: null,
-    enemies: null
-  });
-  assert.deepEqual(missingState.piles.hand.composition, {
-    kind: "unknown",
-    reason: "snapshot-unavailable"
-  });
-  assert.deepEqual(missingState.enemies, {
-    kind: "unknown",
-    reason: "snapshot-unavailable"
-  });
+  const missingState = adaptCombatSnapshot({ piles: null, enemies: null });
+  assert.deepEqual(missingState.piles.hand.knownCards, []);
+  assert.deepEqual(missingState.enemies, { kind: "unknown", reason: "snapshot-unavailable" });
 
-  // Count may be unavailable even while the pile itself is readable.
   const availability = fixture.piles.availability;
   if (!availability) throw new Error("Fixture must include pile availability.");
   const countUnavailable = adaptCombatSnapshot({
     piles: {
       ...fixture.piles,
       drawCount: null,
-      availability: {
-        ...availability,
-        counts: {
-          ...availability.counts,
-          draw: true
-        }
-      }
+      availability: { ...availability, counts: { ...availability.counts, draw: true } }
     },
     enemies: fixture.enemies
   });
   assert.deepEqual(countUnavailable.piles.draw.count, {
+    kind: "unknown",
+    reason: "count-not-reported"
+  });
+  assert.deepEqual(countUnavailable.piles.draw.unidentifiedCount, {
     kind: "unknown",
     reason: "count-not-reported"
   });
