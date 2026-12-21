@@ -86,6 +86,7 @@ $requiredSnapshotFields = @(
     '["skip_next_duration_tick"] = power.SkipNextDurationTick',
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
     '["default_cost"] = card.EnergyCost.Canonical',
+    '["current_cost"] = card.EnergyCost.GetResolved()'
     '["next_move_id"] = enemy.Monster?.NextMove?.StateId'
 )
 foreach ($needle in $requiredSnapshotFields) {
@@ -99,6 +100,7 @@ $matcher = Get-Content -Raw -Path $matcherPath
 foreach ($needle in @(
     'CheckBool(item, "skip_next_duration_tick"',
     'CheckInt(item, "enchantment_status"',
+    'CheckInt(item, "current_cost"',
     'CheckInt(item, "default_cost"'
     'enemy.Monster?.NextMove?.StateId'
 )) {
