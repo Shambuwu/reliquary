@@ -94,6 +94,13 @@ if (-not $runDriver.Contains('rm.CleanUp(graceful: false);') -or
     throw "SpireNet v0.115.0 host teardown must bypass UI-dependent graceful abandonment."
 }
 
+$obsEncoder115 = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Obs\Encoding\ObsEncoder.cs")
+if (-not $obsEncoder115.Contains('SpireHost.Boot.GameAssemblies.Sts2Sha256') -or
+    -not $obsEncoder115.Contains('Options.ExactGameCalls = true;') -or
+    -not $obsEncoder115.Contains('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0')) {
+    throw "SpireNet v0.115.0 observation encoder must use direct game-hook calls for the pinned game binary."
+}
+
 $replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
 if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
     -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
