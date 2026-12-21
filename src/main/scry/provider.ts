@@ -597,6 +597,7 @@ export class Sts2ScryProvider {
           enemies: raw.enemies.map((enemy) => ({
             id: enemy.id,
             modelId: enemy.modelId,
+            nextMoveId: enemy.nextMoveId,
             name: enemy.name,
             currentHp: enemy.currentHp,
             maxHp: enemy.maxHp,
