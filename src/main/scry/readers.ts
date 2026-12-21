@@ -1040,21 +1040,35 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
 
     const decoded: RawCombatReplayEvent[] = []
     let readComplete = true
+    let readDiagnostic: string | null = null
     for (let index = eventsFrom; index < batchEnd; index++) {
       try {
         const event = events.at(index)
         if (!event) {
           readComplete = false
+          readDiagnostic = `replay event ${index} is missing from the event list`
           break
         }
         const item = replayEvent(event, index)
         if (!item.complete) {
+          const eventType = safeReplay(() => event.EventType, null)
+          const actionType = eventType === 1
+            ? safeReplay(() => event.Action?.className.split('.').pop() ?? null, null)
+            : null
+          const modelType = safeReplay(() => event.className, null)
+          const details = [
+            `type=${eventType === null ? 'unreadable' : eventType}`,
+            modelType ? `model=${modelType.split('.').pop()}` : null,
+            actionType ? `action=${actionType}` : null
+          ].filter((value): value is string => value !== null)
           readComplete = false
+          readDiagnostic = `replay event ${index} (${details.join(', ')}) is incomplete or unsupported`
           break
         }
         decoded.push(item)
-      } catch {
+      } catch (error) {
         readComplete = false
+        readDiagnostic = `replay event ${index} threw while reading: ${error instanceof Error ? error.message : String(error)}`
         break
       }
     }
@@ -1077,7 +1091,7 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
       deltaComplete,
       replayReset,
       checksumCount: safeReplay(() => replay.ChecksumCount, 0),
-      diag: stable ? (readComplete ? null : 'one or more replay events were not readable') : 'replay event list changed during read'
+      diag: stable ? (readComplete ? null : readDiagnostic ?? 'one or more replay events were not readable') : 'replay event list changed during read'
     }
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : String(error))
