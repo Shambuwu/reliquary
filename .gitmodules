@@ -1,0 +1,3 @@
+[submodule "vendor/SpireNet"]
+	path = vendor/SpireNet
+	url = https://github.com/YuuLuo/spirenet.git
