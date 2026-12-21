@@ -88,6 +88,15 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     effects: [{ type: 'damage', amount: 4, upgradeAmount: 2, target: 'selectedEnemy' }],
     limitations: ['Fan of Knives can change Shiv targeting to all enemies; this conditional target mode is not modeled.']
   },
+  ACROBATICS: {
+    cardId: 'ACROBATICS',
+    supported: true,
+    effects: [
+      { type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' },
+      { type: 'discard', amount: 1, target: 'player' }
+    ],
+    limitations: ['The card selected for discard is not modeled; card-specific discard triggers or costs are omitted.']
+  },
   ANGER: {
     cardId: 'ANGER',
     supported: true,
@@ -304,8 +313,11 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   PREPARED: {
     cardId: 'PREPARED',
     supported: true,
-    effects: [{ type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' }],
-    limitations: ['Requires discarding the same number of cards after drawing; the selected discard and its side effects are not simulated.']
+    effects: [
+      { type: 'draw', amount: 1, upgradeAmount: 1, target: 'player' },
+      { type: 'discard', amount: 1, upgradeAmount: 1, target: 'player' }
+    ],
+    limitations: ['The specific card selected for discard and its card-specific discard triggers are not simulated.']
   },
   RAGE: {
     cardId: 'RAGE',
