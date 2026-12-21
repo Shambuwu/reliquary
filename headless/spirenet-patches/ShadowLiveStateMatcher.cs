@@ -75,7 +75,7 @@ internal static class ShadowLiveStateMatcher
                 Creature enemy = actualEnemies[i];
                 string prefix = "enemies[" + i + "]";
                 CheckString(item, "model_id", enemy.ModelId.Entry, prefix + ".model_id", mismatches, ref compared);
-                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.StateId, prefix + ".next_move_id", mismatches, ref compared);
+                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.Id.Entry, prefix + ".next_move_id", mismatches, ref compared);
                 CheckInt(item, "current_hp", enemy.CurrentHp, prefix + ".current_hp", mismatches, ref compared);
                 CheckInt(item, "max_hp", enemy.MaxHp, prefix + ".max_hp", mismatches, ref compared);
                 CheckInt(item, "block", enemy.Block, prefix + ".block", mismatches, ref compared);
@@ -175,6 +175,14 @@ internal static class ShadowLiveStateMatcher
         }
     }
 
+    private static int ReadRelicStackCount(RelicModel relic)
+    {
+        object? value = relic.GetType().GetProperty("StackCount")?.GetValue(relic);
+        if (value is int count) return count;
+        if (value is IConvertible) return Convert.ToInt32(value);
+        return -1;
+    }
+
     private static void CompareRelics(
         JsonNode? node,
         IReadOnlyList<RelicModel> actual,
@@ -199,7 +207,7 @@ internal static class ShadowLiveStateMatcher
             RelicModel relic = actual[i];
             CheckString(item, "id", relic.Id.Entry, "relics[" + i + "].id", mismatches, ref compared);
             CheckInt(item, "status", (int)relic.Status, "relics[" + i + "].status", mismatches, ref compared);
-            CheckInt(item, "stack_count", relic.StackCount, "relics[" + i + "].stack_count", mismatches, ref compared);
+            CheckInt(item, "stack_count", ReadRelicStackCount(relic), "relics[" + i + "].stack_count", mismatches, ref compared);
             CheckBool(item, "is_wax", relic.IsWax, "relics[" + i + "].is_wax", mismatches, ref compared);
             CheckBool(item, "is_melted", relic.IsMelted, "relics[" + i + "].is_melted", mismatches, ref compared);
         }
