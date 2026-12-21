@@ -417,7 +417,7 @@ The reader changes in this phase are pinned to the same community decompile insp
 
 The SpireNet v1.1 host source now has separate exact-source adapters for the two game branches:
 
-- **Public / stable:** STS2 v0.111.1, commit \`cc1f9462\`, Windows x64 \`sts2.dll\` SHA-256 \`3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5\`. This build predates The Fool, so its adapter replaces the Fool-specific melody HUD calculation with zero melody bits.
+- **Public / stable:** STS2 v0.111.1, commit \`cc1f9462\`, Windows x64 \`sts2.dll\` SHA-256 \`3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5\`. This build predates The Fool, Dread, and Blitz. Its adapter removes the Fool melody/pronoun reads and replaces Dread/Blitz-specific branches with the stable Standard-mode behavior.
 - **Public-beta:** STS2 v0.115.0, commit \`5b7e59a8\`, Windows x64 \`sts2.dll\` SHA-256 \`395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0\`. Its adapter replaces the removed \`MelodyCmd.PlayedThisTurn\` calls with \`MelodyCmd.Walk(player, null).Held\`.
 
 The build script selects the adapter from the installed \`release_info.json\`, then verifies the exact commit and DLL SHA-256 before building. Unknown versions and mismatched binaries remain fail-closed. The host assembly guard, the host replay preflight, Reliquary's typed-replay request, and the main-process replay gate all use the same selected version/commit pair.
