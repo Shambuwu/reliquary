@@ -65,12 +65,18 @@ export function runModelTests(): void {
       source.enemies.value[0].currentIntents.kind === "known"
     ) {
       copy.enemies.value[0].currentIntents.value[0].valueLabel = "1";
-      copy.enemies.value[0].currentIntents.value[0].attack = {
-        kind: "known", value: { damagePerHit: 4, hitCount: 2 }
-      };
-      assert.deepEqual(source.enemies.value[0].currentIntents.value[0].attack, {
-        kind: "unknown", reason: "field-not-observed"
-      });
+      const copiedAttack = copy.enemies.value[0].currentIntents.value[0].attack;
+      const sourceAttack = source.enemies.value[0].currentIntents.value[0].attack;
+      assert.equal(copiedAttack.kind, "known");
+      assert.equal(sourceAttack.kind, "known");
+      if (copiedAttack.kind === "known" && sourceAttack.kind === "known") {
+        assert.notStrictEqual(copiedAttack.value, sourceAttack.value);
+        assert.notStrictEqual(copiedAttack.value.damagePerHit, sourceAttack.value.damagePerHit);
+        copiedAttack.value.damagePerHit = { kind: "known", value: 4 };
+        assert.deepEqual(sourceAttack.value.damagePerHit, {
+          kind: "unknown", reason: "field-not-observed"
+        });
+      }
       assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
     }
   }
