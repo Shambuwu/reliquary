@@ -30,7 +30,8 @@ try {
   const test = join(repo, 'src/main/scry/replay.test.ts').replace(/\\/g, '/');
   await writeFile(
     entry,
-    'export { runCombatReplayTests } from ' + JSON.stringify(test) + '\n',
+    'export { runCombatReplayTests } from ' + JSON.stringify(test) + '\n' +
+    'export { runCurrentRunSaveReaderTests } from ' + JSON.stringify(join(repo, 'src/main/scry/currentRunSaveReader.test.ts').replace(/\\/g, '/')) + '\n',
     'utf8'
   );
   await build({
@@ -45,7 +46,8 @@ try {
 
   const tests = await import(pathToFileURL(outFile).href);
   tests.runCombatReplayTests();
-  console.log('1 Scry combat replay self-check group passed.');
+  await tests.runCurrentRunSaveReaderTests();
+  console.log('2 Scry combat replay and live-save self-check groups passed.');
 } catch (error) {
   console.error(error && error.stack ? error.stack : error);
   process.exitCode = 1;
