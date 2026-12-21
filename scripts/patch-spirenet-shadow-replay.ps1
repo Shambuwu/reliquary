@@ -211,6 +211,19 @@ $assignAfter = @'
 '@
 $shadow = Replace-ExactOnce $shadow $assignBefore $assignAfter "shadow driver event constructor assignment"
 
+# ShadowServe's own self-test constructs the driver directly. Keep that legacy
+# integer-index test on the old path by supplying null typed-replay inputs and
+# disabling exact mode explicitly.
+$selfTestCallBefore = @'
+                shadowEnc, dummyIn, dummyOut, 99, s.actions, s.obsHash, s.kind, s.nActions,
+                resampleSeed: 1234567UL, resampleMacro: false, forcedAction: 0, mode: "verify_only",
+'@
+$selfTestCallAfter = @'
+                shadowEnc, dummyIn, dummyOut, 99, s.actions, null, null, s.obsHash, s.kind, s.nActions,
+                resampleSeed: 1234567UL, resampleMacro: false, exactReplay: false, forcedAction: 0, mode: "verify_only",
+'@
+$shadow = Replace-ExactOnce $shadow $selfTestCallBefore $selfTestCallAfter "ShadowServe self-test constructor compatibility"
+
 # Arm the replay header before RunEpisode. RunDriver consumes it from
 # OnRunSetUp after SetUpSavedSingleplayer and before Launch. Always clear it
 # afterwards, including aborts, to prevent cross-request state leakage.
