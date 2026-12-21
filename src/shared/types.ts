@@ -141,6 +141,8 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
   poisonDamagePerStack?: number
   /** Block gained each time the player plays a card, e.g. Afterimage. */
   blockPerCardPlayed?: number
+  /** Block gained after each Attack card is played, e.g. Rage. */
+  blockPerAttackCard?: number
 }
 
 /** Combat resources read from the player's live combat state. */
