@@ -140,6 +140,27 @@ export function runStateAdapterTests(): void {
 
 
   assert.deepEqual(state.player.potions, { kind: "unknown", reason: "field-not-observed" });
+  // Relic identity may be known while mutable instance fields remain unknown.
+  assert.equal(state.player.relics.kind, "known");
+  if (state.player.relics.kind === "known") {
+    assert.equal(state.player.relics.value[0].id, "BURNING_BLOOD");
+    assert.deepEqual(state.player.relics.value[0].status, { kind: "unknown", reason: "field-not-observed" });
+  }
+
+  const potionPartial = adaptCombatSnapshot({
+    piles: {
+      ...fixture.piles,
+      potionSlots: [{ id: "FIRE_POTION", readable: true }, { id: null, readable: false }],
+      potionSlotsComplete: false
+    },
+    enemies: fixture.enemies
+  });
+  assert.equal(potionPartial.player.potions.kind, "incomplete");
+  if (potionPartial.player.potions.kind === "incomplete") {
+    assert.deepEqual(potionPartial.player.potions.known[0].potionId, { kind: "known", value: "FIRE_POTION" });
+    assert.deepEqual(potionPartial.player.potions.known[1].potionId, { kind: "unknown", reason: "field-not-observed" });
+  }
+
   // Intent absence, successful empty, and incomplete materialization are distinct.
   const unknownIntentState = adaptCombatSnapshot({
     piles: fixture.piles,
@@ -161,9 +182,10 @@ export function runStateAdapterTests(): void {
     }
   });
   if (partialIntentState.enemies.kind !== "known") throw new Error("Expected enemy list.");
-  assert.deepEqual(partialIntentState.enemies.value[0].currentIntents, {
-    kind: "unknown", reason: "incomplete-data"
-  });
+  assert.equal(partialIntentState.enemies.value[0].currentIntents.kind, "incomplete");
+  if (partialIntentState.enemies.value[0].currentIntents.kind === "incomplete") {
+    assert.equal(partialIntentState.enemies.value[0].currentIntents.known.length, 1);
+  }
 
   const emptyIntentState = adaptCombatSnapshot({
     piles: fixture.piles,
