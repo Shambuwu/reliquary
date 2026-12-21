@@ -176,11 +176,11 @@ function rawCard(inst: Inst): RawCard {
 }
 
 const INTENTS = [
-  [{ type: 'SingleAttackIntent', valueLabel: '12', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false }],
-  [{ type: 'MultiAttackIntent', valueLabel: '6x3', hitCount: 3, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false }],
+  [{ type: 'SingleAttackIntent', valueLabel: '12', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }],
+  [{ type: 'MultiAttackIntent', valueLabel: '6x3', hitCount: 3, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }],
   [
-    { type: 'SingleAttackIntent', valueLabel: '20', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false },
-    { type: 'DefendIntent', valueLabel: '', hitCount: null, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false }
+    { type: 'SingleAttackIntent', valueLabel: '20', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const },
+    { type: 'DefendIntent', valueLabel: '', hitCount: null, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }
   ]
 ]
 
