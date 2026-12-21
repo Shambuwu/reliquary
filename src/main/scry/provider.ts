@@ -18,6 +18,7 @@ import {
   type UntappedPayload
 } from './cardData'
 import { GamePack } from './gamePack'
+import { CombatReplayAccumulator } from './combatReplayAccumulator'
 // Types only: the reads themselves now happen in the forked reader process.
 import type {
   RawCard,
@@ -32,6 +33,7 @@ import type {
   Sts2Card,
   Sts2CardData,
   Sts2CardInfo,
+  Sts2CombatReplayState,
   Sts2EnemiesState,
   Sts2LayoutState,
   Sts2NGameState,
@@ -129,6 +131,8 @@ export interface ScryProviderCallbacks {
 
 export class Sts2ScryProvider {
   private reader: ReaderHost
+  private replayAccumulator = new CombatReplayAccumulator()
+  private replayStatePublished = false
   private readerPid: number | null = null
   private connectError: string | null = null
   private moduleLoaded = false
@@ -355,6 +359,7 @@ export class Sts2ScryProvider {
 
       case 'snapshot':
         this.errorStreak = 0
+        if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay)
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a
@@ -415,6 +420,21 @@ export class Sts2ScryProvider {
         break
 
       case 'processGone':
+        this.publishCombatReplay({
+          status: 'inactive',
+          replayToken: null,
+          version: null,
+          gitCommit: null,
+          modelIdHash: null,
+          checkpointPresent: false,
+          eventCount: 0,
+          eventsFrom: 0,
+          events: [],
+          deltaComplete: true,
+          replayReset: true,
+          checksumCount: 0,
+          diag: null
+        })
         this.handleProcessGone()
         break
 
@@ -446,6 +466,13 @@ export class Sts2ScryProvider {
         console.log(`[reader] ready (pid ${msg.pid})`)
         break
     }
+  }
+
+  private publishCombatReplay(delta: import('./readers').RawCombatReplay): void {
+    const update = this.replayAccumulator.apply(delta)
+    if (!update.changed && this.replayStatePublished) return
+    this.replayStatePublished = true
+    this.cb.emit({ key: 'sts2.combatReplay', value: update.state })
   }
 
   private handleProcessGone(): void {
