@@ -26,6 +26,7 @@ function cloneObservation<T>(source: Observation<T>, cloneValue: (value: T) => T
 function cloneCard(card: CombatCardInstance): CombatCardInstance {
   return {
     ...card,
+    instanceId: cloneKnowledge(card.instanceId, (value) => value),
     currentCost: cloneKnowledge(card.currentCost, (value) => value),
     localCost: cloneKnowledge(card.localCost, (value) => value),
     defaultCost: cloneKnowledge(card.defaultCost, (value) => value),
