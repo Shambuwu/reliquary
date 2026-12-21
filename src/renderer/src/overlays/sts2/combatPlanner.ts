@@ -14,6 +14,7 @@ export type CombatEffect =
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'loseHp'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
+  | { type: 'drawToHandSize'; handSize: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; target: 'selectedEnemy' | 'allEnemies' | 'player' }
@@ -40,7 +41,9 @@ export interface CombatPowerRule {
   blockBonusPerStack?: number
   poisonDamagePerStack?: number
   blockPerCardPlayed?: number
-  blockPerAttackCard?: number}
+  blockPerAttackCard?: number
+  preventsDraw?: boolean
+}
 
 export interface CombatPlanInput {
   hand: Sts2Card[]
@@ -107,6 +110,7 @@ interface SimNode {
   cardDamageBonuses: Record<string, number>
   cardsDrawn: number
   drawPileRemaining: number
+  handSize: number
 }
 
 interface CandidateCard {
@@ -225,7 +229,8 @@ export function planCombat(
     blockGained: 0,
     cardDamageBonuses: {},
     cardsDrawn: 0,
-    drawPileRemaining: Math.max(0, Math.floor(input.drawPileCount ?? 0))
+    drawPileRemaining: Math.max(0, Math.floor(input.drawPileCount ?? 0)),
+    handSize: input.hand.length
   }
 
   let best = initial
@@ -352,7 +357,8 @@ function resolvePowers(
       blockBonusPerStack: rule?.blockBonusPerStack,
       poisonDamagePerStack: rule?.poisonDamagePerStack,
       blockPerCardPlayed: rule?.blockPerCardPlayed,
-      blockPerAttackCard: rule?.blockPerAttackCard
+      blockPerAttackCard: rule?.blockPerAttackCard,
+      preventsDraw: rule?.preventsDraw
     }
   })
 }
@@ -361,6 +367,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
   const next = cloneNode(node)
   next.player.energy -= energySpent
   next.used.push(candidate.index)
+  next.handSize = Math.max(0, next.handSize - 1)
 
   const descriptionParts: string[] = []
   for (const effect of candidate.rule.effects) {
@@ -399,13 +406,27 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       if (amount > 0) descriptionParts.push('lose ' + amount + ' HP')
     } else if (effect.type === 'draw') {
       const requested = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
-      const amount = Math.min(requested, next.drawPileRemaining)
+      const drawBlocked = [...next.player.statuses, ...next.player.powers].some((power) => power.preventsDraw && power.amount > 0)
+      const amount = drawBlocked ? 0 : Math.min(requested, next.drawPileRemaining)
       next.cardsDrawn += amount
       next.drawPileRemaining -= amount
+      next.handSize += amount
       if (amount > 0) descriptionParts.push('draw ' + amount + (amount === 1 ? ' card' : ' cards'))
+    } else if (effect.type === 'drawToHandSize') {
+      const drawBlocked = [...next.player.statuses, ...next.player.powers].some((power) => power.preventsDraw && power.amount > 0)
+      const targetSize = Math.max(0, Math.floor(effect.handSize + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
+      const requested = Math.max(0, targetSize - next.handSize)
+      const amount = drawBlocked ? 0 : Math.min(requested, next.drawPileRemaining)
+      next.cardsDrawn += amount
+      next.drawPileRemaining -= amount
+      next.handSize += amount
+      if (amount > 0) descriptionParts.push('draw ' + amount + ' to reach a ' + targetSize + '-card hand')
     } else if (effect.type === 'createCard') {
       const amount = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
-      if (amount > 0) descriptionParts.push('create ' + amount + ' ' + effect.cardId.replace(/_/g, ' '))
+      if (amount > 0) {
+        next.handSize += amount
+        descriptionParts.push('create ' + amount + ' ' + effect.cardId.replace(/_/g, ' '))
+      }
     } else if (effect.type === 'increaseCardDamage') {
       const amount = effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
       next.cardDamageBonuses[effect.cardId] = (next.cardDamageBonuses[effect.cardId] ?? 0) + amount
@@ -787,7 +808,8 @@ function cloneNode(node: SimNode): SimNode {
     blockGained: node.blockGained,
     cardDamageBonuses: { ...node.cardDamageBonuses },
     cardsDrawn: node.cardsDrawn,
-    drawPileRemaining: node.drawPileRemaining
+    drawPileRemaining: node.drawPileRemaining,
+    handSize: node.handSize
   }
 }
 
@@ -799,6 +821,7 @@ function stateSignature(node: SimNode): string {
     node.player.block.toFixed(2),
     String(node.cardsDrawn),
     String(node.drawPileRemaining),
+    String(node.handSize),
     Object.entries(node.cardDamageBonuses).sort(([a],[b]) => a.localeCompare(b)).map(([id, amount]) => id + ':' + amount).join(','),
     node.player.statuses.map((status) => status.id + ':' + status.amount).join(','),
     node.player.powers.map((power) => power.id + ':' + power.amount).join(','),
