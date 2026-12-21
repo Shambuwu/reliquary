@@ -32,6 +32,10 @@ export function unknownValue<T>(reason: UnknownReason): Knowledge<T> {
 export interface CombatPower {
   id: string;
   amount: number;
+  /** Duration is not implied by amount. Current live observation is unknown. */
+  duration: Knowledge<number>;
+  /** Some powers skip a duration tick; current live observation is unknown. */
+  skipNextDurationTick: Knowledge<boolean>;
 }
 
 export interface CombatPotion {
@@ -123,9 +127,18 @@ export function validateCombatPile(pile: CombatPile): PileInvariantIssue[] {
   return issues;
 }
 
+export interface CombatAttackIntent {
+  damagePerHit: number;
+  hitCount: number;
+}
+
 export interface CombatIntent {
+  /** Fully qualified runtime intent model class. */
   type: string;
+  /** Rendered value label retained for diagnostics. */
   valueLabel: string;
+  /** Unknown until the reader can supply verified per-hit values. */
+  attack: Knowledge<CombatAttackIntent>;
 }
 
 export interface CombatPlayer {

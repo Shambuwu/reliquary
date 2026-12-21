@@ -133,3 +133,27 @@ Before enabling live recommendations by default:
 3. Model stars, draw effects, exhaust, generated cards, relic triggers and conditional effects.
 4. Add alternative route objectives such as safest play versus maximum damage.
 5. Add combat fixtures and regression cases from observed game states.
+
+
+## Phase 2 state-model foundations
+
+Power amount is not a duration. The model now carries duration and
+`skipNextDurationTick` separately, but the live adapter marks both unknown
+because the current reader observes power IDs and amounts only. The game source
+shows that Weak and Vulnerable tick duration on the Enemy side in
+`AfterTurnEnd`; other powers may use different side/owner rules. No lifecycle
+tick or expiration is simulated in this increment.
+
+The game source distinguishes per-hit damage from total damage. A
+`SingleAttackIntent` reports its one modified hit; a `MultiAttackIntent`
+reports modified damage per hit and a repeat count. The current reader
+transports only the intent model class and rendered label, not these structured
+values. The new state model retains both raw fields and marks structured hit
+data unknown. It must not infer damage from ambiguous/localized labels or
+apply player damage modifiers a second time.
+
+Player turn end has two phases before the side switch. Enemy turns execute in
+enemy-list order, with combat-end checks after each enemy. These source facts
+constrain the later enemy-turn simulator; no enemy-turn transition is added in
+this increment. Unknown card identities remain unidentified slots and are not
+playable actions.

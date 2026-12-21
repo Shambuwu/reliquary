@@ -19,7 +19,11 @@ export function runModelTests(): void {
   assert.equal(source.player.powers.kind, "known");
   if (copy.player.powers.kind === "known" && source.player.powers.kind === "known") {
     assert.notStrictEqual(copy.player.powers.value, source.player.powers.value);
-    copy.player.powers.value.push({ id: "TEST_POWER", amount: 1 });
+    copy.player.powers.value.push({
+      id: "TEST_POWER", amount: 1,
+      duration: { kind: "unknown", reason: "field-not-observed" },
+      skipNextDurationTick: { kind: "unknown", reason: "field-not-observed" }
+    });
     assert.equal(source.player.powers.value.length, 0);
   }
 
@@ -41,6 +45,12 @@ export function runModelTests(): void {
       source.enemies.value[0].currentIntents.kind === "known"
     ) {
       copy.enemies.value[0].currentIntents.value[0].valueLabel = "1";
+      copy.enemies.value[0].currentIntents.value[0].attack = {
+        kind: "known", value: { damagePerHit: 4, hitCount: 2 }
+      };
+      assert.deepEqual(source.enemies.value[0].currentIntents.value[0].attack, {
+        kind: "unknown", reason: "field-not-observed"
+      });
       assert.equal(source.enemies.value[0].currentIntents.value[0].valueLabel, "6");
     }
   }

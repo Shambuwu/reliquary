@@ -62,6 +62,34 @@ export function runStateAdapterTests(): void {
   assert.deepEqual(inconsistent.piles.hand.count, { kind: "unknown", reason: "inconsistent-data" });
   assert.deepEqual(inconsistent.piles.hand.unidentifiedCount, { kind: "unknown", reason: "count-not-reported" });
 
+  // Power amount does not establish duration or tick lifecycle.
+  const powerFixture = createCombatSnapshotFixture();
+  powerFixture.enemies.player!.powers = [{ id: "WEAK", amount: 2 }];
+  const powerState = adaptCombatSnapshot(powerFixture);
+  assert.equal(powerState.player.powers.kind, "known");
+  if (powerState.player.powers.kind === "known") {
+    assert.deepEqual(powerState.player.powers.value[0].duration, {
+      kind: "unknown", reason: "field-not-observed"
+    });
+    assert.deepEqual(powerState.player.powers.value[0].skipNextDurationTick, {
+      kind: "unknown", reason: "field-not-observed"
+    });
+  }
+
+  // Raw attack intents are not promoted to known per-hit damage from labels.
+  assert.equal(state.enemies.kind, "known");
+  if (state.enemies.kind === "known") {
+    const intents = state.enemies.value[0].currentIntents;
+    assert.equal(intents.kind, "known");
+    if (intents.kind === "known") {
+      assert.equal(intents.value[0].type, "SingleAttackIntent");
+      assert.equal(intents.value[0].valueLabel, "6");
+      assert.deepEqual(intents.value[0].attack, {
+        kind: "unknown", reason: "field-not-observed"
+      });
+    }
+  }
+
   // Filtered powers remain unknown to the isolated engine.
   const partialPowers = adaptCombatSnapshot({
     piles: fixture.piles,

@@ -40,7 +40,12 @@ function powerKnowledge(
   return knownValue(
     powers
       .filter((power) => !!power.id && Number.isFinite(power.amount))
-      .map((power) => ({ id: power.id, amount: power.amount }))
+      .map((power) => ({
+        id: power.id,
+        amount: power.amount,
+        duration: unknownValue("field-not-observed"),
+        skipNextDurationTick: unknownValue("field-not-observed")
+      }))
   );
 }
 
@@ -189,7 +194,8 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
     currentIntents: knownValue(
       (enemy.intents ?? []).map((intent) => ({
         type: intent.type,
-        valueLabel: intent.valueLabel
+        valueLabel: intent.valueLabel,
+        attack: unknownValue("field-not-observed")
       }))
     )
   }));
