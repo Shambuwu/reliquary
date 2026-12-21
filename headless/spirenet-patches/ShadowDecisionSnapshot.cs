@@ -47,7 +47,7 @@ internal static class ShadowDecisionSnapshot
                 ["card_cost"] = card?.EnergyCost.GetResolved(),
                 ["card_costs_x"] = card?.EnergyCost.CostsX,
                 ["target_id"] = target?.CombatId,
-                ["target_model_id"] = target?.ModelId.Entry,
+                ["target_model_id"] = target?.Monster?.Id.Entry,
                 ["target_hp"] = target?.CurrentHp,
                 ["target_block"] = target?.Block,
             };
