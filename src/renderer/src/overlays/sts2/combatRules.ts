@@ -507,6 +507,34 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
       { type: 'draw', amount: 1, target: 'player' }
     ]
   },
+  BARRICADE: {
+    cardId: 'BARRICADE', supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'BARRICADE_POWER', amount: 1, preservesBlock: true } }]
+  },
+  BOOT_SEQUENCE: {
+    cardId: 'BOOT_SEQUENCE', supported: true, exhausts: true,
+    effects: [{ type: 'block', amount: 10, upgradeAmount: 3, target: 'player' }]
+  },
+  CLASH: {
+    cardId: 'CLASH', supported: true, requiresOtherCardsType: 'attack',
+    effects: [{ type: 'damage', amount: 14, upgradeAmount: 4, target: 'selectedEnemy' }]
+  },
+  CORRUPTION: {
+    cardId: 'CORRUPTION', supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'CORRUPTION_POWER', amount: 1, skillsCostZero: true, skillsExhaust: true } }]
+  },
+  DARK_EMBRACE: {
+    cardId: 'DARK_EMBRACE', supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'DARK_EMBRACE_POWER', amount: 1, drawPerExhaustedCard: 1 } }]
+  },
+  FEED: {
+    cardId: 'FEED', supported: true, exhausts: true,
+    effects: [{ type: 'damage', amount: 10, upgradeAmount: 2, gainMaxHpOnKill: 3, target: 'selectedEnemy' }]
+  },
+  FINISHER: {
+    cardId: 'FINISHER', supported: true,
+    effects: [{ type: 'damage', amount: 6, upgradeAmount: 2, hitsPerAttackCardPlayed: true, target: 'selectedEnemy' }]
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
@@ -752,6 +780,15 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   BUFFER_POWER: {
     id: 'BUFFER_POWER',
     preventDamageHitCount: 1
+  },
+  CORRUPTION_POWER: {
+    id: 'CORRUPTION_POWER', skillsCostZero: true, skillsExhaust: true
+  },
+  DARK_EMBRACE_POWER: {
+    id: 'DARK_EMBRACE_POWER', drawPerExhaustedCard: 1
+  },
+  BARRICADE_POWER: {
+    id: 'BARRICADE_POWER', preservesBlock: true
   },
   RAGE_POWER: {
     id: 'RAGE_POWER',
