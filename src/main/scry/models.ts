@@ -80,6 +80,15 @@ export class CardEnergyCost extends ScryObject {
   }
 }
 
+export class CardModifierModel extends AbstractModel {
+  get Amount(): number {
+    return this.number('Amount') as number
+  }
+  get Status(): number {
+    return this.number('Status') as number
+  }
+}
+
 export class CardModel extends AbstractModel {
   get _currentUpgradeLevel(): number {
     return this.number('_currentUpgradeLevel') as number
@@ -88,13 +97,13 @@ export class CardModel extends AbstractModel {
     const value = this.object('_energyCost', true)
     return value ? new CardEnergyCost(value) : null
   }
-  get Enchantment(): AbstractModel | null {
+  get Enchantment(): CardModifierModel | null {
     const value = this.object('Enchantment', true)
-    return value ? new AbstractModel(value) : null
+    return value ? new CardModifierModel(value) : null
   }
-  get Affliction(): AbstractModel | null {
+  get Affliction(): CardModifierModel | null {
     const value = this.object('Affliction', true)
-    return value ? new AbstractModel(value) : null
+    return value ? new CardModifierModel(value) : null
   }
   get _deckVersion(): AbstractModel | null {
     const value = this.object('_deckVersion', true)
