@@ -287,10 +287,11 @@ export function readPileState(context: GodotContext): RawPileState | null {
       }
       const versionAfter = list.version
       const stable = versionBefore === versionAfter
+      if (!stable) return { cards: [], count: null, complete: false }
       return {
         cards: result,
-        count: stable ? count : null,
-        complete: stable && result.length === count
+        count,
+        complete: result.length === count
       }
     } catch {
       return { cards: [], count: null, complete: false }
@@ -371,7 +372,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
             }
           }
         }
-        if (potionList.version !== potionVersion) potionSlotsComplete = false
+        if (potionList.version !== potionVersion) {
+          potionSlots = null
+          potionSlotsComplete = false
+        }
       }
     } catch {
       potionSlots = null
@@ -601,7 +605,8 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
           break
         }
       }
-      return { powers, complete: complete && list.version === versionBefore }
+      if (list.version !== versionBefore) return { powers: null, complete: false }
+      return { powers, complete }
     } catch {
       return { powers: null, complete: false }
     }
