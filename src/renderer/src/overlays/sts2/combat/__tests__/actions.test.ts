@@ -31,6 +31,13 @@ export function runActionTests(): void {
   ), false);
   assert.ok(partial.issues.some((issue) => issue.code === "unknown-hand-cards"));
 
+  const missingIdentityFixture = createCombatSnapshotFixture();
+  missingIdentityFixture.piles.hand[0].instanceId = undefined;
+  const missingIdentity = generateCombatActions(adaptCombatSnapshot(missingIdentityFixture));
+  assert.equal(missingIdentity.kind, "uncertain");
+  assert.equal(missingIdentity.actions.some((action) => action.kind === "play-card"), false);
+  assert.ok(missingIdentity.issues.some((issue) => issue.code === "card-instance-identity-unknown"));
+
   // Unsupported cards are excluded rather than turned into no-op actions.
   const unsupportedFixture = createCombatSnapshotFixture();
   unsupportedFixture.piles.hand[0].id = "UNSUPPORTED_CARD";
