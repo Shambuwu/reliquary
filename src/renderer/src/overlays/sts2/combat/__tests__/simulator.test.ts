@@ -39,6 +39,8 @@ export function runSimulatorTests(): void {
     cardId: card.cardId,
     targetId: "enemy-1"
   });
+  // Even an otherwise-playable known card cannot produce a search successor
+  // when the action list is incomplete due to unidentified hand slots.
   assert.equal(unknownCardPlay.kind, "uncertain");
   assert.equal("state" in unknownCardPlay, false);
 

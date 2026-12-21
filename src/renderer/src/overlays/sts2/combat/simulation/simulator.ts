@@ -50,17 +50,19 @@ export function simulateCombatAction(
   }
 
   const generated = generateCombatActions(state);
+  // A partial action list is useful for diagnostics and UI hints, but it is
+  // not a complete legal-action set and must never seed a search successor.
+  if (generated.kind === "uncertain") return uncertainResult(generated.issues);
+  if (generated.kind === "unsupported") return unsupportedResult(generated.issues);
   if (!generated.actions.some((candidate) =>
     candidate.kind === "play-card" &&
     candidate.cardInstanceId === action.cardInstanceId &&
     candidate.cardId === action.cardId &&
     candidate.targetId === action.targetId
   )) {
-    if (generated.kind === "uncertain") return uncertainResult(generated.issues);
-    if (generated.kind === "unsupported") return unsupportedResult(generated.issues);
     return unsupportedResult([{
       code: "illegal-action",
-      message: "The requested card play is not among the currently generated legal actions."
+      message: "The requested card play is not among the complete generated legal action set."
     }]);
   }
 
