@@ -379,9 +379,9 @@ $phaseCReplacement = @'
                 {
                     _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
                     TrailingObs = _enc.Payload.ToArray();
-                    Status = "won";
+                    Status = ctx.LocalPlayer.Creature.CurrentHp <= 0 ? "wiped" : "won";
                     FinishRolloutTiming();
-                    throw new PolicyStopException("branch_combat_won");
+                    throw new PolicyStopException("branch_combat_terminal");
                 }
                 if (_branchActionIndex >= _branchActions.Length)
                 {
