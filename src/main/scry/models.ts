@@ -287,9 +287,11 @@ export class CombatState extends ScryObject {
   get CurrentSide(): number {
     return this.number('CurrentSide') as number
   }
-  /** Ordered enemy creatures, matching the private CombatState._enemies field. */
+  /** Ordered enemy creatures, matching the private CombatState._enemies backing member. */
   get _enemies(): List<Creature> {
-    return new List(this.field('_enemies'), Creature)
+    // Scry exposes .NET backing members through get(); its native wrapper does
+    // not implement getFieldValue(), so use the same path as _size/_items.
+    return new List(this.object('_enemies'), Creature)
   }
 }
 
