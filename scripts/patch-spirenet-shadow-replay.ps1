@@ -25,7 +25,8 @@ function Replace-ExactOnce {
 $bootstrapSource = Join-Path $PatchRoot "ShadowReplayBootstrap.cs"
 $mappingSource = Join-Path $PatchRoot "ShadowReplayMapping.cs"
 $matcherSource = Join-Path $PatchRoot "ShadowLiveStateMatcher.cs"
-foreach ($source in @($bootstrapSource, $mappingSource, $matcherSource)) {
+$decisionSource = Join-Path $PatchRoot "ShadowDecisionSnapshot.cs"
+foreach ($source in @($bootstrapSource, $mappingSource, $matcherSource, $decisionSource)) {
     if (-not (Test-Path $source)) {
         throw "Reliquary SpireNet replay source is missing: $source"
     }
@@ -34,6 +35,7 @@ foreach ($source in @($bootstrapSource, $mappingSource, $matcherSource)) {
 Copy-Item -Force $bootstrapSource (Join-Path $HostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
 Copy-Item -Force $mappingSource (Join-Path $HostRoot "SpireHost.Search\ShadowReplayMapping.cs")
 Copy-Item -Force $matcherSource (Join-Path $HostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs")
+Copy-Item -Force $decisionSource (Join-Path $HostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs")
 
 # Register the replay bootstrap after all production modules. It is inert for
 # ordinary SpireNet requests and only consumes a header explicitly armed by an
