@@ -34,7 +34,7 @@ internal static class ShadowDecisionSnapshot
             LegalAction action = decision.Actions[i];
             Creature? target = action.Target.IsNone ? null : action.Target.Creature;
             CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
-            string fingerprint = ActionFingerprint(action, target, card);
+            string fingerprint = Fingerprint(action);
             JsonObject item = new JsonObject
             {
                 ["index"] = i,
@@ -153,8 +153,10 @@ internal static class ShadowDecisionSnapshot
         return result;
     }
 
-    private static string ActionFingerprint(LegalAction action, Creature? target, CardModel? card)
+    public static string Fingerprint(LegalAction action)
     {
+        Creature? target = action.Target.IsNone ? null : action.Target.Creature;
+        CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
         string cardPart = card == null
             ? "-"
             : card.Id.Entry + ":" + card.CurrentUpgradeLevel + ":" +
