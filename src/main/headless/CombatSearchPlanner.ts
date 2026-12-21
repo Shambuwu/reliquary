@@ -342,6 +342,11 @@ export async function searchCombatWithSpireNet(
     frontier = nextFrontier.slice(0, beamWidth)
   }
 
+  // Reaching the configured depth cap is truncation, not exhaustive completion.
+  if (frontier.length > 0 && depthReached >= maxDepth) {
+    complete = false
+  }
+
   const evaluations = [...bestByRoot.values()].sort((a, b) => b.score - a.score)
   if (evaluations.length === 0) {
     return {
