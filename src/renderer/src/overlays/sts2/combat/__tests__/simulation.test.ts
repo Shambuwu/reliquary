@@ -153,8 +153,15 @@ export function runSimulationTests(): void {
   if (drawn.kind === "known") {
     assert.deepEqual(drawn.value.piles.draw.count, { kind: "known", value: 1 });
     assert.deepEqual(drawn.value.piles.hand.count, { kind: "known", value: 2 });
-    assert.equal(drawn.value.piles.hand.knownCards.length, 1);
-    assert.deepEqual(drawn.value.piles.hand.unidentifiedCount, { kind: "known", value: 1 });
+    // The draw pile is fully materialized and ordered in this fixture, so the
+    // drawn card's identity is known. It must move into the hand as a second
+    // concrete instance, not be replaced by an unidentified slot.
+    assert.equal(drawn.value.piles.hand.knownCards.length, 2);
+    assert.deepEqual(
+      drawn.value.piles.hand.knownCards.map((card) => card.cardId),
+      ["STRIKE", "HIDDEN_DRAW_CARD_A"]
+    );
+    assert.deepEqual(drawn.value.piles.hand.unidentifiedCount, { kind: "known", value: 0 });
     const generated = generateCombatActions(drawn.value);
     assert.equal(generated.kind, "uncertain");
     assert.equal(generated.actions.filter((action) => action.kind === "play-card").length, 1);
