@@ -29,12 +29,14 @@ function initialCollapsed(): boolean {
  */
 export function CombatAdvisor({
   hand,
+  drawPileCount,
   cardData,
   enemiesState,
   currentSide,
   mode
 }: {
   hand: Sts2Card[]
+  drawPileCount: number
   cardData: Sts2CardData | null
   enemiesState: Sts2EnemiesState
   currentSide?: number
@@ -55,9 +57,10 @@ export function CombatAdvisor({
       player,
       enemies: enemiesState.enemies,
       rules: cardRules,
-      powerRules
+      powerRules,
+      drawPileCount
     })
-  }, [hand, cardData, player, enemiesState.enemies, currentSide, cardRules, powerRules])
+  }, [hand, drawPileCount, cardData, player, enemiesState.enemies, currentSide, cardRules, powerRules])
 
   const reason = !player
     ? 'Player combat data is not available yet.'
@@ -182,6 +185,10 @@ export function CombatAdvisor({
                 <OutcomeRow>
                   <span>Incoming damage after plays</span>
                   <strong>{plan.expectedDamageToPlayer}</strong>
+                </OutcomeRow>
+                <OutcomeRow>
+                  <span>Cards drawn</span>
+                  <strong>{plan.cardsDrawn}</strong>
                 </OutcomeRow>
                 <OutcomeRow>
                   <span>Energy remaining</span>
