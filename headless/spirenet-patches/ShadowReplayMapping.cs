@@ -159,8 +159,6 @@ internal static class ShadowReplayMapping
                         continue;
                     }
 
-                    bool aimedAtEnemy = !action.Target.IsNone &&
-                        !ReferenceEquals(action.Target.Creature, ctx.LocalPlayer.Creature);
                     if (targetId.HasValue)
                     {
                         if (action.Target.IsNone || action.Target.Creature.CombatId != targetId.Value)
@@ -168,7 +166,14 @@ internal static class ShadowReplayMapping
                             continue;
                         }
                     }
-                    else if (aimedAtEnemy)
+                    else if (targetPlayerId.HasValue)
+                    {
+                        if (action.Target.IsNone || !ReferenceEquals(action.Target.Creature, ctx.LocalPlayer.Creature))
+                        {
+                            continue;
+                        }
+                    }
+                    else if (!action.Target.IsNone)
                     {
                         continue;
                     }
