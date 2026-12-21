@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.37', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
+assert.equal(pkg.version, '0.10.38', 'app version should be bumped for SpireNet v0.115.0 headless cleanup and observation diagnostics');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -70,6 +70,8 @@ assert.ok(main.includes('dotnetRoot: spireNetManager.dotnetRoot'));
 assert.ok(builder.includes('https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip'));
 assert.ok(!builder.includes('SpireNet v1.1 notes directory was not found'));
 assert.ok(!builder.includes('Join-Path $sourceRoot.FullName "notes"'));
+assert.ok(builder.includes('& $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")'));
+assert.ok(!builder.includes('& $packagedExe --game-dir'));
 assert.ok(manager.includes("'v0.115.0'"));
 assert.ok(manager.includes("'v0.111.1'"));
 assert.ok(hostClient.includes("args.push('--game-dir', this.gameDirectory)"));
