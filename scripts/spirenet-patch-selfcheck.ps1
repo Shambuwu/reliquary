@@ -81,6 +81,13 @@ if ($veteranProfile.Contains('cs.TotalWins') -or
     throw "SpireNet v0.115.0 VeteranProfile still compiles against removed flat statistics members."
 }
 
+$treasure115 = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Driver.Rooms\Treasure.cs")
+if (-not $treasure115.Contains('new PickRelicAction(client.Player, a.Source.Index, GetCurrentRelicPickRoundIndex(sync))') -or
+    -not $treasure115.Contains('private static int GetCurrentRelicPickRoundIndex(TreasureRoomRelicSynchronizer synchronizer)') -or
+    $treasure115.Contains('new PickRelicAction(client.Player, a.Source.Index)')) {
+    throw "SpireNet v0.115.0 treasure handler does not forward the active relic-pick round index."
+}
+
 $replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
 if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
     -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
@@ -104,6 +111,14 @@ $hostSessionPath = Join-Path $hostRoot "SpireHost.Driver\HostSession.cs"
 $shadowServePath = Join-Path $hostRoot "SpireHost.Search\ShadowServe.cs"
 $session = Get-Content -Raw -Path $hostSessionPath
 $shadow = Get-Content -Raw -Path $shadowServePath
+$mapping = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Search\ShadowReplayMapping.cs")
+if (-not $mapping.Contains('using MegaCrit.Sts2.Core.GameActions.Multiplayer;')) {
+    throw "SpireNet shadow replay mapping is missing the NetCombatCardDb namespace."
+}
+if (-not $shadow.Contains('return NextBranchAction(ctx, decision);') -or
+    $shadow.Contains('return NextBranchAction(decision);')) {
+    throw "SpireNet shadow branch continuation does not pass RunContext to NextBranchAction."
+}
 
 $requiredSession = @(
     "Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());"
