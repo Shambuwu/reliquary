@@ -90,4 +90,35 @@ if ($replayer.Contains($oldCondition) -or -not $replayer.Contains($newCondition)
 }
 Set-Content -Path $replayerPath -Value $replayer -NoNewline -Encoding utf8
 
+# v0.111.1 predates Dread/Blitz game modes. Keep the replay archive selector
+# scoped to the only non-daily supported standard mode and use its ordinary
+# five-map-point history threshold.
+$mcrCommandsPath = Join-Path $HostRoot "SpireHost.Replay\McrCommands.cs"
+if (-not (Test-Path $mcrCommandsPath)) { throw "SpireNet McrCommands.cs is missing." }
+$mcrCommands = Get-Content -Raw -Path $mcrCommandsPath
+$oldModes = 'bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Dread || run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Blitz;' + $newline +
+            '            bool enough = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Blitz ? entries >= 3 : entries >= 5;'
+$newModes = 'bool mode = run.GameMode == MegaCrit.Sts2.Core.Runs.GameMode.Standard;' + $newline +
+            '            bool enough = entries >= 5;'
+$mcrCommands = Replace-ExactOnce $mcrCommands $oldModes $newModes "v0.111.1 GameMode enum differences"
+Set-Content -Path $mcrCommandsPath -Value $mcrCommands -NoNewline -Encoding utf8
+
+$driverPatchesPath = Join-Path $HostRoot "SpireHost.Driver\DriverPatches.cs"
+if (-not (Test-Path $driverPatchesPath)) { throw "SpireNet DriverPatches.cs is missing." }
+$driverPatches = Get-Content -Raw -Path $driverPatchesPath
+$driverPatches = Replace-ExactOnce $driverPatches 'if (ctx == null || ctx.Run.GameMode == GameMode.Blitz)' 'if (ctx == null)' "v0.111.1 RunManager.Proceed game-mode check"
+Set-Content -Path $driverPatchesPath -Value $driverPatches -NoNewline -Encoding utf8
+
+$resamplerPath = Join-Path $HostRoot "SpireHost.Search\Resampler.cs"
+if (-not (Test-Path $resamplerPath)) { throw "SpireNet Resampler.cs is missing." }
+$resampler = Get-Content -Raw -Path $resamplerPath
+$resampler = Replace-ExactOnce $resampler 'bool isBlitz = run.GameMode == GameMode.Blitz;' 'bool isBlitz = false;' "v0.111.1 resampler game-mode check"
+Set-Content -Path $resamplerPath -Value $resampler -NoNewline -Encoding utf8
+
+$eventHandlerPath = Join-Path $HostRoot "SpireHost.Driver.Events\EventRoomHandler.cs"
+if (-not (Test-Path $eventHandlerPath)) { throw "SpireNet EventRoomHandler.cs is missing." }
+$eventHandler = Get-Content -Raw -Path $eventHandlerPath
+$eventHandler = Replace-ExactOnce $eventHandler 'owner.Character.AddDetailsTo(ev.Description, ev.FoolPronounGuess);' 'owner.Character.AddDetailsTo(ev.Description);' "v0.111.1 character description API"
+Set-Content -Path $eventHandlerPath -Value $eventHandler -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v1.1 host source adapted for STS2 v0.111.1/cc1f9462."
