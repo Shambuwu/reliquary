@@ -346,6 +346,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
 export interface RawCombatPower {
   id: string
   amount: number
+  skipNextDurationTick: boolean | null
 }
 
 export interface RawEnemiesState {
@@ -358,7 +359,14 @@ export interface RawEnemiesState {
     block: number | null
     powers: RawCombatPower[] | null
     powersComplete: boolean
-    intents: Array<{ type: string; valueLabel: string }>
+    intents: Array<{
+      type: string
+      valueLabel: string
+      hitCount: number | null
+      damagePerHit: null
+      damageAlreadyModified: boolean | null
+      attackDataComplete: false
+    }>
   }>
   player: {
     energy: number | null
@@ -397,7 +405,14 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     try {
       const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
         id: power.Id.Entry,
-        amount: power.Amount
+        amount: power.Amount,
+        skipNextDurationTick: (() => {
+          try {
+            return power.SkipNextDurationTick
+          } catch {
+            return null
+          }
+        })()
       }))
       // Preserve the filtered powers array used by the existing advisor while
       // recording whether the new engine may treat the list as complete.
@@ -411,8 +426,21 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   }
 
   const enemies: RawEnemiesState['enemies'] = []
-  for (const [index, enemy] of room.getEnemyNCreatures().entries()) {
-    const entity = enemy.Entity
+  const enemyNodes = room.getEnemyNCreatures()
+  // CombatManager.ExecuteEnemyTurn iterates CombatState.Enemies.ToList().
+  // Read that same model list and match visuals by object identity, rather
+  // than assuming Godot child order is game execution order.
+  const orderedEnemies = room._visuals.CombatState.Enemies
+  for (let index = 0; index < orderedEnemies.length; index++) {
+    const entity = orderedEnemies.at(index)
+    if (!entity) continue
+    const enemy = enemyNodes.find((candidate) => {
+      try {
+        return candidate.Entity.baseAddress === entity.baseAddress
+      } catch {
+        return false
+      }
+    })
     const currentHp = readNumber(() => entity._currentHp)
     if (currentHp !== null && currentHp <= 0) continue
     let name = 'Enemy ' + (index + 1)
@@ -427,9 +455,23 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     } catch {
       // The stable fallback name is enough to identify this target in the panel.
     }
-    const intents: Array<{ type: string; valueLabel: string }> = []
-    for (const intent of enemy.getIntents()) {
-      intents.push({ type: intent._intent.className, valueLabel: intent.getIntentLabelText() })
+    const intents: RawEnemiesState['enemies'][number]['intents'] = []
+    if (enemy) {
+      for (const intent of enemy.getIntents()) {
+        const type = intent._intent.className
+        const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
+        intents.push({
+          type,
+          valueLabel: intent.getIntentLabelText(),
+          // Repeats is a public game-model getter. DamageCalc is a delegate
+          // and GetSingleDamage is a hook-aware method, neither of which the
+          // Scry property reader can safely invoke.
+          hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats')) : null,
+          damagePerHit: null,
+          damageAlreadyModified: isAttack ? true : null,
+          attackDataComplete: false
+        })
+      }
     }
     const powers = readPowers(entity)
     enemies.push({
