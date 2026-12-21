@@ -269,9 +269,9 @@ export interface Sts2EnemiesState {
   enemiesComplete?: boolean
   /** null means the local player's combat state could not be read. */
   player?: Sts2CombatPlayerState | null
-  isCombatInProgress: boolean
-  /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide). */
-  currentSide: number
+  isCombatInProgress: boolean | null
+  /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide); null when unreadable. */
+  currentSide: number | null
   roundNumber?: number | null
 }
 
