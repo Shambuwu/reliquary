@@ -488,7 +488,7 @@ $replayMethod = @'
                 {
                     // Some game selectors auto-close after the last requested pick,
                     // while others expose an explicit ConfirmSelection action.
-                    if (_replaySelection.AllPicksApplied && decision.Kind != DecisionKind.CardSelect)
+                    if (_replaySelection.AllPicksApplied && !_replaySelection.IsCurrentFrame(decision))
                     {
                         _replaySelection = null;
                     }
