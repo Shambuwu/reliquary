@@ -289,7 +289,7 @@ export class CombatState extends ScryObject {
   }
   /** Ordered enemy creatures, matching the private CombatState._enemies field. */
   get _enemies(): List<Creature> {
-    return new List(this.unsafe('_enemies'), Creature)
+    return new List(this.field('_enemies'), Creature)
   }
 }
 
