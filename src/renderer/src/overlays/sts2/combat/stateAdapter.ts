@@ -174,7 +174,12 @@ function visiblePile(
 ): CombatPile {
   const count = pileCount(piles, pileName);
   const knownCards = (cards ?? []).map((card) => cardInstance(card, cardData));
-  const complete = compositionAvailability(piles, pileName) && cards != null;
+  // A verified zero count plus complete composition availability is enough
+  // to establish an empty pile even when the reader omits its empty array.
+  // Missing materialization of a non-empty pile remains incomplete.
+  const complete =
+    compositionAvailability(piles, pileName) &&
+    (cards != null || (count.kind === "known" && count.value === 0));
   return makePile(count, knownCards, complete);
 }
 
