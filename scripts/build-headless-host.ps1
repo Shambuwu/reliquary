@@ -18,11 +18,26 @@ if (-not (Test-Path $releaseInfoPath)) {
     throw "release_info.json not found in $gameRoot"
 }
 $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
-$expectedVersion = "v0.115.0"
-$expectedCommit = "5b7e59a8"
-# v0.115.0 Windows x64 sts2.dll SHA-256, cross-checked against the published compatibility matrix.
-$expectedHash = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
-if ($releaseInfo.version -ne $expectedVersion -or $releaseInfo.commit -ne $expectedCommit) {
+$expectedVersion = [string]$releaseInfo.version
+$expectedCommit = [string]$releaseInfo.commit
+$expectedHash = $null
+$gameCompatPatchName = $null
+switch ($expectedVersion) {
+    "v0.111.1" {
+        $expectedCommit = "cc1f9462"
+        $expectedHash = "3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5"
+        $gameCompatPatchName = "patch-spirenet-v111-compat.ps1"
+    }
+    "v0.115.0" {
+        $expectedCommit = "5b7e59a8"
+        $expectedHash = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
+        $gameCompatPatchName = "patch-spirenet-v115-compat.ps1"
+    }
+    default {
+        throw "Unsupported STS2 host profile '$expectedVersion'. Supported profiles: v0.111.1 public and v0.115.0 public-beta."
+    }
+}
+if ($releaseInfo.commit -ne $expectedCommit) {
     throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
 }
 
@@ -76,11 +91,11 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 
-# Adapt the pinned v1.1 source against the v0.115.0 managed API before injecting
-# Reliquary exact-replay support. This patches only exact, reviewed source anchors.
-$gameCompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat.ps1"
+# Adapt the pinned v1.1 source to the exact installed game profile before
+# injecting Reliquary exact-replay support. Each adapter patches exact source anchors.
+$gameCompatPatch = Join-Path $repoRoot ("scripts\" + $gameCompatPatchName)
 & $gameCompatPatch -HostRoot $hostRoot
-if ($LASTEXITCODE -ne 0) { throw "SpireNet v0.115.0 game API compatibility patch failed." }
+if ($LASTEXITCODE -ne 0) { throw "SpireNet game API compatibility patch failed for $expectedVersion/$expectedCommit." }
 
 # Inject the version-specific replay bootstrap and typed MCR-to-host adapter.
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
@@ -88,7 +103,7 @@ $shadowReplayPatch = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.p
 if (-not (Test-Path $shadowReplayPatch)) {
     throw "Reliquary SpireNet replay patch script is missing."
 }
-& $shadowReplayPatch -HostRoot $hostRoot -PatchRoot $patchRoot
+& $shadowReplayPatch -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion $expectedVersion -GameCommit $expectedCommit
 
 $sourceNotes = Join-Path $sourceRoot.FullName "notes"
 if (-not (Test-Path $sourceNotes)) {
