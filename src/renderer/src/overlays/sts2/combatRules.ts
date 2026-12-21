@@ -342,6 +342,73 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     supported: true,
     effects: [{ type: 'drawToHandSize', handSize: 10, target: 'player' }]
   },
+  ADAPTIVE_STRIKE: {
+    cardId: 'ADAPTIVE_STRIKE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 18, upgradeAmount: 5, target: 'selectedEnemy' }],
+    limitations: ['Creates a copy of itself in the discard pile at 0 Energy; the generated copy is not sequenced in the current turn.']
+  },
+  ADRENALINE: {
+    cardId: 'ADRENALINE',
+    supported: true,
+    effects: [
+      { type: 'gainEnergy', amount: 1, upgradeAmount: 1, target: 'player' },
+      { type: 'draw', amount: 2, target: 'player' }
+    ]
+  },
+  ALIGNMENT: {
+    cardId: 'ALIGNMENT',
+    supported: true,
+    effects: [{ type: 'gainEnergy', amount: 2, upgradeAmount: 1, target: 'player' }]
+  },
+  APPARITION: {
+    cardId: 'APPARITION',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'INTANGIBLE_POWER', amount: 1, damageCapPerHit: 1 } }],
+    limitations: ['The Boot relic changes Intangible damage cap to 5; relic state is not modeled and this forecast assumes the default cap of 1.']
+  },
+  ARMAMENTS: {
+    cardId: 'ARMAMENTS',
+    supported: true,
+    effects: [{ type: 'block', amount: 5, target: 'player' }],
+    limitations: ['The card offers a hand upgrade choice, or upgrades all eligible hand cards when upgraded; the selected upgrade and its future card effects are not simulated.']
+  },
+  ASSASSINATE: {
+    cardId: 'ASSASSINATE',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 10, upgradeAmount: 3, target: 'selectedEnemy' },
+      { type: 'applyStatus', target: 'selectedEnemy', status: { id: 'VULNERABLE_POWER', amount: 1, damageReceivedMultiplier: 1.5 }, upgradeAmount: 1 }
+    ]
+  },
+  ASTRAL_PULSE: {
+    cardId: 'ASTRAL_PULSE',
+    supported: true,
+    effects: [{ type: 'damage', amount: 14, upgradeAmount: 4, target: 'allEnemies' }]
+  },
+  BACKSTAB: {
+    cardId: 'BACKSTAB',
+    supported: true,
+    effects: [{ type: 'damage', amount: 11, upgradeAmount: 4, target: 'selectedEnemy' }]
+  },
+  ENTRENCH: {
+    cardId: 'ENTRENCH',
+    supported: true,
+    effects: [{ type: 'block', amount: 0, amountFromPlayerBlock: true, target: 'player' }]
+  },
+  IMPERVIOUS: {
+    cardId: 'IMPERVIOUS',
+    supported: true,
+    effects: [{ type: 'block', amount: 30, upgradeAmount: 10, target: 'player' }]
+  },
+  WRAITH_FORM: {
+    cardId: 'WRAITH_FORM',
+    supported: true,
+    effects: [
+      { type: 'applyStatus', target: 'player', status: { id: 'INTANGIBLE_POWER', amount: 2, damageCapPerHit: 1 }, upgradeAmount: 1 }
+    ],
+    limitations: ['Also applies a recurring Dexterity loss; the delayed loss is not simulated. The Boot relic changes Intangible damage cap to 5 and is not modeled.']
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
@@ -571,6 +638,10 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   AFTERIMAGE_POWER: {
     id: 'AFTERIMAGE_POWER',
     blockPerCardPlayed: 1
+  },
+  INTANGIBLE_POWER: {
+    id: 'INTANGIBLE_POWER',
+    damageCapPerHit: 1
   },
   RAGE_POWER: {
     id: 'RAGE_POWER',
