@@ -57,6 +57,16 @@ if (!/get Relics\(\): List<RelicModel> \{\r?\n\s*return new List\(this\.object\(
   throw new Error('Scry Player inventory reader must use the game Player backing fields _relics and _potionSlots.');
 }
 
+const relicModelStart = modelSource.indexOf('export class RelicModel extends AbstractModel');
+const relicModelEnd = modelSource.indexOf('export class PotionModel', relicModelStart);
+const relicModelSource = relicModelStart >= 0 && relicModelEnd > relicModelStart
+  ? modelSource.slice(relicModelStart, relicModelEnd)
+  : '';
+if (!/get Status\(\): number \{\r?\n\s*return this\.number\('_status'\) as number/.test(relicModelSource) ||
+    relicModelSource.includes("this.number('Status')")) {
+  throw new Error('Scry RelicModel.Status reader must use the private _status backing field.');
+}
+
 if (!readerSource.includes('combat inventory incomplete:') ||
     !readerSource.includes('Player.Relics list access:') ||
     !readerSource.includes('Player.PotionSlots list access:') ||
