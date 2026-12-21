@@ -11,7 +11,7 @@ export interface HeadlessLiveState {
     current_hp: number
     max_hp: number
     block: number
-    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
+    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }>
   }
   enemies: Array<{
     model_id: string
@@ -60,8 +60,8 @@ function completePowers(powers: RawCombatPower[] | null, complete: boolean, labe
   const normalized: HeadlessLiveState['player']['powers'] = []
   for (let i = 0; i < powers.length; i++) {
     const power = powers[i]!
-    if (power.skipNextDurationTick === null || !power.id || !Number.isFinite(power.amount)) {
-      return { ok: false as const, reason: label + ' power ' + i + ' is not fully readable' }
+    if (!power.id || !Number.isFinite(power.amount)) {
+      return { ok: false as const, reason: label + ' power ' + i + ' has an invalid identity or amount' }
     }
     normalized.push({
       id: power.id,
