@@ -449,7 +449,6 @@ internal sealed class ShadowReplaySelection
             int confirmEmpty = Find(decision, Verb.ConfirmSelection);
             if (confirmEmpty >= 0)
             {
-                _emptyChoiceApplied = true;
                 Completed = true;
                 return confirmEmpty;
             }
