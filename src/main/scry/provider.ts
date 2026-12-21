@@ -33,7 +33,6 @@ import type {
   Sts2Card,
   Sts2CardData,
   Sts2CardInfo,
-  Sts2CombatReplayState,
   Sts2EnemiesState,
   Sts2LayoutState,
   Sts2NGameState,
