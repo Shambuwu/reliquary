@@ -16,8 +16,7 @@ if (-not (Test-Path $releaseInfoPath)) {
 $releaseInfo = Get-Content -Raw -Path $releaseInfoPath | ConvertFrom-Json
 $expectedVersion = "v0.113.1"
 $expectedCommit = "d09d48e5"
-$expectedHash = "62ecbe91093e1fa862de432dfcb0a9c5e0bcaef8f7e09d5b3e8bfc2c8a9e3ad2"
-# Keep the actual assembly fingerprint in sync with SpireNet v1.1's GameAssemblies.cs.
+# SHA-256 from SpireNet v1.1 GameAssemblies.cs.
 $expectedHash = "62ecbe91093e1fa862de432dfcb0a9c3"
 if ($releaseInfo.version -ne $expectedVersion -or $releaseInfo.commit -ne $expectedCommit) {
     throw "This bootstrap is pinned to STS2 $expectedVersion/$expectedCommit. Found $($releaseInfo.version)/$($releaseInfo.commit)."
@@ -71,6 +70,11 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
     throw "SpireNet v1.1 host project was not found in the downloaded source."
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
+$sourceNotes = Join-Path $sourceRoot.FullName "notes"
+if (-not (Test-Path $sourceNotes)) {
+    throw "SpireNet v1.1 notes directory was not found."
+}
+Copy-Item -Recurse -Force $sourceNotes (Join-Path $cacheRoot "notes")
 
 # SpireNet v1.1's runtime boot pin is v0.113.1/d09d48e5, but its replay
 # preflight retained the v0.113.0/16ac0fe3 literal. Patch only that exact
