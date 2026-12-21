@@ -31,8 +31,12 @@ function numberKnowledge(value: number | null | undefined): Knowledge<number> {
     : unknownValue("field-not-observed");
 }
 
+function booleanKnowledge(value: boolean | null | undefined): Knowledge<boolean> {
+  return typeof value === "boolean" ? knownValue(value) : unknownValue("field-not-observed");
+}
+
 function powerKnowledge(
-  powers: Array<{ id: string; amount: number }> | null | undefined,
+  powers: Array<{ id: string; amount: number; skipNextDurationTick?: boolean | null }> | null | undefined,
   complete: boolean | undefined
 ): Knowledge<CombatPower[]> {
   if (powers == null) return unknownValue("field-not-observed");
@@ -43,8 +47,12 @@ function powerKnowledge(
       .map((power) => ({
         id: power.id,
         amount: power.amount,
-        duration: unknownValue("field-not-observed"),
-        skipNextDurationTick: unknownValue("field-not-observed")
+        // Weak and Vulnerable are Counter powers whose AfterTurnEnd hook
+        // decrements Amount through PowerCmd.TickDownDuration.
+        duration: power.id === "WEAK_POWER" || power.id === "VULNERABLE_POWER"
+          ? knownValue(power.amount)
+          : unknownValue("field-not-observed"),
+        skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick)
       }))
   );
 }
@@ -196,7 +204,14 @@ function enemyState(enemies: Sts2EnemiesState["enemies"]): CombatEnemy[] {
       (enemy.intents ?? []).map((intent) => ({
         type: intent.type,
         valueLabel: intent.valueLabel,
-        attack: unknownValue("field-not-observed")
+        attack: intent.type.endsWith("SingleAttackIntent") || intent.type.endsWith("MultiAttackIntent")
+          ? knownValue({
+              damagePerHit: numberKnowledge(intent.damagePerHit),
+              hitCount: numberKnowledge(intent.hitCount),
+              damageAlreadyModified: booleanKnowledge(intent.damageAlreadyModified),
+              complete: intent.attackDataComplete === true
+            })
+          : unknownValue("field-not-observed")
       }))
     )
   }));
