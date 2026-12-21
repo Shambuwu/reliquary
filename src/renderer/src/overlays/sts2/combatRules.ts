@@ -308,6 +308,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   MASTER_OF_STRATEGY: {
     cardId: 'MASTER_OF_STRATEGY',
     supported: true,
+    exhausts: true,
     effects: [{ type: 'draw', amount: 3, upgradeAmount: 1, target: 'player' }]
   },
   PREPARED: {
@@ -334,6 +335,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   SCRAWL: {
     cardId: 'SCRAWL',
     supported: true,
+    exhausts: true,
     effects: [{ type: 'drawToHandSize', handSize: 10, target: 'player' }]
   },
   ADAPTIVE_STRIKE: {
@@ -345,6 +347,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   ADRENALINE: {
     cardId: 'ADRENALINE',
     supported: true,
+    exhausts: true,
     effects: [
       { type: 'gainEnergy', amount: 1, upgradeAmount: 1, target: 'player' },
       { type: 'draw', amount: 2, target: 'player' }
@@ -383,6 +386,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   BACKSTAB: {
     cardId: 'BACKSTAB',
     supported: true,
+    exhausts: true,
     effects: [{ type: 'damage', amount: 11, upgradeAmount: 4, target: 'selectedEnemy' }]
   },
   ENTRENCH: {
@@ -393,6 +397,7 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
   IMPERVIOUS: {
     cardId: 'IMPERVIOUS',
     supported: true,
+    exhausts: true,
     effects: [{ type: 'block', amount: 30, upgradeAmount: 10, target: 'player' }]
   },
   WRAITH_FORM: {
@@ -440,6 +445,16 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
       { type: 'exhaustAll', target: 'player' }
     ],
     limitations: ['The hand is exhausted as modeled, but powers triggered by each individual Exhaust are not simulated.']
+  },
+  ARSENAL: {
+    cardId: 'ARSENAL',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'ARSENAL_POWER', amount: 1, strengthPerGeneratedCard: 1 } }]
+  },
+  FEEL_NO_PAIN: {
+    cardId: 'FEEL_NO_PAIN',
+    supported: true,
+    effects: [{ type: 'applyStatus', target: 'player', status: { id: 'FEEL_NO_PAIN_POWER', amount: 3, blockPerExhaustedCard: 3 }, upgradeAmount: 1 }]
   },
   BACKFLIP: {
     cardId: 'BACKFLIP',
@@ -674,6 +689,14 @@ export const VERIFIED_COMBAT_POWER_RULES: Readonly<Record<string, CombatPowerRul
   INTANGIBLE_POWER: {
     id: 'INTANGIBLE_POWER',
     damageCapPerHit: 1
+  },
+  FEEL_NO_PAIN_POWER: {
+    id: 'FEEL_NO_PAIN_POWER',
+    blockPerExhaustedCard: 3
+  },
+  ARSENAL_POWER: {
+    id: 'ARSENAL_POWER',
+    strengthPerGeneratedCard: 1
   },
   RAGE_POWER: {
     id: 'RAGE_POWER',
