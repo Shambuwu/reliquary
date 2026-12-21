@@ -82,9 +82,28 @@ export async function runHeadlessPlannerTests(): Promise<void> {
     op: 'shadow_run',
     mode: 'decision',
     exact_replay: true,
+    save_json: '{}',
+    replay_actions: [],
     replay_events: [],
-    replay_event_count: 0
-  } as SpireNetShadowRequest, root, {
+    replay_complete: true,
+    replay_event_count: 0,
+    checkpoint_present: true,
+    game_version: '0.113.1',
+    game_commit: 'd09d48e5',
+    model_id_hash: 0,
+    replay_header: {
+      next_action_id: 0,
+      next_checksum_id: 0,
+      next_hook_id: 0,
+      choice_ids: [],
+      reward_ids: []
+    },
+    expected_live_state: {},
+    expected_obs_hash: 0,
+    expected_kind: -1,
+    expected_n_actions: -1,
+    max_steps: 1
+  }, root, {
     budgetMs: 1_000,
     maxNodes: 2,
     beamWidth: 2,
