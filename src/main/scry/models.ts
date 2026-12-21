@@ -1109,11 +1109,18 @@ export class CombatManager extends ScryObject {
     )
     return instance ? new CombatManager(instance) : null
   }
-  isInProgress(): boolean {
+  isInProgress(): boolean | null {
     try {
-      return this._turnState?.IsInProgress ?? false
+      const turnState = this._turnState
+      if (turnState) return turnState.IsInProgress
     } catch {
-      return this.boolean('IsInProgress') as boolean
+      // Fall through to the manager's stored property.
+    }
+    try {
+      const value = this.boolean('IsInProgress')
+      return typeof value === 'boolean' ? value : null
+    } catch {
+      return null
     }
   }
   get _turnState(): CombatTurnState | null {
