@@ -1137,42 +1137,59 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     }
   }
   const readPowers = (
-    creature: any
+    creature: any,
+    label: string
   ): { powers: RawCombatPower[] | null; complete: boolean } => {
     try {
       const list = creature._powers
       const versionBefore = list.version
       const count = list.number('_size')
-      if (count === null || !Number.isInteger(count) || count < 0) return { powers: null, complete: false }
+      if (count === null || !Number.isInteger(count) || count < 0) {
+        console.warn('[reader] ' + label + ' power list has invalid size')
+        return { powers: null, complete: false }
+      }
       const items = list.items
       const powers: RawCombatPower[] = []
-      let complete = true
       for (let index = 0; index < count; index++) {
         try {
           const power = items.at(index)
           if (!power) {
-            complete = false
-            break
+            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' of ' + count + ' was null')
+            return { powers, complete: false }
           }
-          const id = power.Id.Entry
-          const amount = power.Amount
+          let id: string
+          let amount: number
+          try { id = power.Id.Entry } catch (error) {
+            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' Id.Entry: ' + readErrorMessage(error))
+            return { powers, complete: false }
+          }
+          try { amount = power.Amount } catch (error) {
+            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' Amount: ' + readErrorMessage(error))
+            return { powers, complete: false }
+          }
           if (!id || !Number.isFinite(amount)) {
-            complete = false
-            break
+            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' had invalid identity or amount')
+            return { powers, complete: false }
           }
           powers.push({
             id,
             amount,
+            // Lifecycle timing is diagnostic. A missing getter does not make the
+            // power identity/stack incomplete; mechanics still require a verified rule.
             skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
           })
-        } catch {
-          complete = false
-          break
+        } catch (error) {
+          console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ': ' + readErrorMessage(error))
+          return { powers, complete: false }
         }
       }
-      if (list.version !== versionBefore) return { powers: null, complete: false }
-      return { powers, complete }
-    } catch {
+      if (list.version !== versionBefore) {
+        console.warn('[reader] ' + label + ' power list changed while being read')
+        return { powers: null, complete: false }
+      }
+      return { powers, complete: true }
+    } catch (error) {
+      console.warn('[reader] ' + label + ' power list access failed: ' + readErrorMessage(error))
       return { powers: null, complete: false }
     }
   }
@@ -1262,7 +1279,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         intentsComplete = false
       }
     }
-    const powers = readPowers(entity)
+    const powers = readPowers(entity, 'Enemy ' + index)
     enemies.push({
       id: 'enemy@' + instanceAddress,
       modelId,
@@ -1286,7 +1303,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     if (localPlayer) {
       const creature = localPlayer.Creature
       const combatState = localPlayer.PlayerCombatState
-      const powers = readPowers(creature)
+      const powers = readPowers(creature, 'Player')
       player = {
         energy: combatState
           ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
