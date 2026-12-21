@@ -456,7 +456,7 @@ export class Sts2ScryProvider {
     this.cb.emit({ key: 'sts2.pileState', value: { draw: [], hand: [], discard: [] } })
     this.cb.emit({
       key: 'sts2.enemiesState',
-      value: { enemies: [], isCombatInProgress: false, currentSide: null }
+      value: { enemies: [], enemiesComplete: true, isCombatInProgress: false, currentSide: null }
     })
     this.cb.emit({ key: 'sts2.layoutState', value: { source: 'none', panels: [] } })
   }
