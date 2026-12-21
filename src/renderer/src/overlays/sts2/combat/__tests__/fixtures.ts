@@ -29,8 +29,7 @@ export interface CombatSnapshotFixture {
 export function createCombatSnapshotFixture(): CombatSnapshotFixture {
   return {
     piles: {
-      // These identities are intentionally present in the transport fixture.
-      // The state adapter must not copy them into CombatState.
+      // These identities exercise hidden ordered draw-pile transport and adaptation.
       draw: [card("HIDDEN_DRAW_CARD_A", 1), card("HIDDEN_DRAW_CARD_B", 2)],
       drawCount: 2,
       playCount: 0,
@@ -52,6 +51,7 @@ export function createCombatSnapshotFixture(): CombatSnapshotFixture {
         {
           id: "enemy-1",
           modelId: "CULTIST",
+          nextMoveId: "ATTACK",
           name: "Cultist",
           currentHp: 20,
           maxHp: 20,
