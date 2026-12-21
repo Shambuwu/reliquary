@@ -3,7 +3,35 @@ import { adaptCombatSnapshot } from "../stateAdapter";
 import { createCombatSnapshotFixture } from "./fixtures";
 import { simulateCombatAction } from "../simulation/simulator";
 import { parseDisplayedAttackIntent, resolveCurrentEnemyTurn } from "../simulation/enemyTurn";
-import type { CombatPower, CombatState } from "../model";
+import { knownValue, unknownValue, type CombatPower, type CombatState } from "../model";
+
+function withVerifiedEnemyAttacks(
+  state: CombatState,
+  attacks: Array<{ damage: number; hits: number }>
+): CombatState {
+  if (state.enemies.kind !== "known") return state;
+  return {
+    ...state,
+    enemies: knownValue(state.enemies.value.map((enemy, index) => {
+      const attack = attacks[index];
+      if (!attack) return enemy;
+      return {
+        ...enemy,
+        currentIntents: knownValue([{
+          type: attack.hits === 1 ? "SingleAttackIntent" : "MultiAttackIntent",
+          valueLabel: "diagnostic-only",
+          attack: knownValue({
+            damagePerHit: knownValue(attack.damage),
+            hitCount: knownValue(attack.hits),
+            damageAlreadyModified: knownValue(true),
+            complete: true,
+            moveExecutionVerified: true
+          })
+        }])
+      };
+    }))
+  };
+}
 
 export function runSimulatorTests(): void {
   const fixture = createCombatSnapshotFixture();
@@ -38,59 +66,109 @@ export function runSimulatorTests(): void {
   assert.equal("state" in unknownCardPlay, false);
 
   const enemyPhase: CombatState = { ...state, turnPhase: { kind: "known", value: "enemy" } };
-  const enemyTurn = resolveCurrentEnemyTurn(enemyPhase);
-  assert.equal(enemyTurn.kind, "deterministic");
-  if (enemyTurn.kind === "deterministic") {
-    assert.deepEqual(enemyTurn.state.player.hp, { kind: "known", value: 36 });
-    assert.deepEqual(enemyTurn.state.player.block, { kind: "known", value: 0 });
-    assert.deepEqual(enemyTurn.state.turnPhase, { kind: "known", value: "awaiting-observation" });
+  const unverifiedEnemyTurn = resolveCurrentEnemyTurn(enemyPhase);
+  assert.equal(unverifiedEnemyTurn.kind, "uncertain");
+  assert.equal("state" in unverifiedEnemyTurn, false);
+  if (unverifiedEnemyTurn.kind === "uncertain") {
+    assert.ok(unverifiedEnemyTurn.issues.some((issue) => issue.code === "enemy-move-execution-unverified"));
+  }
+
+  // Pure transition arithmetic is tested only with a fixture explicitly marked
+  // as having complete hook-modified damage and a verified MoveState action.
+  const verifiedSingle = withVerifiedEnemyAttacks(enemyPhase, [{ damage: 6, hits: 1 }]);
+  const singleHit = resolveCurrentEnemyTurn(verifiedSingle);
+  assert.equal(singleHit.kind, "deterministic");
+  if (singleHit.kind === "deterministic") {
+    assert.deepEqual(singleHit.state.player.hp, { kind: "known", value: 36 });
+    assert.deepEqual(singleHit.state.player.block, { kind: "known", value: 0 });
+  }
+
+  const verifiedMulti = withVerifiedEnemyAttacks(enemyPhase, [{ damage: 6, hits: 3 }]);
+  const multiHit = resolveCurrentEnemyTurn(verifiedMulti);
+  assert.equal(multiHit.kind, "deterministic");
+  if (multiHit.kind === "deterministic") {
+    assert.deepEqual(multiHit.state.player.hp, { kind: "known", value: 24 });
+    assert.deepEqual(multiHit.state.player.block, { kind: "known", value: 0 });
   }
 
   const endTurn = simulateCombatAction(state, { kind: "end-turn" });
-  assert.equal(endTurn.kind, "deterministic");
-  if (endTurn.kind === "deterministic") {
-    assert.deepEqual(endTurn.state.player.hp, { kind: "known", value: 36 });
-    assert.deepEqual(endTurn.state.player.block, { kind: "known", value: 0 });
-    assert.deepEqual(endTurn.state.player.energy, { kind: "known", value: 3 });
-    assert.deepEqual(endTurn.state.turnPhase, { kind: "known", value: "awaiting-observation" });
-    assert.deepEqual(endTurn.state.piles.hand.count, { kind: "known", value: 0 });
-    assert.deepEqual(endTurn.state.piles.discard.count, { kind: "known", value: 1 });
-    assert.ok(endTurn.state.enemies.kind === "known" && endTurn.state.enemies.value[0].currentIntents.kind === "unknown");
-    assert.deepEqual(endTurn.events.map((event) => event.type), ["turn-ended", "damage-dealt", "turn-ended"]);
-  }
+  assert.equal(endTurn.kind, "uncertain");
+  assert.equal("state" in endTurn, false);
 
-  // Per-hit value and hit count are parsed independently for supported intents.
-  const multi = parseDisplayedAttackIntent({
+  // Labels remain diagnostic text. Even numeric labels cannot create attack data.
+  const labelOnly = parseDisplayedAttackIntent({
     type: "MultiAttackIntent", valueLabel: "[gold]4[/gold] x 3",
-    attack: { kind: "unknown", reason: "field-not-observed" }
+    attack: unknownValue("field-not-observed")
   });
-  assert.deepEqual(multi, { damagePerHit: 4, hitCount: 3 });
-  const single = parseDisplayedAttackIntent({
+  assert.equal("kind" in labelOnly && labelOnly.kind, "uncertain");
+
+  const incompleteStructured = parseDisplayedAttackIntent({
+    type: "MultiAttackIntent", valueLabel: "4x3",
+    attack: knownValue({
+      damagePerHit: unknownValue("field-not-observed"),
+      hitCount: knownValue(3),
+      damageAlreadyModified: knownValue(true),
+      complete: false,
+      moveExecutionVerified: false
+    })
+  });
+  assert.equal("kind" in incompleteStructured && incompleteStructured.kind, "uncertain");
+
+  const structuredSingle = parseDisplayedAttackIntent({
     type: "SingleAttackIntent", valueLabel: "6",
-    attack: { kind: "unknown", reason: "field-not-observed" }
+    attack: knownValue({
+      damagePerHit: knownValue(6),
+      hitCount: knownValue(1),
+      damageAlreadyModified: knownValue(true),
+      complete: true,
+      moveExecutionVerified: true
+    })
   });
-  assert.deepEqual(single, { damagePerHit: 6, hitCount: 1 });
+  assert.deepEqual(structuredSingle, { damagePerHit: 6, hitCount: 1 });
+
   const deathBlow = parseDisplayedAttackIntent({
     type: "DeathBlowIntent", valueLabel: "30",
-    attack: { kind: "unknown", reason: "field-not-observed" }
+    attack: unknownValue("field-not-observed")
   });
   assert.equal("kind" in deathBlow && deathBlow.kind, "unsupported");
   const unknownIntent = parseDisplayedAttackIntent({
     type: "BuffIntent", valueLabel: "6",
-    attack: { kind: "unknown", reason: "field-not-observed" }
+    attack: unknownValue("field-not-observed")
   });
   assert.equal("kind" in unknownIntent && unknownIntent.kind, "unsupported");
 
   // Multi-enemy ordering in the Scry list is not yet mapped to game action order.
   if (state.enemies.kind === "known") {
-    const twoEnemyState: CombatState = {
+    const twoEnemyState: CombatState = withVerifiedEnemyAttacks({
       ...enemyPhase,
-      enemies: { kind: "known", value: [state.enemies.value[0], { ...state.enemies.value[0], id: "enemy-2" }] }
-    };
+      enemies: knownValue([state.enemies.value[0], { ...state.enemies.value[0], id: "enemy-2" }])
+    }, [{ damage: 3, hits: 1 }, { damage: 5, hits: 1 }]);
     const ordered = resolveCurrentEnemyTurn(twoEnemyState);
-    assert.equal(ordered.kind, "uncertain");
-    assert.equal("state" in ordered, false);
-    if (ordered.kind === "uncertain") assert.ok(ordered.issues.some((issue) => issue.code === "enemy-order-unverified"));
+    assert.equal(ordered.kind, "deterministic");
+    if (ordered.kind === "deterministic") {
+      assert.deepEqual(ordered.events.filter((event) => event.type === "damage-dealt").map((event) => event.amount), [3, 5]);
+    }
+
+    const enemyKilledBeforeAction: CombatState = {
+      ...twoEnemyState,
+      enemies: knownValue([
+        { ...twoEnemyState.enemies.value[0], hp: knownValue(0) },
+        twoEnemyState.enemies.value[1]
+      ])
+    };
+    const afterKill = resolveCurrentEnemyTurn(enemyKilledBeforeAction);
+    assert.equal(afterKill.kind, "deterministic");
+    if (afterKill.kind === "deterministic") {
+      assert.deepEqual(afterKill.events.filter((event) => event.type === "damage-dealt").map((event) => event.amount), [5]);
+    }
+
+    const endsBetweenEnemies: CombatState = {
+      ...twoEnemyState,
+      player: { ...twoEnemyState.player, hp: knownValue(3), block: knownValue(0) }
+    };
+    const ended = resolveCurrentEnemyTurn(endsBetweenEnemies);
+    assert.equal(ended.kind, "unsupported");
+    assert.equal("state" in ended, false);
   }
 
   // Observed or history-derived duration and skip state may be advanced.
@@ -99,10 +177,10 @@ export function runSimulatorTests(): void {
     duration: { kind: "known", value: 2 },
     skipNextDurationTick: { kind: "known", value: true }
   };
-  const knownWeakState: CombatState = {
+  const knownWeakState: CombatState = withVerifiedEnemyAttacks({
     ...enemyPhase,
-    player: { ...enemyPhase.player, powers: { kind: "known", value: [weak] } }
-  };
+    player: { ...enemyPhase.player, powers: knownValue([weak]) }
+  }, [{ damage: 6, hits: 1 }]);
   const skipped = resolveCurrentEnemyTurn(knownWeakState);
   assert.equal(skipped.kind, "deterministic");
   if (skipped.kind === "deterministic" && skipped.state.player.powers.kind === "known") {
@@ -110,14 +188,14 @@ export function runSimulatorTests(): void {
     assert.deepEqual(skipped.state.player.powers.value[0].skipNextDurationTick, { kind: "known", value: false });
   }
 
-  const expiringWeakState: CombatState = {
+  const expiringWeakState: CombatState = withVerifiedEnemyAttacks({
     ...enemyPhase,
-    player: { ...enemyPhase.player, powers: { kind: "known", value: [{
+    player: { ...enemyPhase.player, powers: knownValue([{
       id: "WEAK_POWER", amount: 1,
-      duration: { kind: "known", value: 1 },
-      skipNextDurationTick: { kind: "known", value: false }
-    }] } }
-  };
+      duration: knownValue(1),
+      skipNextDurationTick: knownValue(false)
+    }]) }
+  }, [{ damage: 6, hits: 1 }]);
   const expired = resolveCurrentEnemyTurn(expiringWeakState);
   assert.equal(expired.kind, "deterministic");
   if (expired.kind === "deterministic" && expired.state.player.powers.kind === "known") {
@@ -127,17 +205,23 @@ export function runSimulatorTests(): void {
   // Scry does not expose duration/skip state, so live Weak cannot be ticked.
   const weakFixture = createCombatSnapshotFixture();
   weakFixture.piles.relics = [];
-  weakFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 1 }];
+  weakFixture.enemies.player!.powers = [{ id: "WEAK_POWER", amount: 1, skipNextDurationTick: null }];
   const weakState = adaptCombatSnapshot(weakFixture);
-  const weakEndTurn = simulateCombatAction(weakState, { kind: "end-turn" });
+  const weakEndTurn = resolveCurrentEnemyTurn(withVerifiedEnemyAttacks({
+    ...weakState,
+    turnPhase: knownValue("enemy")
+  }, [{ damage: 6, hits: 1 }]));
   assert.equal(weakEndTurn.kind, "uncertain");
   assert.equal("state" in weakEndTurn, false);
+  if (weakEndTurn.kind === "uncertain") {
+    assert.ok(weakEndTurn.issues.some((issue) => issue.code === "power-lifecycle-unknown"));
+  }
 
   // Player death and unmodeled cleanup is unsupported, never a successor state.
-  const nearDeath: CombatState = {
+  const nearDeath: CombatState = withVerifiedEnemyAttacks({
     ...enemyPhase,
-    player: { ...enemyPhase.player, hp: { kind: "known", value: 2 }, block: { kind: "known", value: 0 } }
-  };
+    player: { ...enemyPhase.player, hp: knownValue(2), block: knownValue(0) }
+  }, [{ damage: 6, hits: 1 }]);
   const lethal = resolveCurrentEnemyTurn(nearDeath);
   assert.equal(lethal.kind, "unsupported");
   assert.equal("state" in lethal, false);
