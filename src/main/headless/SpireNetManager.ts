@@ -81,7 +81,9 @@ export class SpireNetManager {
     this.hostDirectory = join(userData, 'spire-net', 'host')
     this.workDirectory = join(userData, 'spire-net', 'work')
     this.toolDirectory = join(userData, 'spire-net', 'toolchain')
-    this.bundledHostDirectory = join(resourcesPath, 'SpireNet')
+    this.bundledHostDirectory = packaged
+      ? join(resourcesPath, 'resources', 'SpireNet')
+      : join(appPath, 'resources', 'SpireNet')
   }
 
   get gameDir(): string | null {
