@@ -6,7 +6,7 @@ import type { CombatEvent } from "./events";
 
 export interface ParsedEnemyAttack { damagePerHit: number; hitCount: number }
 
-function parseIntent(intent: CombatIntent): ParsedEnemyAttack | SimulationResult {
+export function parseDisplayedAttackIntent(intent: CombatIntent): ParsedEnemyAttack | SimulationResult {
   const type = intent.type;
   if (type.endsWith("DeathBlowIntent")) {
     return unsupportedResult([{ code: "deathblow-move-unsupported", message: "DeathBlow displays modified single-hit damage, but its special move execution is not modeled." }]);
@@ -97,7 +97,7 @@ export function resolveCurrentEnemyTurn(state: CombatState): SimulationResult {
     if (powerFailure) return powerFailure;
     if (enemy.currentIntents.kind !== "known") return uncertainResult([{ code: "enemy-intent-unknown", message: "Enemy " + enemy.id + " current intent is unknown." }]);
     if (enemy.currentIntents.value.length !== 1) return unsupportedResult([{ code: "compound-enemy-intent-unsupported", message: "Enemy " + enemy.id + " has zero or multiple intent entries." }]);
-    const parsed = parseIntent(enemy.currentIntents.value[0]);
+    const parsed = parseDisplayedAttackIntent(enemy.currentIntents.value[0]);
     if ("kind" in parsed) return parsed;
     parsedAttacks.push({ enemyId: enemy.id, attack: parsed });
   }
