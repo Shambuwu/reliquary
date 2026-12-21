@@ -47,6 +47,7 @@ export interface HeadlessCard {
   affliction: string | null
   affliction_amount: number
   costs_x: boolean
+  current_cost: number
   default_cost: number
 }
 
@@ -79,6 +80,8 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     card.enchantmentStatus == null ||
     card.afflictionAmount == null ||
     card.costsX == null ||
+    card.cost == null ||
+    !Number.isInteger(card.cost) ||
     card.defaultCost == null
   ) return null
 
@@ -91,6 +94,7 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     affliction: card.affliction ?? null,
     affliction_amount: card.afflictionAmount,
     costs_x: card.costsX,
+    current_cost: card.cost,
     default_cost: card.defaultCost
   }
 }
