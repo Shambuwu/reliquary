@@ -40,6 +40,8 @@ export function runSimulatorTests(): void {
   fixture.piles.relics = [];
   const state = adaptCombatSnapshot(fixture);
   const card = state.piles.hand.knownCards[0];
+  if (card.instanceId.kind !== "known") throw new Error("Expected fixture card instance identity.");
+  const cardInstanceId = card.instanceId.value;
   // A complete hidden draw pile is simulated in observed top-to-bottom order.
   const drawnBranch = drawUnknownCards(state, 1);
   assert.equal(drawnBranch.kind, "known");
@@ -71,7 +73,7 @@ export function runSimulatorTests(): void {
 
 
   const played = simulateCombatAction(state, {
-    kind: "play-card", cardInstanceId: card.instanceId, cardId: card.cardId, targetId: "enemy-1"
+    kind: "play-card", cardInstanceId, cardId: card.cardId, targetId: "enemy-1"
   });
   assert.equal(played.kind, "deterministic");
   if (played.kind === "deterministic") {
