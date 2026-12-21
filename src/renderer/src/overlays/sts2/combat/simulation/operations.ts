@@ -72,7 +72,7 @@ function validatePlayerHooks(state: CombatState): SimulationCheck<null> {
     return uncertainCheck("enemy-list-unknown", "Combat participants are not completely observed.");
   }
   for (const enemy of state.enemies.value) {
-    if (enemy.powers.kind === "unknown") {
+    if (enemy.powers.kind !== "known") {
       return uncertainCheck("enemy-power-list-unknown", "Enemy " + enemy.id + " power hooks are not completely observed.");
     }
     const unsupportedEnemyPowers = enemy.powers.value.filter((power) =>
