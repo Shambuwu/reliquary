@@ -4,7 +4,8 @@ import type {
   CombatPile,
   CombatPlayer,
   CombatState,
-  Knowledge
+  Knowledge,
+  Observation
 } from "./model";
 
 function cloneKnowledge<T>(
@@ -14,6 +15,12 @@ function cloneKnowledge<T>(
   return source.kind === "known"
     ? { kind: "known", value: cloneValue(source.value) }
     : { kind: "unknown", reason: source.reason };
+}
+
+function cloneObservation<T>(source: Observation<T>, cloneValue: (value: T) => T): Observation<T> {
+  if (source.kind === "known") return { kind: "known", value: cloneValue(source.value) };
+  if (source.kind === "incomplete") return { kind: "incomplete", known: cloneValue(source.known), reason: source.reason };
+  return { kind: "unknown", reason: source.reason };
 }
 
 function cloneCard(card: CombatCardInstance): CombatCardInstance {
@@ -56,7 +63,7 @@ function clonePlayer(player: CombatPlayer): CombatPlayer {
       isWax: cloneKnowledge(relic.isWax, (value) => value),
       isMelted: cloneKnowledge(relic.isMelted, (value) => value)
     }))),
-    potions: cloneKnowledge(player.potions, (potions) => potions.map((potion) => ({
+    potions: cloneObservation(player.potions, (potions) => potions.map((potion) => ({
       ...potion,
       potionId: cloneKnowledge(potion.potionId, (value) => value)
     })))
@@ -77,7 +84,7 @@ function cloneEnemy(enemy: CombatEnemy): CombatEnemy {
       duration: cloneKnowledge(power.duration, (value) => value),
       skipNextDurationTick: cloneKnowledge(power.skipNextDurationTick, (value) => value)
     }))),
-    currentIntents: cloneKnowledge(enemy.currentIntents, (intents) =>
+    currentIntents: cloneObservation(enemy.currentIntents, (intents) =>
       intents.map((intent) => ({
         ...intent,
         attack: cloneKnowledge(intent.attack, (attack) => ({
