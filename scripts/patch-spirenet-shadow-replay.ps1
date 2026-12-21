@@ -622,6 +622,22 @@ $headerHelpers = @'
         }
     }
 
+    private static string[] ReadStringArray(JsonNode? node)
+    {
+        if (node == null) return Array.Empty<string>();
+        if (node is not JsonArray array) throw new InvalidOperationException("branch_action_fingerprints must be an array.");
+        string[] values = new string[array.Count];
+        for (int i = 0; i < array.Count; i++)
+        {
+            if (array[i] is not JsonValue value || !value.TryGetValue(out string? text) || text == null)
+            {
+                throw new InvalidOperationException("branch_action_fingerprints contains a non-string value.");
+            }
+            values[i] = text;
+        }
+        return values;
+    }
+
     private static void CacheSnapshot(Dictionary<long, string> map, LinkedList<long> order, long sid, string json)
 '@
 $shadow = Replace-ExactOnce $shadow $cacheAnchor $headerHelpers "typed replay header and event validation helpers"
@@ -633,8 +649,13 @@ $summaryAfter = @'
             ["live_state_match"] = driver.LiveStateMatched,
             ["live_state_detail"] = driver.LiveStateDetail,
             ["live_state_fields_compared"] = driver.LiveStateFieldsCompared,
+            ["decision_snapshot"] = driver.DecisionSnapshot,
 '@
 $shadow = Replace-ExactOnce $shadow $summaryBefore $summaryAfter "typed replay response cursor"
+
+$okBefore = 'bool ok = status is "won" or "wiped" or "run_won" or "horizon" or "truncated" or "verified" or "cancelled";'
+$okAfter = 'bool ok = status is "won" or "wiped" or "run_won" or "horizon" or "truncated" or "verified" or "cancelled" or "decision";'
+$shadow = Replace-ExactOnce $shadow $okBefore $okAfter "decision status result"
 
 # Ensure the normal fair-play path remains the default. exact_replay is
 # explicit, and the typed replay route requires it.
