@@ -70,10 +70,16 @@ export class ScryObject {
    * (likely a field a newer game build renamed) impossible to act on. Naming
    * the key and the class turns one unexplained error into a fixable one.
    */
-  protected read(key: string): any {
+  protected read(key: string, field = false): any {
     let last: unknown
     for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
       try {
+        if (field) {
+          if (typeof this.obj.getFieldValue !== 'function') {
+            throw new ScryError('field reads are not supported by this Scry object')
+          }
+          return this.obj.getFieldValue(key)
+        }
         return this.obj.get(key)
       } catch (err) {
         last = err
@@ -90,8 +96,22 @@ export class ScryObject {
       }
     })()
     throw new ScryError(
-      `reading '${key}' on ${cls}: ${last instanceof Error ? last.message : String(last)}`
+      `reading ${field ? 'field' : 'member'} '${key}' on ${cls}: ${last instanceof Error ? last.message : String(last)}`
     )
+  }
+
+  /**
+   * Read a CLR field instead of a property. This is intentionally separate
+   * from read(): private fields such as CombatReplayWriter._replay must be
+   * named explicitly and are never discovered by property enumeration.
+   */
+  field(key: string, nullable?: boolean): any {
+    const value = this.read(key, true)
+    if (value === null || value === undefined) {
+      if (nullable) return null
+      throw new ScryError(`field ${key} is null`)
+    }
+    return value
   }
 
   unsafe(key: string): any {
