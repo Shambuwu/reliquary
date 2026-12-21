@@ -14,6 +14,7 @@ export type CombatEffect =
   | { type: 'gainEnergy'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'draw'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
+  | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
@@ -102,6 +103,7 @@ interface SimNode {
   actions: CombatPlanAction[]
   damageToEnemies: number
   blockGained: number
+  cardDamageBonuses: Record<string, number>
   cardsDrawn: number
   drawPileRemaining: number
 }
@@ -215,6 +217,7 @@ export function planCombat(
     actions: [],
     damageToEnemies: 0,
     blockGained: 0,
+    cardDamageBonuses: {},
     cardsDrawn: 0,
     drawPileRemaining: Math.max(0, Math.floor(input.drawPileCount ?? 0))
   }
@@ -360,7 +363,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
       for (const enemy of targets) {
         const effectAmount = effect.amountFromPlayerBlock
           ? next.player.block
-          : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+          : effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel + (next.cardDamageBonuses[candidate.card.id] ?? 0)
         const dealt = damageEnemy(next, enemy, effectAmount, effect.hits ?? 1, candidate.card.id)
         if (dealt > 0) descriptionParts.push(dealt + ' damage to ' + enemy.name)
       }
@@ -384,6 +387,10 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
     } else if (effect.type === 'createCard') {
       const amount = Math.max(0, Math.floor(effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel))
       if (amount > 0) descriptionParts.push('create ' + amount + ' ' + effect.cardId.replace(/_/g, ' '))
+    } else if (effect.type === 'increaseCardDamage') {
+      const amount = effect.amount + (effect.upgradeAmount ?? 0) * candidate.card.upgradeLevel
+      next.cardDamageBonuses[effect.cardId] = (next.cardDamageBonuses[effect.cardId] ?? 0) + amount
+      descriptionParts.push('increase ' + effect.cardId.replace(/_/g, ' ') + ' damage by ' + amount)
     } else if (effect.type === 'applyStatus') {
       if (effect.target === 'player') {
         next.player.statuses = addAppliedModifier(
@@ -757,6 +764,7 @@ function cloneNode(node: SimNode): SimNode {
     actions: [...node.actions],
     damageToEnemies: node.damageToEnemies,
     blockGained: node.blockGained,
+    cardDamageBonuses: { ...node.cardDamageBonuses },
     cardsDrawn: node.cardsDrawn,
     drawPileRemaining: node.drawPileRemaining
   }
@@ -770,6 +778,7 @@ function stateSignature(node: SimNode): string {
     node.player.block.toFixed(2),
     String(node.cardsDrawn),
     String(node.drawPileRemaining),
+    Object.entries(node.cardDamageBonuses).sort(([a],[b]) => a.localeCompare(b)).map(([id, amount]) => id + ':' + amount).join(','),
     node.player.statuses.map((status) => status.id + ':' + status.amount).join(','),
     node.player.powers.map((power) => power.id + ':' + power.amount).join(','),
     node.enemies
