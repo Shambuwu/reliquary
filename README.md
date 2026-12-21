@@ -53,6 +53,11 @@ rebuilt from scratch on Electron + React.
   S–F tier list, and a sortable metrics table — filtered by search, type, rarity, keyword,
   and colour, sliced by cohort (Solo/2P/…/A10) and character, with pinning, comparisons,
   and keyword tooltips throughout.
+- **SpireNet combat engine** — a dedicated dashboard tab explains the local simulation engine,
+  checks the exact installed game build, shows host and worker status, and installs or repairs
+  the game-specific host directly from Reliquary. Game assemblies and localization stay on
+  your PC; Reliquary prepares the isolated host locally and starts workers automatically for
+  complete live combat replays. Supported builds are shown in the tab.
 - **Living Spire home** — the companion window opens on a living title scene: four relic gems
   orbit the spire's crown carrying Game / Overlay / Advisor / Live-data health, and one line
   under the title names what is happening (and what to do next, when something is needed).
