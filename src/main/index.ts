@@ -420,16 +420,22 @@ function tryVerifyLatestCombat(): void {
     return
   }
 
+  const expectedGameCommit =
+    replay.version === 'v0.111.1' ? 'cc1f9462' :
+    replay.version === 'v0.115.0' ? '5b7e59a8' :
+    null
   if (
-    replay.version !== 'v0.115.0' ||
-    replay.gitCommit !== '5b7e59a8' ||
+    expectedGameCommit === null ||
+    replay.gitCommit !== expectedGameCommit ||
     replay.modelIdHash === null
   ) {
     publishHeadlessAdvisor({
       status: 'rejected',
       detail: replay.modelIdHash === null
-        ? 'The replay model-ID serialization hash is unavailable; SpireNet requires a complete v0.115.0 model profile.'
-        : `Replay profile mismatch: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}, expected v0.115.0/5b7e59a8.`,
+        ? `The ${replay.version} replay model-ID serialization hash is unavailable.`
+        : expectedGameCommit === null
+          ? `Unsupported SpireNet game profile: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}. Supported profiles are v0.111.1/cc1f9462 (public) and v0.115.0/5b7e59a8 (public-beta).`
+          : `Replay profile mismatch: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}, expected ${replay.version}/${expectedGameCommit}.`,
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: false,
@@ -490,7 +496,7 @@ function tryVerifyLatestCombat(): void {
   if (!spireNetHostPool) {
     publishHeadlessAdvisor({
       status: 'unavailable',
-      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the pinned STS2 v0.115.0/5b7e59a8 installation.',
+      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the currently installed supported game build (v0.111.1 public or v0.115.0 public-beta), then package Reliquary.',
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: null,
