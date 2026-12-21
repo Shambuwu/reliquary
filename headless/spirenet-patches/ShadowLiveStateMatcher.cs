@@ -136,7 +136,10 @@ internal static class ShadowLiveStateMatcher
             }
             CheckString(item, "id", actual[i].Id.Entry, label + "[" + i + "].id", mismatches, ref compared);
             CheckInt(item, "amount", actual[i].Amount, label + "[" + i + "].amount", mismatches, ref compared);
-            CheckBool(item, "skip_next_duration_tick", actual[i].SkipNextDurationTick, label + "[" + i + "].skip_next_duration_tick", mismatches, ref compared);
+            // The lifecycle flag is optional in Scry. Compare it only when observed.
+            bool? expectedTick = ReadBool(item, "skip_next_duration_tick");
+            if (expectedTick.HasValue)
+                CheckBool(item, "skip_next_duration_tick", actual[i].SkipNextDurationTick, label + "[" + i + "].skip_next_duration_tick", mismatches, ref compared);
         }
     }
 
