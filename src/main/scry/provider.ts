@@ -375,6 +375,7 @@ export class Sts2ScryProvider {
                   pile: msg.pile,
                   enemies: msg.enemies,
                   items: msg.items,
+                  combatReplay: msg.combatReplay ?? null,
                   readFailures: msg.readFailures
                 },
                 ctx
