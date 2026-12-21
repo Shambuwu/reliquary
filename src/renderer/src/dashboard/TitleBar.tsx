@@ -4,7 +4,7 @@ import { useMaximized } from '../hooks/useIpc'
 import { UpdateBanner } from './UpdateBanner'
 
 /** The four top-level dashboard tabs. */
-export type TabId = 'home' | 'codex' | 'journal' | 'settings'
+export type TabId = 'home' | 'codex' | 'journal' | 'spirenet' | 'settings'
 
 /**
  * Journal sits between Codex and Settings on purpose: the first three are
@@ -16,6 +16,7 @@ const TABS = [
   { id: 'home', label: 'Home', to: '/' },
   { id: 'codex', label: 'Codex', to: '/codex' },
   { id: 'journal', label: 'Journal', to: '/journal' },
+  { id: 'spirenet', label: 'SpireNet', to: '/spirenet' },
   { id: 'settings', label: 'Settings', to: '/settings' }
 ] as const satisfies readonly { id: TabId; label: string; to: string }[]
 
@@ -27,7 +28,7 @@ const TABS = [
  */
 export function tabForPath(pathname: string): TabId {
   const segment = pathname.split('/')[1] ?? ''
-  return segment === 'codex' || segment === 'journal' || segment === 'settings'
+  return segment === 'codex' || segment === 'journal' || segment === 'spirenet' || segment === 'settings'
     ? segment
     : 'home'
 }
