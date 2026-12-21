@@ -168,6 +168,13 @@ export function runStateAdapterTests(): void {
     kind: "unknown", reason: "field-not-observed"
   });
 
+  const duplicateEnemyIdentityFixture = createCombatSnapshotFixture();
+  duplicateEnemyIdentityFixture.enemies.enemies.push({
+    ...duplicateEnemyIdentityFixture.enemies.enemies[0]
+  });
+  const duplicateEnemyIdentity = adaptCombatSnapshot(duplicateEnemyIdentityFixture);
+  assert.deepEqual(duplicateEnemyIdentity.enemies, { kind: "unknown", reason: "incomplete-data" });
+
   const missingEnemyIdentityFixture = createCombatSnapshotFixture();
   missingEnemyIdentityFixture.enemies.enemies[0].id = null;
   const missingEnemyIdentity = adaptCombatSnapshot(missingEnemyIdentityFixture);
