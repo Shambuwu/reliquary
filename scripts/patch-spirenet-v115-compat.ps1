@@ -399,7 +399,7 @@ if (-not (Test-Path $bootstrapsPath)) { throw "SpireNet Bootstraps.cs is missing
 $bootstraps = Get-Content -Raw -Path $bootstrapsPath
 $localizationNoteBefore = @'
         PatchRegistry.Note("localization-managed-tables", "MegaCrit.Sts2.Core.Localization.LocManager (constructed without its Godot file loader)", "reflection construct", PatchCategory.Plumbing,
-            $"LocManager.Instance is populated from a pinned eng bundle (${tables.Count} tables, ${entries} entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. " +
+            $"LocManager.Instance is populated from a pinned eng bundle ({tables.Count} tables, {entries} entries, sha256 one of LocalizationBootstrap.AcceptedBundles) instead of res:// FileAccess. " +
             "Formatters are the game's own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.");
 '@
 $localizationNoteAfter = @'
