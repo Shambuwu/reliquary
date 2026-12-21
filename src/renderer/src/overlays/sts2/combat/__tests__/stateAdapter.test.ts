@@ -162,7 +162,7 @@ export function runStateAdapterTests(): void {
   });
 
   const missingCardIdentityFixture = createCombatSnapshotFixture();
-  missingCardIdentityFixture.piles.draw[0].instanceId = undefined;
+  delete missingCardIdentityFixture.piles.draw[0].instanceId;
   const missingCardIdentity = adaptCombatSnapshot(missingCardIdentityFixture);
   assert.deepEqual(missingCardIdentity.piles.draw.knownCards[0].instanceId, {
     kind: "unknown", reason: "field-not-observed"
