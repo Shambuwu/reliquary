@@ -4,7 +4,7 @@ import { createCombatSnapshotFixture } from "./fixtures";
 import { spendEnergy, gainBlock, damageEnemy, applyPower, drawUnknownCards, moveHandCardToDiscard } from "../simulation/operations";
 import { generateCombatActions } from "../actions/generate";
 import { resolveCardEffects } from "../simulation/effects";
-import { knownValue, unknownValue } from "../model";
+import { knownValue, unknownValue, type CombatEnemy, type CombatPower, type CombatState } from "../model";
 
 export function runSimulationTests(): void {
   const fixture = createCombatSnapshotFixture();
@@ -33,14 +33,14 @@ export function runSimulationTests(): void {
   // powers on the selected target. Incomplete/unsupported listeners stop the
   // transition instead of being silently ignored.
   if (state.enemies.kind === "known") {
-    const otherEnemyUnknownHooks = {
+    const otherEnemyUnknownHooks: CombatState = {
       ...state,
-      enemies: knownValue([
+      enemies: knownValue<CombatEnemy[]>([
         ...state.enemies.value,
         {
           ...state.enemies.value[0],
           id: "enemy-2",
-          powers: unknownValue("incomplete-data")
+          powers: unknownValue<CombatPower[]>("incomplete-data")
         }
       ])
     };
@@ -51,14 +51,19 @@ export function runSimulationTests(): void {
     );
     assert.equal(unknownHookDamage.kind, "uncertain");
 
-    const otherEnemyUnsupportedHooks = {
+    const otherEnemyUnsupportedHooks: CombatState = {
       ...state,
-      enemies: knownValue([
+      enemies: knownValue<CombatEnemy[]>([
         ...state.enemies.value,
         {
           ...state.enemies.value[0],
           id: "enemy-2",
-          powers: knownValue([{ id: "UNSUPPORTED_HOOK_POWER", amount: 1 }])
+          powers: knownValue<CombatPower[]>([{
+            id: "UNSUPPORTED_HOOK_POWER",
+            amount: 1,
+            duration: unknownValue<number>("field-not-observed"),
+            skipNextDurationTick: unknownValue<boolean>("field-not-observed")
+          }])
         }
       ])
     };
