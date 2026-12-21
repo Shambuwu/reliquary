@@ -36,7 +36,7 @@ function booleanKnowledge(value: boolean | null | undefined): Knowledge<boolean>
 }
 
 function powerKnowledge(
-  powers: Array<{ id: string; amount: number; skipNextDurationTick?: boolean | null }> | null | undefined,
+  powers: Array<{ id: string; amount: number }> | null | undefined,
   complete: boolean | undefined
 ): Knowledge<CombatPower[]> {
   if (powers == null) return unknownValue("field-not-observed");
@@ -52,7 +52,9 @@ function powerKnowledge(
         duration: power.id === "WEAK_POWER" || power.id === "VULNERABLE_POWER"
           ? knownValue(power.amount)
           : unknownValue("field-not-observed"),
-        skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
+        // SkipNextDurationTick is internal lifecycle state, not player-visible.
+        // It must come from verified simulated history, never from Scry.
+        skipNextDurationTick: unknownValue("field-not-observed"),
         durationDecrementHooksVerified: false
       }))
   );
