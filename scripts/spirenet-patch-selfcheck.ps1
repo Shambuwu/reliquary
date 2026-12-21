@@ -85,7 +85,8 @@ $decisionSnapshot = Get-Content -Raw -Path $decisionSnapshotPath
 $requiredSnapshotFields = @(
     '["skip_next_duration_tick"] = power.SkipNextDurationTick',
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
-    '["default_cost"] = card.EnergyCost.Canonical'
+    '["default_cost"] = card.EnergyCost.Canonical',
+    '["next_move_id"] = enemy.Monster?.NextMove?.StateId'
 )
 foreach ($needle in $requiredSnapshotFields) {
     if (-not $decisionSnapshot.Contains($needle)) {
@@ -99,6 +100,7 @@ foreach ($needle in @(
     'CheckBool(item, "skip_next_duration_tick"',
     'CheckInt(item, "enchantment_status"',
     'CheckInt(item, "default_cost"'
+    'enemy.Monster?.NextMove?.StateId'
 )) {
     if (-not $matcher.Contains($needle)) {
         throw "Pinned ShadowLiveStateMatcher no longer checks the expected live-state field: $needle"
