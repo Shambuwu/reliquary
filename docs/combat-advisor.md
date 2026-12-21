@@ -191,6 +191,79 @@ Source references (community decompile, not an official compatibility guarantee)
 - [ValuePropExtensions.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/ValueProps/ValuePropExtensions.cs)
 - [MonsterModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/MonsterModel.cs)
 
+### Phase 3: reuse of game enemy-turn prediction logic
+
+Investigation result: **no general-purpose, non-mutating enemy-turn prediction API was found in the inspected game source**. The game has an attack-damage preview path, but it does not simulate a complete enemy action or produce a resulting combat state.
+
+#### Existing preview and execution paths
+
+- `AttackIntent.GetSingleDamage(targets, owner)` evaluates the intent's `DamageCalc` delegate and passes the result through `Hook.ModifyDamage` with `ValueProp.Move`, `ModifyDamageHookType.All`, and `CardPreviewMode.None`. It returns a non-negative integer. `SingleAttackIntent.GetTotalDamage` returns this value; `MultiAttackIntent.GetTotalDamage` multiplies it by `Repeats`.
+- `AttackIntent.GetIntentDescription` and intent-label methods use the preview calculation. The attack preview is therefore structured inside the game model, but it remains an intent-level damage calculation, not an action result.
+- `DamageVar.UpdateCardPreview` is a card-visual preview path. It calls `Hook.ModifyDamage` and stores a `PreviewValue` on a dynamic variable. It is not an enemy-turn simulation API.
+- `MonsterModel.NextMove` is a `MoveState`. `MoveState.Intents` describes its displayed intents, but the action itself is the private `_onPerform` delegate. `MoveState.PerformMove(targets)` invokes that delegate. There is no separate prediction method on `MoveState` in the inspected source.
+- `Creature.TakeTurn` calls `MonsterModel.PerformMove`. That method invokes `NextMove.PerformMove`, advances the move-state machine, records history, and may remove a dead creature. It is execution, not prediction.
+- `CombatManager.ExecuteEnemyTurn` iterates a snapshot of `CombatState.Enemies`, checks that each enemy is still in the state, performs its intent and move, then calls `CheckWinCondition`. It is not safe to invoke for a preview.
+
+#### What the game's damage path actually resolves
+
+`CreatureCmd.Damage` is the authoritative damage execution path, but it is stateful and asynchronous. In order, it applies `Hook.ModifyDamage`, `Hook.AfterModifyingDamageAmount`, `Hook.BeforeDamageReceived`, Block consumption via `Creature.DamageBlockInternal`, HP-loss hooks before and after Osty redirection, `Creature.LoseHpInternal`, and then post-damage hooks such as `AfterBlockBroken`, `AfterCurrentHpChanged`, `AfterDamageGiven`, and `AfterDamageReceived`. Killed creatures are passed to `CreatureCmd.Kill`, which runs death hooks, removal checks, power cleanup, and combat-loss handling.
+
+The primitive `DamageBlockInternal` and `LoseHpInternal` methods account for Block and HP arithmetic, but they do not represent the complete damage pipeline. Calling `CreatureCmd.Damage` or `CreatureCmd.Kill` to obtain a predicted result would mutate live combat state and run game actions. They must not be used by the reader as prediction methods.
+
+`Hook.ModifyDamage` is synchronous and returns a modified number, but it iterates active hook listeners and calls model override methods (`ModifyDamageAdditive`, `ModifyDamageMultiplicative`, and `ModifyDamageCap`). The source does not establish a purity contract for arbitrary installed model/mod hooks. The subsequent damage-received and after-modification hooks are explicitly asynchronous and may run actions or mutate state. Thus even the synchronous modifier path should not be treated as a guaranteed side-effect-free API merely because its return type is numeric.
+
+#### Scry invocation and mutation boundary
+
+The current Scry bridge is a memory-inspection interface, not a managed method-invocation bridge:
+
+- `ScryObject.read/unsafe/object/number/string/boolean` use the native wrapper's `obj.get(key)` to read properties.
+- `GodotObject.getFieldValue(key)` reads a field value.
+- `GodotContext.getClass` obtains a managed class wrapper; it does not expose a method invocation facility.
+- The native module contract used by `connection.ts` exposes `Scry.connect`, `DotNetCoreScry.getModule`, and `GodotScry.getGodotEngine`. The typed wrappers in `godot.ts` expose property/field reads and Godot node traversal, not arbitrary managed method calls or delegate invocation.
+
+Consequently, the existing Scry integration can read the public `Repeats` getter and model fields, but cannot call `GetSingleDamage`, invoke the `DamageCalc` delegate, or call `MoveState.PerformMove`. Adding arbitrary invocation to this native memory reader would be a new capability with a much larger safety and compatibility surface, not a small reader extension. No such invocation was added.
+
+#### Combat-state cloning and sandboxing
+
+The inspected source does not provide a `CombatState.Clone` or whole-combat snapshot API. `CombatState.CloneCard` clones a card, while `AbstractModel.ClonePreservingMutability/MutableClone` clones an individual model through `MemberwiseClone` plus model-specific field cloning. These are not a deep clone of the connected graph of players, creatures, powers, monster move-state machines, RNG, run state, hooks, history, and manager state. Reconstructing that graph in a sandbox cannot be assumed isolated or behaviorally equivalent.
+
+`MoveState` stores its behavior as a delegate. A generic clone of the state object would not turn that delegate into a read-only prediction. Invoking it on live objects would execute the enemy action; invoking it against partially cloned objects could still reference captured live objects and external managers.
+
+#### Approach comparison
+
+| Approach | Accuracy | Scry access | Mutation risk | Coverage and complexity |
+|---|---|---|---|---|
+| A. Reuse an existing enemy-turn prediction API | No suitable complete API found. Intent preview alone is incomplete. | No API to invoke through current Scry. | Low only if a documented read-only API existed; none was identified. | Would be best if introduced by the game, but not currently available. |
+| B. Reuse game damage calculation | Can provide hook-modified per-hit intent damage when called in-game with the correct target and current state. Does not resolve the move or the complete damage pipeline. | Current Scry can read the repeat getter, but cannot invoke the method or delegate. | The synchronous hook path has no general purity guarantee; full damage hooks definitely execute actions. | Narrow value for preview; still requires a trusted move description and separate resolution. |
+| C. Limited independent simulator | Accurate only for explicitly verified action contracts and complete inputs. | Compatible with the current read-only snapshot boundary. | No live mutation if it operates only on copied data. | Lowest-risk available approach, but intentionally narrow and fail-closed. |
+
+#### Recommendation
+
+Keep the existing independent simulator and its uncertainty boundary. Do not add a Scry method-invocation facility and do not call game execution methods to discover outcomes.
+
+The smallest useful future extension would be a **game-side, version-specific read-only prediction contract** that returns a structured DTO for a deliberately bounded set of enemy moves. Such a contract would need to:
+1. Declare the current enemy action and all relevant targets without advancing the move state or RNG.
+2. Return per-hit damage, hit count, and whether damage modifiers have already been applied.
+3. Explicitly report unsupported secondary effects, damage-received hooks, summons, random branches, and death/combat-end behavior.
+4. Operate on a proven isolated state or implement a strictly read-only projection. It must not invoke `MoveState.PerformMove`, `CreatureCmd.Damage`, `CreatureCmd.Kill`, or any hook that executes actions.
+5. Be version-gated and tested against observed game outcomes before any DTO result can be treated as deterministic.
+
+Until a contract like that exists and is verified, continue treating live enemy turns as uncertain/unsupported. Do not infer damage from labels, and do not reapply modifiers to any future game-provided value that is already modified.
+
+Source references (decompiled community mirror at `64ed626b7ec9692bc54536b0123fc3cb580c28da`, not an official compatibility guarantee):
+- [AttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/AttackIntent.cs)
+- [SingleAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/SingleAttackIntent.cs)
+- [MultiAttackIntent.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/Intents/MultiAttackIntent.cs)
+- [MoveState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/MonsterMoves/MonsterMoveStateMachine/MoveState.cs)
+- [MonsterModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/MonsterModel.cs)
+- [CombatManager.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatManager.cs)
+- [Creature.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Entities/Creatures/Creature.cs)
+- [CreatureCmd.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Commands/CreatureCmd.cs)
+- [Hook.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Hooks/Hook.cs)
+- [DamageVar.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Localization/DynamicVars/DamageVar.cs)
+- [CombatState.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Combat/CombatState.cs)
+- [AbstractModel.cs](https://github.com/Hexpion/Slay-the-spire-2/blob/64ed626b7ec9692bc54536b0123fc3cb580c28da/Slay%20the%20Spire%202/src/Core/Models/AbstractModel.cs)
+
 ### Strength, Weak, and Vulnerable lifecycle
 
 Source inspection confirms the following lifecycle rules:
