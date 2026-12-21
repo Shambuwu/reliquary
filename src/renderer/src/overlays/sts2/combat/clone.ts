@@ -42,6 +42,7 @@ function clonePlayer(player: CombatPlayer): CombatPlayer {
     maxHp: cloneKnowledge(player.maxHp, (value) => value),
     block: cloneKnowledge(player.block, (value) => value),
     energy: cloneKnowledge(player.energy, (value) => value),
+    maxEnergy: cloneKnowledge(player.maxEnergy, (value) => value),
     stars: cloneKnowledge(player.stars, (value) => value),
     powers: cloneKnowledge(player.powers, (powers) => powers.map((power) => ({
       ...power,
@@ -89,13 +90,15 @@ export function cloneCombatState(state: CombatState): CombatState {
     schemaVersion: 1,
     combatActive: cloneKnowledge(state.combatActive, (value) => value),
     turnPhase: cloneKnowledge(state.turnPhase, (value) => value),
+    roundNumber: cloneKnowledge(state.roundNumber, (value) => value),
     player: clonePlayer(state.player),
     enemies: cloneKnowledge(state.enemies, (enemies) => enemies.map(cloneEnemy)),
     piles: {
       draw: clonePile(state.piles.draw),
       hand: clonePile(state.piles.hand),
       discard: clonePile(state.piles.discard),
-      exhaust: clonePile(state.piles.exhaust)
+      exhaust: clonePile(state.piles.exhaust),
+      play: clonePile(state.piles.play)
     }
   };
 }
