@@ -55,6 +55,7 @@ try {
     platform: "node",
     format: "esm",
     target: "node20",
+    alias: { "@shared/types": join(repo, "src/shared/types.ts") },
     logLevel: "warning"
   });
 

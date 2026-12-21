@@ -388,10 +388,14 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
   }
   const readPowers = (creature: any): RawCombatPower[] | null => {
     try {
-      return creature._powers.map((power: any) => ({
+      const powers: RawCombatPower[] = creature._powers.map((power: any) => ({
         id: power.Id.Entry,
         amount: power.Amount
-      })).filter((power: RawCombatPower) => !!power.id && Number.isFinite(power.amount))
+      }))
+      // A filtered/partial list is not a known-empty or complete powers list.
+      return powers.every((power) => !!power.id && Number.isFinite(power.amount))
+        ? powers
+        : null
     } catch {
       return null
     }

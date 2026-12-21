@@ -72,14 +72,16 @@ export function runStateAdapterTests(): void {
   });
 
   // Count may be unavailable even while the pile itself is readable.
+  const availability = fixture.piles.availability;
+  if (!availability) throw new Error("Fixture must include pile availability.");
   const countUnavailable = adaptCombatSnapshot({
     piles: {
       ...fixture.piles,
       drawCount: null,
       availability: {
-        ...fixture.piles.availability,
+        ...availability,
         counts: {
-          ...fixture.piles.availability.counts,
+          ...availability.counts,
           draw: true
         }
       }
