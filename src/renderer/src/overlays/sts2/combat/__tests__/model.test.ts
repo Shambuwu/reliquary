@@ -72,7 +72,7 @@ export function runModelTests(): void {
   assert.notStrictEqual(copy.piles.draw.knownCards[0], source.piles.draw.knownCards[0]);
   copy.piles.draw.knownCards[0].upgradeLevel = 3;
   assert.equal(source.piles.draw.knownCards[0].upgradeLevel, 0);
-  copy.piles.play.knownCards.push({ ...copy.piles.draw.knownCards[0], instanceId: "branch-only" });
+  copy.piles.play.knownCards.push({ ...copy.piles.draw.knownCards[0], instanceId: { kind: "known", value: "branch-only" } });
   assert.equal(source.piles.play.knownCards.length, 0);
   assert.notStrictEqual(copy.piles.hand.knownCards, source.piles.hand.knownCards);
   copy.piles.hand.knownCards[0].upgradeLevel = 2;
