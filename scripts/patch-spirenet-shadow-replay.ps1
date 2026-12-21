@@ -57,6 +57,11 @@ Set-Content -Path $sessionPath -Value $session -NoNewline -Encoding utf8
 $shadowPath = Join-Path $HostRoot "SpireHost.Search\ShadowServe.cs"
 $shadow = (Get-Content -Raw -Path $shadowPath) -replace "\r\n", "\n"
 
+$usingBefore = 'using MegaCrit.Sts2.Core.Runs;'
+$usingAfter = 'using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;'
+$shadow = Replace-ExactOnce $shadow $usingBefore $usingAfter "model-id serialization namespace"
+
 # Parse and validate the event-based request. The legacy replay_actions route
 # remains available, but typed events and integer replay indexes are mutually
 # exclusive to prevent accidentally applying two competing histories.
@@ -97,6 +102,10 @@ bool resampleMacro = ReadBool(req, "resample_macro", false);
                 req["game_commit"]?.GetValue<string>() != "d09d48e5")
             {
                 throw new InvalidOperationException("typed replay is pinned to STS2 v0.113.1/d09d48e5.");
+            }
+            if (ReadLong(req, "model_id_hash", -1) != ModelIdSerializationCache.Hash)
+            {
+                throw new InvalidOperationException("replay model_id_hash does not match the host's initialized model serialization cache.");
             }
             if (expectedHash == 0UL || expectedKind < 0 || expectedNActions <= 0)
             {
@@ -297,7 +306,7 @@ $replayMethod = @'
                 }
 
                 JsonObject? replayEvent = ShadowReplayMapping.NextRelevantEvent(
-                    _replayEvents!, ref _replayEventIdx, decision);
+                    _replayEvents!, ref _replayEventIdx, decision, ctx);
                 if (replayEvent == null)
                 {
                     return null;
