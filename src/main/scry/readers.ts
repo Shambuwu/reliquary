@@ -15,10 +15,29 @@ import type { GodotContext } from './godot'
 // Per-reader-process cursor for incremental reads from the game's live MCR list.
 let lastCombatReplayToken: string | null = null
 let lastCombatReplayEventCount = 0
+let lastCombatInventoryDiagnostic: string | null = null
 
 function resetCombatReplayCursor(): void {
   lastCombatReplayToken = null
   lastCombatReplayEventCount = 0
+}
+
+function readErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Log the first actionable cause, but do not flood the reader log every poll. */
+function reportCombatInventoryDiagnostic(relics: string | null, potions: string | null): void {
+  const parts = [relics, potions].filter((value): value is string => value !== null)
+  const next = parts.length > 0 ? parts.join('; ') : null
+  if (next === lastCombatInventoryDiagnostic) return
+  const previous = lastCombatInventoryDiagnostic
+  lastCombatInventoryDiagnostic = next
+  if (next) {
+    console.warn('[reader] combat inventory incomplete: ' + next)
+  } else if (previous !== null) {
+    console.log('[reader] combat inventory read recovered')
+  }
 }
 import { List, ScryObject } from './scryObject'
 import {
@@ -333,15 +352,21 @@ export function readPileState(context: GodotContext): RawPileState | null {
   let relicInstancesComplete = false
   let potionSlots: Array<{ id: string | null; readable: boolean }> | null = null
   let potionSlotsComplete = false
+  let relicsFailure: string | null = null
+  let potionsFailure: string | null = null
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
+    if (!player) {
+      relicsFailure = 'local player could not be resolved from RunState._players and LocalContext.NetId'
+      potionsFailure = 'local player could not be resolved from RunState._players and LocalContext.NetId'
+    }
     try {
       if (player) {
         const relicList = player.Relics
         const relicVersion = relicList.version
         const relicCount = relicList.number('_size')
-        if (relicCount === null || !Number.isInteger(relicCount) || relicCount < 0) throw new Error('Invalid relic list size')
+        if (relicCount === null || !Number.isInteger(relicCount) || relicCount < 0) throw new Error('Relics._size was invalid: ' + String(relicCount))
         const relicItems = relicList.items
         relics = []
         relicsComplete = true
@@ -352,14 +377,16 @@ export function readPileState(context: GodotContext): RawPileState | null {
           if (!relic) {
             relicsComplete = false
             relicInstancesComplete = false
+            relicsFailure = 'Relics slot ' + relicIndex + ' was null or unreadable'
             break
           }
           let id: string
           try {
             id = relic.Id.Entry
-          } catch {
+          } catch (error) {
             relicsComplete = false
             relicInstancesComplete = false
+            relicsFailure = 'Relics[' + relicIndex + '].Id.Entry: ' + readErrorMessage(error)
             break
           }
           relics.push(id)
@@ -367,29 +394,43 @@ export function readPileState(context: GodotContext): RawPileState | null {
           let stackCount: number | null = null
           let isWax: boolean | null = null
           let isMelted: boolean | null = null
-          try { status = relic.Status } catch { relicInstancesComplete = false }
-          try { stackCount = relic.StackCount } catch { relicInstancesComplete = false }
-          try { isWax = relic.IsWax } catch { relicInstancesComplete = false }
-          try { isMelted = relic.IsMelted } catch { relicInstancesComplete = false }
+          try { status = relic.Status } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].Status: ' + readErrorMessage(error)
+          }
+          try { stackCount = relic.StackCount } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].StackCount: ' + readErrorMessage(error)
+          }
+          try { isWax = relic.IsWax } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].IsWax: ' + readErrorMessage(error)
+          }
+          try { isMelted = relic.IsMelted } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].IsMelted: ' + readErrorMessage(error)
+          }
           relicInstances.push({ id, status, stackCount, isWax, isMelted })
         }
         if (relicList.version !== relicVersion) {
           relicsComplete = false
           relicInstancesComplete = false
+          relicsFailure = 'Relics._version changed while the list was being read'
         }
       }
-    } catch {
+    } catch (error) {
       relics = null
       relicsComplete = false
       relicInstances = null
       relicInstancesComplete = false
+      relicsFailure ??= 'Player.Relics list access: ' + readErrorMessage(error)
     }
     try {
       if (player) {
         const potionList = player.PotionSlots
         const potionVersion = potionList.version
         const potionCount = potionList.number('_size')
-        if (potionCount === null || !Number.isInteger(potionCount) || potionCount < 0) throw new Error('Invalid potion slot list size')
+        if (potionCount === null || !Number.isInteger(potionCount) || potionCount < 0) throw new Error('PotionSlots._size was invalid: ' + String(potionCount))
         const potionItems = potionList.items
         potionSlots = []
         potionSlotsComplete = true
@@ -400,20 +441,23 @@ export function readPileState(context: GodotContext): RawPileState | null {
           } else {
             try {
               potionSlots.push({ id: potion.Id.Entry, readable: true })
-            } catch {
+            } catch (error) {
               potionSlots.push({ id: null, readable: false })
               potionSlotsComplete = false
+              potionsFailure ??= 'PotionSlots[' + potionIndex + '].Id.Entry: ' + readErrorMessage(error)
             }
           }
         }
         if (potionList.version !== potionVersion) {
           potionSlots = null
           potionSlotsComplete = false
+          potionsFailure = 'PotionSlots._version changed while the list was being read'
         }
       }
-    } catch {
+    } catch (error) {
       potionSlots = null
       potionSlotsComplete = false
+      potionsFailure ??= 'Player.PotionSlots list access: ' + readErrorMessage(error)
     }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
@@ -441,6 +485,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
+    reportCombatInventoryDiagnostic(null, null)
     return {
       draw: [],
       discard: [],
@@ -488,6 +533,11 @@ export function readPileState(context: GodotContext): RawPileState | null {
   const discardCards = discardRead.cards
   const exhaustCards = exhaustRead.cards
   const playCards = playRead.cards
+
+  reportCombatInventoryDiagnostic(
+    relicInstancesComplete ? null : relicsFailure ?? 'relic instances were not confirmed complete',
+    potionSlotsComplete ? null : potionsFailure ?? 'potion slots were not confirmed complete'
+  )
 
   return {
     draw: drawCards,
