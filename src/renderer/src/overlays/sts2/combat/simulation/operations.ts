@@ -27,7 +27,7 @@ export function validatePileAccounting(state: CombatState): SimulationCheck<null
     }))
   );
   const seenInstances = new Set<string>();
-  for (const [pileName, pile] of piles) {
+  for (const [, pile] of piles) {
     for (const card of pile.knownCards) {
       if (card.instanceId.kind !== "known") continue;
       if (seenInstances.has(card.instanceId.value)) {
