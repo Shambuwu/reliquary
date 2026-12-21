@@ -697,5 +697,11 @@ $resampleBlockPatched = @'
 '@
 $shadow = Replace-ExactOnce $shadow $resampleBlock $resampleBlockPatched "exact replay resampler switch"
 
+# Snapshot-only and branch modes do not force a rollout action at the target
+# boundary. Keep the existing action-index validation for the legacy modes.
+$forcedActionBefore = 'if ((uint)_forcedAction >= (uint)decision.Actions.Count)'
+$forcedActionAfter = 'if (_mode is not ("decision" or "branch") && (uint)_forcedAction >= (uint)decision.Actions.Count)'
+$shadow = Replace-ExactOnce $shadow $forcedActionBefore $forcedActionAfter "forced action validation guard"
+
 Set-Content -Path $shadowPath -Value $shadow -NoNewline -Encoding utf8
 Write-Host "SpireNet v1.1 Reliquary typed MCR replay adapter injected and verified."
