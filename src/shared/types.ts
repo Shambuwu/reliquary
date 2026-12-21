@@ -61,6 +61,8 @@ export interface TrackerState {
 
 /** A single card instance in a pile. */
 export interface Sts2Card {
+  /** Stable live model identity string; never a Scry/Godot object reference. */
+  instanceId?: string
   id: string
   upgradeLevel: number
   enchantment: string | null
@@ -72,7 +74,7 @@ export interface Sts2Card {
   cost: number | null
   /** Printed/base cost; null = variable. */
   defaultCost: number | null
-  costsX: boolean
+  costsX: boolean | null
   /** Populated by the DeckTracker grouping pass (not from scry). */
   count?: number
   total?: number
@@ -107,17 +109,20 @@ export type Sts2CardData = Record<string, Sts2CardInfo>
 
 /**
  * Count and composition availability are independent. Composition is marked
- * available only when every entry in that pile was materialized. Draw has a
- * count but intentionally has no player-visible composition.
+ * available only when every entry in that pile was materialized. Internal-state
+ * planning may use ordered draw and play pile identities when the read is complete.
  */
 export interface Sts2PileAvailability {
   counts: {
     draw: boolean
+    play: boolean
     hand: boolean
     discard: boolean
     exhaust: boolean
   }
   compositions: {
+    draw: boolean
+    play: boolean
     hand: boolean
     discard: boolean
     exhaust: boolean
@@ -126,18 +131,20 @@ export interface Sts2PileAvailability {
 }
 
 /**
- * Combat pile snapshot. The legacy draw array remains for the existing Deck
- * Tracker UI. The independent Combat Advisor state adapter must not copy its
- * card identities or ordering into the search-engine model.
+ * Combat pile snapshot. Pile arrays preserve the game's ordered CardPile
+ * contents. Composition availability independently certifies every slot.
  */
 export interface Sts2PileState {
   draw: Sts2Card[]
   hand: Sts2Card[]
   discard: Sts2Card[]
+  /** Current-turn play pile, when the combat model list was readable. */
+  play?: Sts2Card[]
   /** Present when the exhaust pile was read. */
   exhaust?: Sts2Card[]
   /** Native list sizes, independent of successful card materialisation. */
   drawCount?: number | null
+  playCount?: number | null
   handCount?: number | null
   discardCount?: number | null
   exhaustCount?: number | null
@@ -205,6 +212,8 @@ export interface Sts2CombatModifier extends Sts2CombatPower {
 /** Combat resources read from the player's live combat state. */
 export interface Sts2CombatPlayerState {
   energy: number | null
+  maxEnergy?: number | null
+  stars?: number | null
   currentHp: number | null
   maxHp: number | null
   block: number | null
@@ -226,7 +235,10 @@ export interface Sts2Enemy {
   powers?: Sts2CombatPower[] | null
   /** False when one or more list entries could not be materialized. */
   powersComplete?: boolean
-  intents: Sts2Intent[]
+  /** null means the intent list could not be read; [] can be a known-empty list. */
+  intents?: Sts2Intent[] | null
+  /** False means the returned prefix may be incomplete. */
+  intentsComplete?: boolean
 }
 
 export interface Sts2EnemiesState {
@@ -236,6 +248,7 @@ export interface Sts2EnemiesState {
   isCombatInProgress: boolean
   /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide). */
   currentSide: number
+  roundNumber?: number | null
 }
 
 export interface Sts2Room {
