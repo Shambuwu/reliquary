@@ -4,7 +4,8 @@ import {
   validateCombatPile,
   type CombatPower,
   type CombatState,
-  type Knowledge
+  type Knowledge,
+  type Observation
 } from "../model";
 import {
   knownCheck,
@@ -191,7 +192,7 @@ export function applyPower(
   if (playerHooks.kind !== "known") return playerHooks;
 
   const next = cloneCombatState(state);
-  const powersKnowledge: Knowledge<CombatPower[]> =
+  const powersKnowledge: Observation<CombatPower[]> =
     target.side === "player"
       ? next.player.powers
       : next.enemies.kind === "known"
