@@ -51,7 +51,7 @@ internal static class ShadowDecisionSnapshot
                 ["source_id"] = sourceId,
                 ["card_id"] = card?.Id.Entry,
                 ["card_upgrade"] = card?.CurrentUpgradeLevel,
-                ["card_cost"] = card?.EnergyCost.GetResolved(),
+                ["card_cost"] = card?.EnergyCost.Canonical,
                 ["card_costs_x"] = card?.EnergyCost.CostsX,
                 ["target_id"] = target?.CombatId,
                 ["target_model_id"] = target?.ModelId.Entry,
@@ -170,7 +170,7 @@ internal static class ShadowDecisionSnapshot
                 ["enchantment_amount"] = card.Enchantment?.Amount ?? 0,
                 ["affliction"] = card.Affliction?.Id.Entry,
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
-                ["cost"] = card.EnergyCost.GetResolved(),
+                ["cost"] = card.EnergyCost.Canonical,
                 ["costs_x"] = card.EnergyCost.CostsX
             });
         }
