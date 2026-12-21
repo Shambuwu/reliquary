@@ -73,12 +73,13 @@ function netAction(type: string, fields: Record<string, unknown>): FakeObject {
 }
 
 function gameActionEvent(action: FakeObject): FakeObject {
-  return new FakeObject({}, { eventType: 1, action }, 'CombatReplayEvent');
+  return new FakeObject({}, { eventType: 1, playerId: 123, action }, 'CombatReplayEvent');
 }
 
 function hookEvent(hookId: number, gameActionType: number): FakeObject {
   return new FakeObject({}, {
     eventType: 2,
+    playerId: 123,
     hookId,
     gameActionType
   }, 'CombatReplayEvent');
@@ -94,9 +95,10 @@ function resumeEvent(actionId: number): FakeObject {
 function choiceEvent(choiceId: number, indexes: number[], combatCardIndexes: number[]): FakeObject {
   return new FakeObject({}, {
     eventType: 4,
+    playerId: 123,
     choiceId,
     playerChoiceResult: new FakeObject({}, {
-      type: 5,
+      type: 6,
       indexes: new FakeList(indexes),
       combatCards: new FakeList(combatCardIndexes.map(netCard))
     }, 'NetPlayerChoiceResult')
@@ -109,7 +111,16 @@ function makeReplay(address: string, events: FakeList): FakeObject {
       version: 'v0.113.1',
       gitCommit: 'd09d48e5',
       modelIdHash: 123,
-      serializableRun: new FakeObject({}, {}, 'SerializableRun'),
+      serializableRun: new FakeObject({
+        StartTime: 123456,
+        CurrentActIndex: 1,
+        Players: new FakeList([new FakeObject({}, {}, 'SerializablePlayer')]),
+        PreFinishedRoom: null
+      }, {}, 'SerializableRun'),
+      choiceIds: new FakeList([2, 4]),
+      nextActionId: 10,
+      nextChecksumId: 12,
+      nextHookId: 14,
       events,
       checksumData: new FakeList([])
     }, 'CombatReplay', address)
@@ -118,7 +129,7 @@ function makeReplay(address: string, events: FakeList): FakeObject {
 
 function contextWithReplay(replay: FakeObject | null): GodotContext {
   const writer = new FakeObject({}, { _replay: replay }, 'CombatReplayWriter');
-  const manager = new FakeObject({ CombatReplayWriter: writer }, {}, 'RunManager');
+  const manager = new FakeObject({ CombatReplayWriter: writer, _startTime: 123456 }, {}, 'RunManager');
   const klass = new FakeObject({ Instance: manager }, {}, 'RunManagerType');
   return {
     getClass: () => klass as never
@@ -157,7 +168,7 @@ export function runCombatReplayTests(): void {
   assert.equal(first.events[1].gameActionType, 4);
   assert.equal(first.events[2].actionId, 7);
   assert.equal(first.events[3].choiceId, 91);
-  assert.equal(first.events[3].choiceType, 5);
+  assert.equal(first.events[3].choiceType, 6);
   assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
   assert.deepEqual(first.events[3].choiceCombatCardIndexes, [17, 18]);
   assert.equal(first.checkpointPresent, true);
