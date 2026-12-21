@@ -140,6 +140,40 @@ export function runStateAdapterTests(): void {
 
 
   assert.deepEqual(state.player.potions, { kind: "unknown", reason: "field-not-observed" });
+  assert.equal(typeof state.piles.draw.knownCards[0].instanceId, "string");
+  assert.equal("baseAddress" in state.piles.draw.knownCards[0], false);
+
+  const unknownCostFixture = createCombatSnapshotFixture();
+  unknownCostFixture.piles.hand[0].costsX = null;
+  const unknownCostState = adaptCombatSnapshot(unknownCostFixture);
+  assert.deepEqual(unknownCostState.piles.hand.knownCards[0].costsX, {
+    kind: "unknown", reason: "field-not-observed"
+  });
+
+  const emptyPotionSlots = adaptCombatSnapshot({
+    piles: { ...fixture.piles, potionSlots: [], potionSlotsComplete: true },
+    enemies: fixture.enemies
+  });
+  assert.deepEqual(emptyPotionSlots.player.potions, { kind: "known", value: [] });
+
+  const partialEnemyList = adaptCombatSnapshot({
+    piles: fixture.piles,
+    enemies: { ...fixture.enemies, enemiesComplete: false }
+  });
+  assert.deepEqual(partialEnemyList.enemies, { kind: "unknown", reason: "incomplete-data" });
+
+  const orderedEnemiesFixture = createCombatSnapshotFixture();
+  orderedEnemiesFixture.enemies.enemies.push({
+    ...orderedEnemiesFixture.enemies.enemies[0],
+    id: "enemy-second",
+    modelId: "SECOND_ENEMY"
+  });
+  const orderedEnemies = adaptCombatSnapshot(orderedEnemiesFixture);
+  if (orderedEnemies.enemies.kind !== "known") throw new Error("Expected complete enemy list.");
+  assert.deepEqual(orderedEnemies.enemies.value.map((enemy) => enemy.id), [
+    "enemy-1", "enemy-second"
+  ]);
+
   // Relic identity may be known while mutable instance fields remain unknown.
   assert.equal(state.player.relics.kind, "known");
   if (state.player.relics.kind === "known") {
