@@ -70,8 +70,10 @@ export interface Sts2Card {
   affliction?: string | null
   isPermanent: boolean
   hasBeenCycled: boolean
-  /** Current energy cost; null = "use default". */
+  /** Local-only cost after card-local modifiers; excludes global combat hooks. */
   cost: number | null
+  /** True only when the producer has verified global cost hooks are included. */
+  costIsHookComplete?: boolean
   /** Printed/base cost; null = variable. */
   defaultCost: number | null
   costsX: boolean | null
