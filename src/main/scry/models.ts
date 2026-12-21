@@ -1188,6 +1188,10 @@ export class CombatReplayEventModel extends ScryObject {
   get EventType(): number {
     return this.field('eventType') as number
   }
+  get PlayerId(): string | null {
+    const value = this.field('playerId', true)
+    return value === null || value === undefined ? null : String(value)
+  }
   get Action(): ScryObject | null {
     const value = this.field('action', true)
     return value ? new ScryObject(value) : null
@@ -1250,6 +1254,49 @@ export class CombatReplayEventModel extends ScryObject {
       return null
     }
   }
+
+  get ChoiceDeckCardIndexes(): number[] | null {
+    try {
+      const value = this.field('playerChoiceResult', true)
+      if (!value) return null
+      const result = new ScryObject(value)
+      const listValue = result.field('deckCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const indexes: number[] = []
+      for (const card of list) {
+        if (!card) return null
+        const index = card.number('DeckIndex', true)
+        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
+
+  get ChoiceCanonicalCardIds(): string[] | null {
+    try {
+      const value = this.field('playerChoiceResult', true)
+      if (!value) return null
+      const result = new ScryObject(value)
+      const listValue = result.field('canonicalCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const ids: string[] = []
+      for (const card of list) {
+        if (!card) return null
+        const id = card.object('Id', true)
+        const entry = id ? new ScryObject(id).string('Entry', true) : null
+        if (!entry) return null
+        ids.push(entry)
+      }
+      return ids
+    } catch {
+      return null
+    }
+  }
 }
 
 export class CombatReplayModel extends ScryObject {
@@ -1261,6 +1308,70 @@ export class CombatReplayModel extends ScryObject {
   }
   get ModelIdHash(): number {
     return this.field('modelIdHash') as number
+  }
+  get ChoiceIds(): number[] {
+    const list = new List<number>(this.field('choiceIds'))
+    const out: number[] = []
+    for (const value of list) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw new ScryError('replay choiceIds contains an invalid value')
+      }
+      out.push(value)
+    }
+    return out
+  }
+  get NextActionId(): number {
+    return this.field('nextActionId') as number
+  }
+  get NextChecksumId(): number {
+    return this.field('nextChecksumId') as number
+  }
+  get NextHookId(): number {
+    return this.field('nextHookId') as number
+  }
+  get RewardIds(): number[] {
+    try {
+      const list = new List<number>(this.field('rewardIds'))
+      const out: number[] = []
+      for (const value of list) {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+          throw new ScryError('replay rewardIds contains an invalid value')
+        }
+        out.push(value)
+      }
+      return out
+    } catch {
+      // Reward id fast-forward exists in some supported game revisions. Missing
+      // optional field is reported as an empty list; the replay version/hash gate
+      // is still checked by the host before execution.
+      return []
+    }
+  }
+  get CheckpointStartTime(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      return checkpoint ? checkpoint.number('StartTime', true) : null
+    } catch {
+      return null
+    }
+  }
+  get CheckpointActIndex(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      return checkpoint ? checkpoint.number('CurrentActIndex', true) : null
+    } catch {
+      return null
+    }
+  }
+  get CheckpointPlayerCount(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      if (!checkpoint) return null
+      const players = new List(checkpoint.object('Players'))
+      return players.length
+    } catch {
+      return null
+    }
   }
   get Checkpoint(): ScryObject | null {
     const value = this.field('serializableRun', true)
