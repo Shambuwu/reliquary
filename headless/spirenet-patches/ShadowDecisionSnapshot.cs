@@ -1,0 +1,165 @@
+using System;
+using System.Linq;
+using System.Text.Json.Nodes;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Rooms;
+using SpireHost.Driver;
+using SpireHost.Sim;
+
+namespace SpireHost.Search;
+
+/// <summary>
+/// A private, full-information decision envelope for the Reliquary search
+/// coordinator. It is never sent to the game client or used as an observation.
+/// Legal actions come directly from SpireNet's production decision handler.
+/// </summary>
+internal static class ShadowDecisionSnapshot
+{
+    public static JsonObject Capture(RunContext ctx, Decision decision)
+    {
+        if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
+        {
+            throw new InvalidOperationException("Decision snapshots are only available during active combat.");
+        }
+
+        Player player = ctx.LocalPlayer;
+        var pcs = player.PlayerCombatState ?? throw new InvalidOperationException("PlayerCombatState is unavailable.");
+        var combat = room.CombatState;
+
+        JsonArray actions = new JsonArray();
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            LegalAction action = decision.Actions[i];
+            Creature? target = action.Target.IsNone ? null : action.Target.Creature;
+            CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
+            string fingerprint = ActionFingerprint(action, target, card);
+            JsonObject item = new JsonObject
+            {
+                ["index"] = i,
+                ["fingerprint"] = fingerprint,
+                ["verb"] = action.Verb.ToString(),
+                ["source_kind"] = action.Source.Kind.ToString(),
+                ["source_index"] = action.Source.Index,
+                ["card_id"] = card?.Id.Entry,
+                ["card_upgrade"] = card?.CurrentUpgradeLevel,
+                ["card_cost"] = card?.EnergyCost.GetResolved(),
+                ["card_costs_x"] = card?.EnergyCost.CostsX,
+                ["target_id"] = target?.CombatId,
+                ["target_model_id"] = target?.ModelId.Entry,
+                ["target_hp"] = target?.CurrentHp,
+                ["target_block"] = target?.Block,
+            };
+            actions.Add(item);
+        }
+
+        JsonArray enemies = new JsonArray();
+        foreach (Creature enemy in combat.Enemies.Where(c => c.IsAlive))
+        {
+            JsonArray powers = new JsonArray();
+            foreach (PowerModel power in enemy.Powers)
+            {
+                powers.Add(new JsonObject
+                {
+                    ["id"] = power.Id.Entry,
+                    ["amount"] = power.Amount
+                });
+            }
+
+            enemies.Add(new JsonObject
+            {
+                ["combat_id"] = enemy.CombatId,
+                ["model_id"] = enemy.ModelId.Entry,
+                ["current_hp"] = enemy.CurrentHp,
+                ["max_hp"] = enemy.MaxHp,
+                ["block"] = enemy.Block,
+                ["next_move_id"] = enemy.Monster?.NextMove?.StateId,
+                ["powers"] = powers
+            });
+        }
+
+        JsonArray hand = Cards(pcs.Hand.Cards);
+        JsonArray draw = Cards(pcs.DrawPile.Cards);
+        JsonArray discard = Cards(pcs.DiscardPile.Cards);
+        JsonArray play = Cards(pcs.PlayPile.Cards);
+        JsonArray exhaust = Cards(pcs.ExhaustPile.Cards);
+        JsonArray playerPowers = new JsonArray();
+        foreach (PowerModel power in player.Creature.Powers)
+        {
+            playerPowers.Add(new JsonObject
+            {
+                ["id"] = power.Id.Entry,
+                ["amount"] = power.Amount
+            });
+        }
+        JsonArray potions = new JsonArray();
+        foreach (PotionModel? potion in player.PotionSlots)
+        {
+            potions.Add(potion?.Id.Entry);
+        }
+
+        return new JsonObject
+        {
+            ["decision_kind"] = decision.Kind.ToString(),
+            ["action_count"] = decision.Actions.Count,
+            ["actions"] = actions,
+            ["state_signature"] = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16"),
+            ["state"] = new JsonObject
+            {
+                ["round_number"] = combat.RoundNumber,
+                ["current_side"] = combat.CurrentSide.ToString(),
+                ["player"] = new JsonObject
+                {
+                    ["current_hp"] = player.Creature.CurrentHp,
+                    ["max_hp"] = player.Creature.MaxHp,
+                    ["block"] = player.Creature.Block,
+                    ["energy"] = pcs.Energy,
+                    ["max_energy"] = player.MaxEnergy,
+                    ["stars"] = pcs.Stars,
+                    ["powers"] = playerPowers
+                },
+                ["enemies"] = enemies,
+                ["piles"] = new JsonObject
+                {
+                    ["hand"] = hand,
+                    ["draw"] = draw,
+                    ["discard"] = discard,
+                    ["play"] = play,
+                    ["exhaust"] = exhaust
+                },
+                ["potions"] = potions
+            }
+        };
+    }
+
+    private static JsonArray Cards(System.Collections.Generic.IReadOnlyList<CardModel> cards)
+    {
+        JsonArray result = new JsonArray();
+        foreach (CardModel card in cards)
+        {
+            result.Add(new JsonObject
+            {
+                ["id"] = card.Id.Entry,
+                ["upgrade_level"] = card.CurrentUpgradeLevel,
+                ["enchantment"] = card.Enchantment?.Id.Entry,
+                ["enchantment_amount"] = card.Enchantment?.Amount ?? 0,
+                ["affliction"] = card.Affliction?.Id.Entry,
+                ["affliction_amount"] = card.Affliction?.Amount ?? 0,
+                ["cost"] = card.EnergyCost.GetResolved(),
+                ["costs_x"] = card.EnergyCost.CostsX
+            });
+        }
+        return result;
+    }
+
+    private static string ActionFingerprint(LegalAction action, Creature? target, CardModel? card)
+    {
+        string cardPart = card == null
+            ? "-"
+            : card.Id.Entry + ":" + card.CurrentUpgradeLevel + ":" +
+              (card.Enchantment?.Id.Entry ?? "-") + ":" + (card.Affliction?.Id.Entry ?? "-");
+        string targetPart = target?.CombatId?.ToString() ?? "-";
+        return action.Verb + "|" + action.Source.Kind + "|" + action.Source.Index + "|" + cardPart + "|" + targetPart;
+    }
+}
