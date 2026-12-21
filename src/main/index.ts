@@ -1136,6 +1136,8 @@ function wireIpc(): void {
   // must not be able to launch arbitrary URLs (or file paths) via the shell.
   const EXTERNAL_LINKS = new Set([
     'https://github.com/ProjectBarks/reliquary',
+    'https://github.com/YuuLuo/spirenet',
+    'https://github.com/YuuLuo/spire-advisor',
     // Attribution: every number in the Codex tab is community data from here,
     // and "view the source" has to be a real link, not a footnote.
     'https://spire-codex.com'
