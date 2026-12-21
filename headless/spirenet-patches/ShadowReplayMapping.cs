@@ -24,6 +24,78 @@ internal static class ShadowReplayMapping
             or "NetEndPlayerTurnAction"
             or "NetUndoEndPlayerTurnAction";
 
+    /// <summary>
+    /// Advance the ordered real-game event stream to the next input that the
+    /// host policy must reproduce. Game-generated hooks/resumptions and
+    /// non-policy actions are produced by the actual game engine itself.
+    /// </summary>
+    public static JsonObject? NextRelevantEvent(JsonArray events, ref int cursor, Decision decision)
+    {
+        while (cursor < events.Count)
+        {
+            if (events[cursor] is not JsonObject replayEvent)
+            {
+                throw new InvalidOperationException("The replay event at index " + cursor + " is not an object.");
+            }
+
+            cursor++;
+            string? kind = String(replayEvent, "kind");
+            if (kind == "hook-action" || kind == "resume-action")
+            {
+                continue;
+            }
+
+            if (kind == "unknown")
+            {
+                throw new InvalidOperationException("The replay contains an unrecognized event at index " + (cursor - 1) + ".");
+            }
+
+            if (kind == "player-choice")
+            {
+                if (decision.Kind != DecisionKind.CardSelect)
+                {
+                    throw new InvalidOperationException(
+                        "The replay expects a player choice but the host offered " + decision.Kind + ".");
+                }
+                if (Int32(replayEvent, "complete") != 1)
+                {
+                    throw new InvalidOperationException("The replay player-choice event is incomplete.");
+                }
+                return replayEvent;
+            }
+
+            if (kind == "game-action")
+            {
+                string? actionType = String(replayEvent, "actionType");
+                if (actionType == "NetReadyToBeginEnemyTurnAction")
+                {
+                    continue;
+                }
+
+                if (!IsPolicyAction(actionType))
+                {
+                    throw new InvalidOperationException(
+                        "The replay contains unsupported in-combat action " + (actionType ?? "<unknown>") +
+                        " at index " + (cursor - 1) + ".");
+                }
+                if (decision.Kind != DecisionKind.Combat)
+                {
+                    throw new InvalidOperationException(
+                        "The replay expects combat action " + actionType + " but the host offered " + decision.Kind + ".");
+                }
+                if (Int32(replayEvent, "complete") != 1)
+                {
+                    throw new InvalidOperationException("The replay game-action event is incomplete.");
+                }
+                return replayEvent;
+            }
+
+            throw new InvalidOperationException("The replay contains an unsupported event kind at index " + (cursor - 1) + ".");
+        }
+
+        return null;
+    }
+
     public static int FindCombatAction(Decision decision, RunContext ctx, JsonObject step)
     {
         if (decision.Kind != DecisionKind.Combat)
@@ -270,6 +342,7 @@ internal static class ShadowReplayMapping
         if (node is not JsonValue value) return null;
         if (value.TryGetValue(out int number)) return number;
         if (value.TryGetValue(out long wide) && wide >= int.MinValue && wide <= int.MaxValue) return (int)wide;
+        if (value.TryGetValue(out bool flag)) return flag ? 1 : 0;
         return null;
     }
 
