@@ -685,6 +685,7 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
       gitCommit: safeReplay(() => replay.GitCommit, null),
       modelIdHash: safeReplay(() => replay.ModelIdHash, null),
       checkpointPresent: checkpoint !== null,
+      headerComplete: false,
       checkpointStartTime: checkpoint ? safeReplay(() => checkpoint.number('StartTime', true), null) : null,
       checkpointActIndex: checkpoint ? safeReplay(() => checkpoint.number('CurrentActIndex', true), null) : null,
       checkpointPlayerCount: checkpoint ? safeReplay(() => new List(checkpoint.object('Players')).length, null) : null,
