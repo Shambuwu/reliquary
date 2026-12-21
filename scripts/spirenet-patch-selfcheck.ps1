@@ -101,6 +101,15 @@ if (-not $obsEncoder115.Contains('SpireHost.Boot.GameAssemblies.Sts2Sha256') -or
     throw "SpireNet v0.115.0 observation encoder must use direct game-hook calls for the pinned game binary."
 }
 
+$bootstraps115 = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Core\Boot\Bootstraps.cs")
+$ledger115 = Get-Content -Raw -Path (Join-Path $hostRoot "FIDELITY.md")
+if (-not $bootstraps115.Contains("LocManager.Instance is populated from the selected game's locally extracted English bundle") -or
+    -not $ledger115.Contains("LocManager.Instance is populated from the selected game's locally extracted English bundle") -or
+    -not $ledger115.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__20::MoveNext') -or
+    $ledger115.Contains('MegaCrit.Sts2.Core.Commands.CreatureCmd+<Kill>d__17::MoveNext')) {
+    throw "SpireNet v0.115.0 fidelity ledger does not match the patched localization and natural-death records."
+}
+
 $replayer = Get-Content -Raw -Path (Join-Path $hostRoot "SpireHost.Replay\McrReplayer.cs")
 if (-not $replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
     -not $replayer.Contains('host is v0.115.0/5b7e59a8') -or
