@@ -42,11 +42,9 @@ function booleanKnowledge(value: boolean | null | undefined): Knowledge<boolean>
 function powerKnowledge(
   powers: Array<{ id: string; amount: number; skipNextDurationTick?: boolean | null }> | null | undefined,
   complete: boolean | undefined
-): Knowledge<CombatPower[]> {
+): Observation<CombatPower[]> {
   if (powers == null) return unknownValue("field-not-observed");
-  if (complete !== true) return unknownValue("incomplete-data");
-  return knownValue(
-    powers
+  const mapped = powers
       .filter((power) => !!power.id && Number.isFinite(power.amount))
       .map((power) => ({
         id: power.id,
@@ -59,8 +57,8 @@ function powerKnowledge(
         // This is read directly from the game's public PowerModel property.
         skipNextDurationTick: booleanKnowledge(power.skipNextDurationTick),
         durationDecrementHooksVerified: false
-      }))
-  );
+      }));
+  return complete === true ? knownValue(mapped) : { kind: "incomplete", known: mapped, reason: "incomplete-data" };
 }
 
 function availabilityReason(piles: Sts2PileState | null): UnknownReason {
