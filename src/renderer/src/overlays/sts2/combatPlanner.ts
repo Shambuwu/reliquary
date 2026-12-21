@@ -23,7 +23,7 @@ export type CombatEffect =
   | { type: 'discard'; amount: number; upgradeAmount?: number; target: 'player' }
   | { type: 'createCard'; cardId: string; amount: number; upgradeAmount?: number; cost: number; target: 'player' }
   | { type: 'increaseCardDamage'; cardId: string; amount: number; upgradeAmount?: number; target: 'player' }
-  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; hitsFromHandAndExhaust?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
+  | { type: 'applyStatus'; status: Sts2CombatModifier; upgradeAmount?: number; amountPerEnergy?: boolean; amountSign?: 1 | -1; hitsFromHandAndExhaust?: boolean; onlyIfTargetIntentAttacks?: boolean; target: 'selectedEnemy' | 'allEnemies' | 'player' }
 
 export interface CombatCardRule {
   cardId: string
@@ -530,6 +530,7 @@ function applyCard(node: SimNode, candidate: CandidateCard, targetId: string | n
             ? next.enemies.filter((enemy) => enemy.hp > 0)
             : next.enemies.filter((enemy) => enemy.id === targetId && enemy.hp > 0)
         for (const enemy of targets) {
+          if (effect.onlyIfTargetIntentAttacks && !enemy.intents.some((intent) => intent.type.toLowerCase().includes('attack'))) continue
           enemy.statuses = addAppliedModifier(
             enemy.statuses,
             enemy.powers,
