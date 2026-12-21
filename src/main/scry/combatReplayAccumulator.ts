@@ -14,18 +14,20 @@ function emptyState(
     gitCommit: null,
     modelIdHash: null,
     checkpointPresent: false,
+    headerComplete: false,
     checkpointStartTime: null,
     checkpointActIndex: null,
     checkpointPlayerCount: null,
     checkpointHasPreFinishedRoom: null,
     runStartTime: null,
-    choiceIds: [],
+    choiceIds: null,
     nextActionId: null,
     nextChecksumId: null,
     nextHookId: null,
-    rewardIds: [],
+    rewardIds: null,
     eventCount: 0,
     events: [],
+    eventsComplete: false,
     complete: false,
     checksumCount: 0,
     diag
@@ -40,6 +42,7 @@ function signature(state: Sts2CombatReplayState): string {
     state.gitCommit ?? '',
     state.modelIdHash ?? '',
     state.checkpointPresent ? '1' : '0',
+    state.headerComplete ? '1' : '0',
     state.checkpointStartTime ?? '',
     state.checkpointActIndex ?? '',
     state.checkpointPlayerCount ?? '',
@@ -52,6 +55,7 @@ function signature(state: Sts2CombatReplayState): string {
     state.rewardIds.join(','),
     state.eventCount,
     state.events.length,
+    state.eventsComplete ? '1' : '0',
     state.complete ? '1' : '0',
     state.checksumCount,
     state.diag ?? ''
@@ -118,6 +122,7 @@ export class CombatReplayAccumulator {
         gitCommit: delta.gitCommit,
         modelIdHash: delta.modelIdHash,
         checkpointPresent: delta.checkpointPresent,
+        headerComplete: delta.headerComplete,
         checkpointStartTime: delta.checkpointStartTime,
         checkpointActIndex: delta.checkpointActIndex,
         checkpointPlayerCount: delta.checkpointPlayerCount,
@@ -130,6 +135,7 @@ export class CombatReplayAccumulator {
         rewardIds: delta.rewardIds,
         eventCount: delta.eventCount,
         events: [],
+        eventsComplete: false,
         complete: false,
         checksumCount: delta.checksumCount,
         diag: 'reset replay delta did not begin at event zero'
@@ -142,6 +148,7 @@ export class CombatReplayAccumulator {
       gitCommit: delta.gitCommit,
       modelIdHash: delta.modelIdHash,
       checkpointPresent: delta.checkpointPresent,
+      headerComplete: delta.headerComplete,
       checkpointStartTime: delta.checkpointStartTime,
       checkpointActIndex: delta.checkpointActIndex,
       checkpointPlayerCount: delta.checkpointPlayerCount,
@@ -161,6 +168,7 @@ export class CombatReplayAccumulator {
         ...metadata,
         status: 'incomplete',
         events,
+        eventsComplete: false,
         complete: false,
         diag: delta.diag ?? 'replay event batch was not read consistently'
       });
@@ -211,14 +219,18 @@ export class CombatReplayAccumulator {
     }
 
     if (delta.events.length) events = [...events, ...delta.events];
-    const complete = events.length === delta.eventCount;
+    const eventsComplete = events.length === delta.eventCount;
+    const complete = delta.headerComplete && eventsComplete;
 
     return this.commit({
       ...metadata,
       status: 'recording',
       events,
+      eventsComplete,
       complete,
-      diag: null
+      diag: complete ? null : delta.headerComplete
+        ? 'waiting for the remaining replay events'
+        : 'replay header or checkpoint metadata is incomplete'
     });
   }
 
