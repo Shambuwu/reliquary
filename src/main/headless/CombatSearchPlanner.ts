@@ -252,7 +252,9 @@ export async function searchCombatWithSpireNet(
     seen: new Set([rootSnapshot.state_signature])
   }]
   const bestByRoot = new Map<string, RootEvaluation>()
-  const transpositions = new Map<string, number>([[rootSnapshot.state_signature, frontier[0]!.score]])
+  // Keep transposition pruning scoped to a root action. Different first moves
+  // that converge to the same state still need independent evaluations.
+  const transpositions = new Map<string, number>()
   let visitedNodes = 0
   let transpositionsPruned = 0
   let depthReached = 0
@@ -318,12 +320,13 @@ export async function searchCombatWithSpireNet(
             transpositionsPruned++
             continue
           }
-          const prior = transpositions.get(signature)
+          const transpositionKey = rootAction.fingerprint + '|' + signature
+          const prior = transpositions.get(transpositionKey)
           if (prior !== undefined && prior >= childScore) {
             transpositionsPruned++
             continue
           }
-          transpositions.set(signature, childScore)
+          transpositions.set(transpositionKey, childScore)
           const seen = new Set(result.task.parent.seen)
           seen.add(signature)
           nextFrontier.push({
