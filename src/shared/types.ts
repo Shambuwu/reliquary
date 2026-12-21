@@ -578,6 +578,19 @@ export interface Sts2CombatReplayState {
   diag: string | null
 }
 
+export interface Sts2HeadlessAdvisorState {
+  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'rejected' | 'unavailable' | 'error'
+  detail: string | null
+  replayEvents: number
+  comparedFields: number
+  liveStateMatch: boolean | null
+  gameVersion: string | null
+  gameCommit: string | null
+  updatedAt: number
+  /** RNG was replayed from the saved checkpoint but is not independently observable through the Scry contract. */
+  rngValidation: 'replayed-not-directly-compared' | null
+}
+
 /** The keyed data contract. `useIpc(key)` returns the matching value type. */
 export interface Sts2StateMap {
   'sts2.nGameState': Sts2NGameState
@@ -585,6 +598,7 @@ export interface Sts2StateMap {
   'sts2.pileState': Sts2PileState
   'sts2.enemiesState': Sts2EnemiesState
   'sts2.combatReplay': Sts2CombatReplayState
+  'sts2.headlessAdvisor': Sts2HeadlessAdvisorState
   'sts2.layoutState': Sts2LayoutState
   'sts2.settings': Sts2Settings
   /**
