@@ -234,11 +234,11 @@ export function CombatAdvisor({
 
 const Panel = styled.aside<{ $collapsed: boolean }>`
   position: absolute;
-  top: 44%;
+  top: 30vh;
   right: 12px;
   z-index: 45;
   width: ${(p) => (p.$collapsed ? '42px' : '286px')};
-  max-height: 74vh;
+  max-height: 68vh;
   overflow: hidden;
   color: #fff3dc;
   background: linear-gradient(160deg, rgba(29, 22, 43, 0.97), rgba(13, 12, 24, 0.97));
@@ -323,7 +323,7 @@ const CollapsedButton = styled.button`
 `
 
 const Body = styled.div`
-  max-height: calc(74vh - 45px);
+  max-height: calc(68vh - 45px);
   overflow-y: auto;
   padding: 10px;
   display: flex;
