@@ -556,13 +556,16 @@ export interface RawEnemiesState {
 export interface RawCombatReplayEvent {
   index: number
   kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
-  /** Runtime Net*Action type, e.g. NetPlayCardAction. */
   actionType: string | null
+  playerId: string | null
   modelId: string | null
   cardIndex: number | null
   targetId: number | null
+  targetPlayerId: string | null
   potionIndex: number | null
+  enqueuedInCombat: boolean | null
   potionSlotIndex: number | null
+  wasEnqueuedInCombat: boolean | null
   combatRound: number | null
   hookId: number | null
   gameActionType: number | null
@@ -571,14 +574,12 @@ export interface RawCombatReplayEvent {
   choiceType: number | null
   choiceIndexes: number[] | null
   choiceCombatCardIndexes: number[] | null
+  choiceDeckCardIndexes: number[] | null
+  choiceCanonicalCardIds: string[] | null
   complete: boolean
 }
 
-/**
- * Read-only delta from CombatReplayWriter._replay. Event indexes are absolute
- * within this replay checkpoint. Consumers must apply a delta only when
- * deltaComplete is true and must reset when replayReset is true.
- */
+/** Read-only, bounded delta from the game's CombatReplayWriter._replay. */
 export interface RawCombatReplay {
   status: 'recording' | 'inactive' | 'unavailable'
   replayToken: string | null
@@ -586,6 +587,16 @@ export interface RawCombatReplay {
   gitCommit: string | null
   modelIdHash: number | null
   checkpointPresent: boolean
+  checkpointStartTime: number | null
+  checkpointActIndex: number | null
+  checkpointPlayerCount: number | null
+  checkpointHasPreFinishedRoom: boolean | null
+  runStartTime: number | null
+  choiceIds: number[]
+  nextActionId: number | null
+  nextChecksumId: number | null
+  nextHookId: number | null
+  rewardIds: number[]
   eventCount: number
   eventsFrom: number
   events: RawCombatReplayEvent[]
@@ -593,150 +604,6 @@ export interface RawCombatReplay {
   replayReset: boolean
   checksumCount: number
   diag: string | null
-}
-
-/** State is local to the isolated reader process and resets when its connection is restarted. */
-let lastCombatReplayToken: string | null = null
-let lastCombatReplayEventCount = 0
-
-function resetCombatReplayCursor(): void {
-  lastCombatReplayToken = null
-  lastCombatReplayEventCount = 0
-}
-
-function safeReplay<T>(read: () => T, fallback: T): T {
-  try {
-    return read()
-  } catch {
-    return fallback
-  }
-}
-
-function replayEvent(event: import('./models').CombatReplayEventModel, index: number): RawCombatReplayEvent {
-  const eventType = event.EventType
-  const kind: RawCombatReplayEvent['kind'] =
-    eventType === 1 ? 'game-action' :
-    eventType === 2 ? 'hook-action' :
-    eventType === 3 ? 'resume-action' :
-    eventType === 4 ? 'player-choice' : 'unknown'
-
-  const safeNumber = (read: () => number | null): number | null =>
-    safeReplay(() => {
-      const value = read()
-      return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
-    }, null)
-  const safeBoolean = (read: () => boolean): boolean | null =>
-    safeReplay(() => {
-      const value = read()
-      return typeof value === 'boolean' ? value : null
-    }, null)
-  const safeString = (read: () => unknown): string | null =>
-    safeReplay(() => {
-      const value = read()
-      return value === null || value === undefined ? null : String(value)
-    }, null)
-
-  const playerId = safeString(() => event.PlayerId)
-  const action = kind === 'game-action' ? event.Action : null
-  let actionType: string | null = null
-  let modelId: string | null = null
-  let cardIndex: number | null = null
-  let targetId: number | null = null
-  let targetPlayerId: string | null = null
-  let potionIndex: number | null = null
-  let enqueuedInCombat: boolean | null = null
-  let potionSlotIndex: number | null = null
-  let wasEnqueuedInCombat: boolean | null = null
-  let combatRound: number | null = null
-  let complete = false
-
-  if (kind === 'game-action' && action) {
-    actionType = safeReplay(() => action.className.split('.').at(-1) ?? null, null)
-    modelId = safeReplay(() => {
-      const value = action.field('modelId', true)
-      return value ? new ScryObject(value).string('Entry', true) : null
-    }, null)
-    cardIndex = safeNumber(() => {
-      const value = action.field('card', true)
-      return value ? new ScryObject(value).number('CombatCardIndex', true) : null
-    })
-    targetId = safeNumber(() => action.field('targetId', true) as number | null)
-    targetPlayerId = safeString(() => action.field('targetPlayerId', true))
-    potionIndex = safeNumber(() => action.field('potionIndex', true) as number | null)
-    enqueuedInCombat = safeBoolean(() => action.field('enqueuedInCombat') as boolean)
-    potionSlotIndex = safeNumber(() => action.field('potionSlotIndex', true) as number | null)
-    wasEnqueuedInCombat = safeBoolean(() => action.field('wasEnqueuedInCombat') as boolean)
-    combatRound = safeNumber(() => action.field('combatRound', true) as number | null)
-
-    // Fail closed on every action type the pinned host does not yet know how to
-    // reconstruct. These are the complete action payloads used by normal solo
-    // combat; additions require a schema and decoder test.
-    switch (actionType) {
-      case 'NetPlayCardAction':
-        complete = !!playerId && !!modelId && cardIndex !== null;
-        break
-      case 'NetUsePotionAction':
-        complete = !!playerId && potionIndex !== null && enqueuedInCombat !== null;
-        break
-      case 'NetDiscardPotionGameAction':
-        complete = !!playerId && potionSlotIndex !== null && wasEnqueuedInCombat !== null;
-        break
-      case 'NetEndPlayerTurnAction':
-      case 'NetUndoEndPlayerTurnAction':
-        complete = !!playerId && combatRound !== null;
-        break
-      case 'NetReadyToBeginEnemyTurnAction':
-        complete = !!playerId;
-        break
-      default:
-        complete = false
-        break
-    }
-  }
-
-  const hookId = safeNumber(() => event.HookId)
-  const gameActionType = safeNumber(() => event.GameActionType)
-  const actionId = safeNumber(() => event.ActionId)
-  const choiceId = safeNumber(() => event.ChoiceId)
-  const choiceType = safeNumber(() => event.ChoiceType)
-  const choiceIndexes = safeReplay(() => event.ChoiceIndexes, null)
-  const choiceCombatCardIndexes = safeReplay(() => event.ChoiceCombatCardIndexes, null)
-  const choiceDeckCardIndexes = safeReplay(() => event.ChoiceDeckCardIndexes, null)
-  const choiceCanonicalCardIds = safeReplay(() => event.ChoiceCanonicalCardIds, null)
-
-  if (kind === 'hook-action') {
-    complete = !!playerId && hookId !== null && gameActionType !== null
-  } else if (kind === 'resume-action') {
-    complete = actionId !== null
-  } else if (kind === 'player-choice') {
-    complete = !!playerId && choiceId !== null
-    switch (choiceType) {
-      case 1: // PlayerChoiceType.CanonicalCard
-        complete = complete && choiceCanonicalCardIds !== null
-        break
-      case 2: // PlayerChoiceType.CombatCard
-        complete = complete && choiceCombatCardIndexes !== null
-        break
-      case 3: // PlayerChoiceType.DeckCard
-        complete = complete && choiceDeckCardIndexes !== null
-        break
-      case 6: // PlayerChoiceType.Index
-        complete = complete && choiceIndexes !== null
-        break
-      default:
-        // MutableCard and Player choices need additional DTO fields before they
-        // can be replayed. Never reinterpret them as an empty selection.
-        complete = false
-        break
-    }
-  }
-
-  return {
-    index, kind, actionType, playerId, modelId, cardIndex, targetId, targetPlayerId,
-    potionIndex, enqueuedInCombat, potionSlotIndex, wasEnqueuedInCombat, combatRound,
-    hookId, gameActionType, actionId, choiceId, choiceType, choiceIndexes,
-    choiceCombatCardIndexes, choiceDeckCardIndexes, choiceCanonicalCardIds, complete
-  }
 }
 
 /**
