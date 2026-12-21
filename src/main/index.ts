@@ -427,7 +427,9 @@ function tryVerifyLatestCombat(): void {
   ) {
     publishHeadlessAdvisor({
       status: 'rejected',
-      detail: 'The current replay does not match the pinned SpireNet v1.1 / STS2 v0.115.0 game profile.',
+      detail: replay.modelIdHash === null
+        ? 'The replay model-ID serialization hash is unavailable; SpireNet requires a complete v0.115.0 model profile.'
+        : `Replay profile mismatch: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}, expected v0.115.0/5b7e59a8.`,
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: false,
