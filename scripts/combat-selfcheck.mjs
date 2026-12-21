@@ -100,7 +100,7 @@ try {
     ["combat operations and partial piles", tests.runSimulationTests],
     ["combat event ordering and event budget", tests.runEventTests],
     ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
-    ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests]
+    ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests],
     ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests]
   ];
 
