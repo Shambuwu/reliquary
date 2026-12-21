@@ -1,0 +1,234 @@
+import { cloneCombatState } from "../clone";
+import {
+  knownValue,
+  validateCombatPile,
+  type CombatPower,
+  type CombatState,
+  type Knowledge
+} from "../model";
+import {
+  knownCheck,
+  uncertainCheck,
+  unsupportedCheck,
+  type SimulationCheck
+} from "./types";
+
+export type CombatSideTarget =
+  | { side: "player" }
+  | { side: "enemy"; enemyId: string };
+
+export function validatePileAccounting(state: CombatState): SimulationCheck<null> {
+  const piles = Object.entries(state.piles);
+  const errors = piles.flatMap(([name, pile]) =>
+    validateCombatPile(pile).map((issue) => ({
+      code: \`${name}-${issue.code}\`,
+      message: \`${name} pile: ${issue.message}\`
+    }))
+  );
+  return errors.length > 0
+    ? unsupportedCheck("invalid-pile-accounting", errors.map((issue) => issue.message).join(" "))
+    : knownCheck(null);
+}
+
+export function spendEnergy(state: CombatState, cost: number): SimulationCheck<CombatState> {
+  if (!Number.isInteger(cost) || cost < 0) {
+    return unsupportedCheck("invalid-energy-cost", "Energy cost must be a non-negative integer.");
+  }
+  if (state.player.energy.kind === "unknown") {
+    return uncertainCheck("energy-unknown", "Player energy is not known.");
+  }
+  if (state.player.energy.value < cost) {
+    return unsupportedCheck("insufficient-energy", "The action costs more energy than is available.");
+  }
+  const next = cloneCombatState(state);
+  next.player.energy = knownValue(state.player.energy.value - cost);
+  return knownCheck(next);
+}
+
+export function gainBlock(state: CombatState, amount: number): SimulationCheck<CombatState> {
+  if (!Number.isInteger(amount) || amount < 0) {
+    return unsupportedCheck("invalid-block-amount", "Block gain must be a non-negative integer.");
+  }
+  if (state.player.block.kind === "unknown") {
+    return uncertainCheck("player-block-unknown", "Player Block is not known.");
+  }
+  const next = cloneCombatState(state);
+  next.player.block = knownValue(state.player.block.value + amount);
+  return knownCheck(next);
+}
+
+/** Applies one or more ordinary hits, consuming target Block before HP. */
+export function damageEnemy(
+  state: CombatState,
+  enemyId: string,
+  damagePerHit: number,
+  hitCount = 1
+): SimulationCheck<CombatState> {
+  if (!Number.isInteger(damagePerHit) || damagePerHit < 0 ||
+      !Number.isInteger(hitCount) || hitCount < 1) {
+    return unsupportedCheck("invalid-damage", "Damage and hit count must be non-negative integers.");
+  }
+  if (state.enemies.kind === "unknown") {
+    return uncertainCheck("enemy-list-unknown", "Enemy identities and states are not completely observed.");
+  }
+
+  const index = state.enemies.value.findIndex((enemy) => enemy.id === enemyId);
+  if (index < 0) return unsupportedCheck("unknown-target", \`Enemy ${enemyId} is not in the observed combat state.\`);
+  const target = state.enemies.value[index];
+  if (target.hp.kind === "unknown" || target.block.kind === "unknown") {
+    return uncertainCheck("enemy-defence-unknown", \`Enemy ${enemyId} HP or Block is unknown.\`);
+  }
+
+  const next = cloneCombatState(state);
+  if (next.enemies.kind !== "known") {
+    return uncertainCheck("enemy-list-unknown", "Enemy list became unavailable while cloning.");
+  }
+  const updated = next.enemies.value[index];
+  let hp = updated.hp.value;
+  let block = updated.block.value;
+  for (let hit = 0; hit < hitCount; hit++) {
+    if (hp <= 0) break;
+    const absorbed = Math.min(block, damagePerHit);
+    block -= absorbed;
+    hp = Math.max(0, hp - (damagePerHit - absorbed));
+  }
+  updated.hp = knownValue(hp);
+  updated.block = knownValue(block);
+  return knownCheck(next);
+}
+
+/**
+ * Stacking is modeled only for the three source-verified counter powers.
+ * Hook modifiers must be screened by the caller before invoking this operation.
+ */
+export function applyPower(
+  state: CombatState,
+  target: CombatSideTarget,
+  powerId: string,
+  amount: number
+): SimulationCheck<CombatState> {
+  if (!["STRENGTH_POWER", "WEAK_POWER", "VULNERABLE_POWER"].includes(powerId)) {
+    return unsupportedCheck("unsupported-power", \`Power ${powerId} has no verified stacking rule.\`);
+  }
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return unsupportedCheck("invalid-power-amount", "Power application must be a positive integer.");
+  }
+  if (target.side === "enemy" && state.enemies.kind === "known" &&
+      !state.enemies.value.some((enemy) => enemy.id === target.enemyId)) {
+    return unsupportedCheck("unknown-target", \`Enemy ${target.enemyId} is not present.\`);
+  }
+
+  const next = cloneCombatState(state);
+  const powersKnowledge: Knowledge<CombatPower[]> =
+    target.side === "player"
+      ? next.player.powers
+      : next.enemies.kind === "known"
+        ? next.enemies.value.find((enemy) => enemy.id === target.enemyId)?.powers
+          ?? { kind: "unknown", reason: "field-not-observed" }
+        : { kind: "unknown", reason: "field-not-observed" };
+
+  if (powersKnowledge.kind === "unknown") {
+    return uncertainCheck("power-list-unknown", "Target power list is not completely observed.");
+  }
+
+  const powers = powersKnowledge.value.map((power) => ({ ...power }));
+  const existing = powers.find((power) => power.id === powerId);
+  if (existing) existing.amount += amount;
+  else powers.push({ id: powerId, amount });
+
+  if (target.side === "player") {
+    next.player.powers = knownValue(powers);
+  } else {
+    if (next.enemies.kind !== "known") {
+      return uncertainCheck("enemy-list-unknown", "Enemy list is not completely observed.");
+    }
+    const enemy = next.enemies.value.find((candidate) => candidate.id === target.enemyId);
+    if (!enemy) return unsupportedCheck("unknown-target", \`Enemy ${target.enemyId} is not present.\`);
+    enemy.powers = knownValue(powers);
+  }
+  return knownCheck(next);
+}
+
+function adjustUnknownCount(value: Knowledge<number>, delta: number): Knowledge<number> {
+  if (value.kind === "unknown") return value;
+  const updated = value.value + delta;
+  return updated < 0 ? { kind: "unknown", reason: "inconsistent-data" } : knownValue(updated);
+}
+
+function adjustTotalCount(value: Knowledge<number>, delta: number): Knowledge<number> {
+  if (value.kind === "unknown") return value;
+  const updated = value.value + delta;
+  return updated < 0 ? { kind: "unknown", reason: "inconsistent-data" } : knownValue(updated);
+}
+
+/** Moves a known hand card to discard without pretending unknown slots are known. */
+export function moveHandCardToDiscard(
+  state: CombatState,
+  instanceId: string
+): SimulationCheck<CombatState> {
+  const integrity = validatePileAccounting(state);
+  if (integrity.kind !== "known") return integrity;
+
+  const index = state.piles.hand.knownCards.findIndex((card) => card.instanceId === instanceId);
+  if (index < 0) {
+    return unsupportedCheck("card-not-in-known-hand", "The selected card is not a known identity in the hand.");
+  }
+
+  const next = cloneCombatState(state);
+  const [card] = next.piles.hand.knownCards.splice(index, 1);
+  next.piles.hand.count = adjustTotalCount(next.piles.hand.count, -1);
+  if (next.piles.hand.compositionComplete) {
+    next.piles.hand.count = knownValue(next.piles.hand.knownCards.length);
+    next.piles.hand.unidentifiedCount = knownValue(0);
+  }
+
+  next.piles.discard.knownCards.push(card);
+  next.piles.discard.count = adjustTotalCount(next.piles.discard.count, 1);
+  if (next.piles.discard.compositionComplete) {
+    next.piles.discard.count = knownValue(next.piles.discard.knownCards.length);
+    next.piles.discard.unidentifiedCount = knownValue(0);
+  }
+
+  const nextIntegrity = validatePileAccounting(next);
+  return nextIntegrity.kind === "known"
+    ? knownCheck(next)
+    : unsupportedCheck("invalid-pile-accounting", "Card movement violated pile count invariants.");
+}
+
+/**
+ * Draws only an unidentified slot. The operation never reads hidden draw card
+ * identities and never assigns a guessed card ID to the hand.
+ */
+export function drawUnknownCards(
+  state: CombatState,
+  amount: number
+): SimulationCheck<CombatState> {
+  if (!Number.isInteger(amount) || amount < 0) {
+    return unsupportedCheck("invalid-draw-count", "Draw amount must be a non-negative integer.");
+  }
+  const integrity = validatePileAccounting(state);
+  if (integrity.kind !== "known") return integrity;
+
+  const draw = state.piles.draw;
+  if (draw.count.kind === "unknown" || draw.unidentifiedCount.kind === "unknown") {
+    return uncertainCheck("draw-pile-count-unknown", "Cannot establish how many cards can be drawn.");
+  }
+  if (draw.knownCards.length > 0 || draw.compositionComplete) {
+    return unsupportedCheck("draw-pile-visibility", "Draw pile identities must remain hidden from the combat engine.");
+  }
+  if (amount > draw.count.value) {
+    return unsupportedCheck("draw-would-reshuffle", "Drawing beyond the known draw-pile count would require an unmodeled reshuffle.");
+  }
+
+  const next = cloneCombatState(state);
+  next.piles.draw.count = knownValue(draw.count.value - amount);
+  next.piles.draw.unidentifiedCount = knownValue(draw.unidentifiedCount.value - amount);
+  next.piles.hand.count = adjustTotalCount(next.piles.hand.count, amount);
+  next.piles.hand.unidentifiedCount = adjustUnknownCount(next.piles.hand.unidentifiedCount, amount);
+  next.piles.hand.compositionComplete = false;
+
+  const nextIntegrity = validatePileAccounting(next);
+  return nextIntegrity.kind === "known"
+    ? knownCheck(next)
+    : unsupportedCheck("invalid-pile-accounting", "Unknown draw slots violated pile count invariants.");
+}
