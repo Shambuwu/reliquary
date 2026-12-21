@@ -48,10 +48,10 @@ if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
 if (!readerSource.includes('combat inventory incomplete:') ||
     !readerSource.includes('Player.Relics list access:') ||
     !readerSource.includes('Player.PotionSlots list access:') ||
-    !readerSource.includes("'.Status: '") ||
-    !readerSource.includes("'.StackCount: '") ||
-    !readerSource.includes("'.IsWax: '") ||
-    !readerSource.includes("'.IsMelted: '") ||
+    !readerSource.includes("'].Status: '") ||
+    !readerSource.includes("'].StackCount: '") ||
+    !readerSource.includes("'].IsWax: '") ||
+    !readerSource.includes("'].IsMelted: '") ||
     !readerSource.includes('PotionSlots[')) {
   throw new Error('Scry combat inventory reader must preserve field-level relic and potion failure diagnostics.');
 }
