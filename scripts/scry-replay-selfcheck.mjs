@@ -49,7 +49,7 @@ try {
   const watchlistSource = await readFile(join(repo, 'src/renderer/src/overlays/sts2/WatchlistPanel.tsx'), 'utf8');
 
   if (readerSource.includes('room._visuals.CombatState.Enemies') ||
-      /get Enemies\\(\\)\\s*:\\s*List<Creature>/.test(modelSource)) {
+      modelSource.includes('get Enemies(): List<Creature>')) {
     throw new Error('Scry enemy reader still depends on the nonexistent CombatState.Enemies member.');
   }
   if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
