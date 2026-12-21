@@ -48,11 +48,11 @@ function signature(state: Sts2CombatReplayState): string {
     state.checkpointPlayerCount ?? '',
     state.checkpointHasPreFinishedRoom === null ? '' : state.checkpointHasPreFinishedRoom ? '1' : '0',
     state.runStartTime ?? '',
-    state.choiceIds.join(','),
+    state.choiceIds?.join(',') ?? '',
     state.nextActionId ?? '',
     state.nextChecksumId ?? '',
     state.nextHookId ?? '',
-    state.rewardIds.join(','),
+    state.rewardIds?.join(',') ?? '',
     state.eventCount,
     state.events.length,
     state.eventsComplete ? '1' : '0',
@@ -67,7 +67,8 @@ function signature(state: Sts2CombatReplayState): string {
  *
  * The reader only advances its cursor after a stable batch. This accumulator
  * independently checks token identity, expected start indexes and every
- * absolute event index before appending. It never silently skips a gap.
+ * absolute event index before appending. Header completeness and event
+ * completeness are separate invariants; both are required for overall readiness.
  */
 export class CombatReplayAccumulator {
   private state = emptyState();
@@ -114,34 +115,6 @@ export class CombatReplayAccumulator {
       });
     }
 
-    if (reset && delta.eventsFrom !== 0) {
-      return this.commit({
-        status: 'incomplete',
-        replayToken,
-        version: delta.version,
-        gitCommit: delta.gitCommit,
-        modelIdHash: delta.modelIdHash,
-        checkpointPresent: delta.checkpointPresent,
-        headerComplete: delta.headerComplete,
-        checkpointStartTime: delta.checkpointStartTime,
-        checkpointActIndex: delta.checkpointActIndex,
-        checkpointPlayerCount: delta.checkpointPlayerCount,
-        checkpointHasPreFinishedRoom: delta.checkpointHasPreFinishedRoom,
-        runStartTime: delta.runStartTime,
-        choiceIds: delta.choiceIds,
-        nextActionId: delta.nextActionId,
-        nextChecksumId: delta.nextChecksumId,
-        nextHookId: delta.nextHookId,
-        rewardIds: delta.rewardIds,
-        eventCount: delta.eventCount,
-        events: [],
-        eventsComplete: false,
-        complete: false,
-        checksumCount: delta.checksumCount,
-        diag: 'reset replay delta did not begin at event zero'
-      });
-    }
-
     const metadata = {
       replayToken,
       version: delta.version,
@@ -163,6 +136,17 @@ export class CombatReplayAccumulator {
       checksumCount: delta.checksumCount
     };
 
+    if (reset && delta.eventsFrom !== 0) {
+      return this.commit({
+        ...metadata,
+        status: 'incomplete',
+        events: [],
+        eventsComplete: false,
+        complete: false,
+        diag: 'reset replay delta did not begin at event zero'
+      });
+    }
+
     if (!delta.deltaComplete) {
       return this.commit({
         ...metadata,
@@ -179,6 +163,7 @@ export class CombatReplayAccumulator {
         ...metadata,
         status: 'incomplete',
         events,
+        eventsComplete: false,
         complete: false,
         diag: 'replay gap: expected event ' + events.length + ', received batch from ' + delta.eventsFrom
       });
@@ -189,6 +174,7 @@ export class CombatReplayAccumulator {
         ...metadata,
         status: 'incomplete',
         events,
+        eventsComplete: false,
         complete: false,
         diag: 'replay batch extends beyond the writer event count'
       });
@@ -202,6 +188,7 @@ export class CombatReplayAccumulator {
           ...metadata,
           status: 'incomplete',
           events,
+          eventsComplete: false,
           complete: false,
           diag: 'replay event sequence invalid at ' + expectedIndex
         });
@@ -213,6 +200,7 @@ export class CombatReplayAccumulator {
         ...metadata,
         status: 'overflow',
         events: [],
+        eventsComplete: false,
         complete: false,
         diag: 'combat replay exceeds ' + MAX_STORED_REPLAY_EVENTS + ' stored events'
       });
