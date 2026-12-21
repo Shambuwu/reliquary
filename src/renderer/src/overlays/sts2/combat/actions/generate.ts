@@ -39,7 +39,9 @@ function cardIssues(card: CombatCardInstance): { code: string; message: string; 
   if (!Number.isInteger(card.upgradeLevel) || card.upgradeLevel < 0) {
     issues.push({ kind: "unsupported", code: "invalid-upgrade-level", message: "Card upgrade level is invalid." });
   }
-  if (card.costsX) {
+  if (card.costsX.kind === "unknown") {
+    issues.push({ kind: "uncertain", code: "x-cost-semantics-unknown", message: `Card ${card.cardId} X-cost semantics are not observed.` });
+  } else if (card.costsX.value) {
     issues.push({ kind: "unsupported", code: "x-cost-unsupported", message: `Card ${card.cardId} has an X cost.` });
   }
   if (card.defaultCost.kind === "unknown") {
