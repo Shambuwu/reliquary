@@ -1212,6 +1212,44 @@ export class CombatReplayEventModel extends ScryObject {
       return null
     }
   }
+  get ChoiceIndexes(): number[] | null {
+    try {
+      const value = this.field('playerChoiceResult', true)
+      if (!value) return null
+      const result = new ScryObject(value)
+      const listValue = result.object('indexes', true)
+      if (!listValue) return null
+      const list = new List<number>(listValue)
+      const indexes: number[] = []
+      for (const index of list) {
+        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
+  get ChoiceCombatCardIndexes(): number[] | null {
+    try {
+      const value = this.field('playerChoiceResult', true)
+      if (!value) return null
+      const result = new ScryObject(value)
+      const listValue = result.object('combatCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const indexes: number[] = []
+      for (const card of list) {
+        if (!card) return null
+        const index = card.number('CombatCardIndex', true)
+        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
 }
 
 export class CombatReplayModel extends ScryObject {
