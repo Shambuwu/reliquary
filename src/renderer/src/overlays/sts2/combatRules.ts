@@ -403,6 +403,44 @@ export const VERIFIED_COMBAT_CARD_RULES: Readonly<Record<string, CombatCardRule>
     ],
     limitations: ['Also applies a recurring Dexterity loss; the delayed loss is not simulated. The Boot relic changes Intangible damage cap to 5 and is not modeled.']
   },
+  BURNING_PACT: {
+    cardId: 'BURNING_PACT',
+    supported: true,
+    effects: [
+      { type: 'exhaust', amount: 1, target: 'player' },
+      { type: 'draw', amount: 2, upgradeAmount: 1, target: 'player' }
+    ],
+    limitations: ['The card selected for Exhaust is not identified; a card the route later plays could be the selected card. Exhaust-trigger powers are not simulated.']
+  },
+  DAGGER_THROW: {
+    cardId: 'DAGGER_THROW',
+    supported: true,
+    effects: [
+      { type: 'damage', amount: 9, upgradeAmount: 3, target: 'selectedEnemy' },
+      { type: 'draw', amount: 1, target: 'player' },
+      { type: 'discard', amount: 1, target: 'player' }
+    ],
+    limitations: ['The selected discard is not identified; card-specific discard triggers or costs are omitted.']
+  },
+  DOUBLE_ENERGY: {
+    cardId: 'DOUBLE_ENERGY',
+    supported: true,
+    effects: [{ type: 'multiplyEnergy', multiplier: 2, target: 'player' }]
+  },
+  MIND_BLAST: {
+    cardId: 'MIND_BLAST',
+    supported: true,
+    effects: [{ type: 'damageFromDrawPile', target: 'selectedEnemy' }]
+  },
+  SECOND_WIND: {
+    cardId: 'SECOND_WIND',
+    supported: true,
+    effects: [
+      { type: 'blockPerHandCard', amount: 5, upgradeAmount: 2, target: 'player' },
+      { type: 'exhaustAll', target: 'player' }
+    ],
+    limitations: ['The hand is exhausted as modeled, but powers triggered by each individual Exhaust are not simulated.']
+  },
   BACKFLIP: {
     cardId: 'BACKFLIP',
     supported: true,
