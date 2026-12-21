@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { spawn, type ChildProcess } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync } from 'fs'
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
@@ -50,7 +50,6 @@ export class SpireNetManager {
   private readonly toolDirectory: string
   private readonly bundledHostDirectory: string
   private config: SpireNetConfig = { gameDir: null }
-  private gameProfile: GameProfile | null = null
   private installedProfile: InstalledProfile | null = null
   private buildProcess: ChildProcessWithoutNullStreams | null = null
   private state: SpireNetRuntimeState = {
@@ -131,7 +130,6 @@ export class SpireNetManager {
         await this.saveConfig()
       }
     }
-    this.gameProfile = game?.profile ?? null
     this.installedProfile = await this.readInstalledProfile()
     this.refreshState(game?.path ?? this.config.gameDir ?? null, game?.profile ?? null)
   }
@@ -158,7 +156,6 @@ export class SpireNetManager {
       return this.snapshot()
     }
     this.config.gameDir = inspected.path
-    this.gameProfile = inspected.profile
     await this.saveConfig()
     this.refreshState(inspected.path, inspected.profile)
     return this.snapshot()
@@ -189,7 +186,6 @@ export class SpireNetManager {
     }
 
     this.config.gameDir = inspected.path
-    this.gameProfile = inspected.profile
     await this.saveConfig()
 
     const setupScript = join(this.setupRoot, 'scripts', 'setup-spirenet.ps1')
