@@ -238,6 +238,7 @@ $installProfile = [ordered]@{
     localizationSha256 = $bundleHash
     hostGameDir = (Join-Path $hostRoot "game")
     hostExecutable = $packagedExe
+    dotnetRoot = (Split-Path -Parent $DotnetExe)
     installedAt = [DateTime]::UtcNow.ToString("o")
 }
 $installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDir "reliquary-profile.json") -Encoding utf8
