@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.32', 'app version should be bumped for SpireNet v0.115.0 host API compatibility');
+assert.equal(pkg.version, '0.10.33', 'app version should be bumped for SpireNet v0.115.0 host startup catalog compatibility');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -66,6 +66,10 @@ assert.ok(manager.includes("'v0.111.1'"));
 assert.ok(hostClient.includes("args.push('--game-dir', this.gameDirectory)"));
 assert.ok(hostClient.includes('env.DOTNET_ROOT = this.dotnetRoot'));
 assert.ok(builder.includes('localization bundle profile'));
+assert.ok(builder.includes('$outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"'));
+assert.ok(builder.includes('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")'));
+assert.ok(builder.indexOf('Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")') < builder.indexOf('& $exe --boot'));
+
 assert.ok(builder.includes('hostGameDir = (Join-Path $hostRoot "game")'));
 assert.ok(builder.includes('dotnetRoot = (Split-Path -Parent $DotnetExe)'));
 assert.ok(bootstrap.includes('Python 3.14.11'));
