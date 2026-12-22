@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.52', 'app version should show typed SpireNet steps, targets, potions and root-action coverage');
+assert.equal(pkg.version, '0.10.53', 'app version should show typed SpireNet steps, targets, potions and root-action coverage');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
