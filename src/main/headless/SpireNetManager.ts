@@ -7,6 +7,7 @@ import { homedir } from 'os'
 import { dirname, join } from 'path'
 import { dialog } from 'electron'
 import type { SpireNetRuntimeState } from '@shared/types'
+import { SpireNetModelLibrary } from './SpireNetModelLibrary'
 
 interface GameProfile {
   version: 'v0.111.1' | 'v0.115.0'
@@ -50,6 +51,7 @@ export class SpireNetManager {
   private readonly workDirectory: string
   private readonly toolDirectory: string
   private readonly bundledHostDirectory: string
+  private readonly modelLibrary: SpireNetModelLibrary
   private config: SpireNetConfig = { gameDir: null }
   private installedProfile: InstalledProfile | null = null
   private buildProcess: ChildProcessByStdio<null, Readable, Readable> | null = null
@@ -85,6 +87,10 @@ export class SpireNetManager {
     this.bundledHostDirectory = packaged
       ? join(resourcesPath, 'resources', 'SpireNet')
       : join(appPath, 'resources', 'SpireNet')
+    this.modelLibrary = new SpireNetModelLibrary(
+      join(userData, 'spire-net', 'models'),
+      () => this.emit()
+    )
   }
 
   get gameDir(): string | null {
@@ -106,7 +112,7 @@ export class SpireNetManager {
   }
 
   snapshot(): SpireNetRuntimeState {
-    return { ...this.state }
+    return { ...this.state, modelLibrary: this.modelLibrary.snapshot() }
   }
 
   dispose(): void {
@@ -116,6 +122,7 @@ export class SpireNetManager {
 
   async initialize(): Promise<void> {
     await mkdir(join(this.userData, 'spire-net'), { recursive: true })
+    await this.modelLibrary.initialize()
     try {
       const parsed = JSON.parse(await readFile(this.configPath, 'utf8')) as SpireNetConfig
       if (typeof parsed.gameDir === 'string') this.config.gameDir = parsed.gameDir
@@ -141,6 +148,11 @@ export class SpireNetManager {
     if (next === this.state.hostRunningWorkers) return
     this.state = { ...this.state, hostRunningWorkers: next, updatedAt: Date.now() }
     this.emit()
+  }
+
+  async downloadModels(): Promise<SpireNetRuntimeState> {
+    await this.modelLibrary.downloadAll()
+    return this.snapshot()
   }
 
   async chooseGameDirectory(): Promise<SpireNetRuntimeState> {
