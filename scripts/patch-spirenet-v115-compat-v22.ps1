@@ -204,6 +204,13 @@ if ($profile.Contains('cs.TotalWins') -or $profile.Contains('cs.TotalLosses') -o
 }
 Set-Content -Path $profilePath -Value $profile -NoNewline -Encoding utf8
 
+# v0.115.0 added DamagePreviewTiming to CreatureCmd.GetDamageResultsPreview.
+# Card dynamic-variable previews represent damage applied immediately by the card.
+$previewPath = Join-Path $HostRoot "SpireHost.Driver\\HookCache.Previews.cs"
+$preview = Get-Content -Raw -Path $previewPath
+$preview = Replace-ExactOnce $preview 'CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource);' 'CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);' "v0.115.0 damage preview timing"
+Set-Content -Path $previewPath -Value $preview -NoNewline -Encoding utf8
+
 # Non-graceful teardown avoids entering the v0.115 abandon UI on a disposable host run.
 $runDriverPath = Join-Path $HostRoot "SpireHost.Driver\RunDriver.cs"
 $runDriver = Get-Content -Raw -Path $runDriverPath
