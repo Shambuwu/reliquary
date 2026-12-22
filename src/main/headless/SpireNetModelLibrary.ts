@@ -79,8 +79,9 @@ function summarize(
   )
   const downloadedBytes = files.reduce((sum, file) => sum + file.downloadedBytes, 0)
   const readyCount = files.filter((file) => file.status === 'ready').length
+  const hasErrors = files.some((file) => file.status === 'error')
   const resolvedStatus = status ?? (
-    readyCount === files.length ? 'ready' : readyCount > 0 ? 'partial' : 'missing'
+    readyCount === files.length ? 'ready' : hasErrors ? 'error' : readyCount > 0 ? 'partial' : 'missing'
   )
   return {
     release: RELEASE,
