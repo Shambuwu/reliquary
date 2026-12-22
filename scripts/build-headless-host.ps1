@@ -160,7 +160,7 @@ function Replace-ExactOnce {
     return $Source.Replace($Before, $After)
 }
 
-# Adapt the pinned v1.1 source to the exact installed game profile before
+# Adapt the pinned SpireNet source to the exact installed game profile before
 # injecting Reliquary exact-replay support.
 $gameCompatPatch = Join-Path $repoRoot ("scripts\" + $gameCompatPatchName)
 & $gameCompatPatch -HostRoot $hostRoot
