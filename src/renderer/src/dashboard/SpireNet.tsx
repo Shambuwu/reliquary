@@ -194,7 +194,7 @@ export function SpireNet(): JSX.Element {
                 <strong className="percent">{models?.progressPercent ?? 0}%</strong>
               </div>
               <div className="step">
-                {formatMiB(models?.downloadedBytes ?? 0)} of {formatMiB(models?.totalBytes ?? 0)} received and verified
+                {formatMiB(models?.downloadedBytes ?? 0)} of {formatMiB(models?.totalBytes ?? 0)} downloaded
               </div>
               <div className="bar" role="progressbar" aria-label="SpireNet model download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={models?.progressPercent ?? 0}>
                 <span style={{ width: (models?.progressPercent ?? 0) + '%' }} />
