@@ -33,8 +33,8 @@ foreach ($line in $manifestEntries) {
         throw "Invalid SpireAdvisor HostSrc manifest line: $line"
     }
     $expectedHash = $Matches[1]
-    $relative = $Matches[2].Replace('/', '\\')
-    if ([IO.Path]::IsPathRooted($relative) -or $relative.Split('\') -contains '..') {
+    $relative = $Matches[2]
+    if ([IO.Path]::IsPathRooted($relative) -or $relative.Split('/') -contains '..') {
         throw "Unsafe path in SpireAdvisor HostSrc manifest: $relative"
     }
 
