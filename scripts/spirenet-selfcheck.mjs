@@ -179,6 +179,12 @@ assert.ok(builder.includes('$exportedVocabData.sts2_sha256 -ne $actualHash'));
 assert.ok(builder.includes('$exportedVocabData.game_version -ne $expectedVersion'));
 assert.ok(builder.includes('& $exe --export-vocab $vocabExport --fresh'));
 assert.ok(builder.includes('$policyCatalogData.vocab_hash -ne -2099757099'));
+assert.ok(builder.includes('$advisorCatalogSource = Join-Path $advisorSource.FullName "vocab\\catalog.json"'));
+assert.ok(builder.includes('$advisorCatalogData.vocab_hash -ne -2099757099'));
+assert.ok(builder.includes('$advisorCatalogData.game_version -ne "v0.114.0"'));
+assert.ok(builder.includes('Copy-Item -Force $advisorCatalogSource (Join-Path $hostRoot "vocab\\catalog.json")'));
+assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
+
 assert.ok(builder.includes('SpireNet v2.2 checkpoint vocabulary/catalog contract changed'));
 assert.ok(builder.includes('Copy-Item -Force $exportedVocab $vocabFile'));
 assert.ok(builder.includes('$outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"'));
