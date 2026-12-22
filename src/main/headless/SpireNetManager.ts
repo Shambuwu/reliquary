@@ -122,7 +122,8 @@ export class SpireNetManager {
   }
 
   get vocabularyDirectory(): string {
-    return join(this.hostDir, 'vocab')
+    // SpireAdvisor's mutable sidecar data lives outside SpireNet's immutable host dist.
+    return join(this.policyDirectory, 'vocab')
   }
 
   snapshot(): SpireNetRuntimeState {
