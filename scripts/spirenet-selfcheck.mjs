@@ -150,7 +150,11 @@ assert.ok(!sts2Overlay.includes('watchlistItems={layout?.watchlist?.items ?? []}
 assert.ok(!watchlistPanel.includes('export function CombatAdvisorWatchlist'));
 assert.ok(scryProvider.includes('transient memory read miss'));
 assert.ok(main.includes('currentHeadlessRevisionKey'));
-const combatReplayCallback = main.match(/onCombatReplay: \(replay, save\) => \{([\s\S]*?)\n    \},\n    \/\/ The journal's real input/);
+const combatReplayStart = main.indexOf('onCombatReplay: (replay, save) => {');
+const combatReplayEnd = main.indexOf('// The journal\'s real input:', combatReplayStart);
+assert.ok(combatReplayStart >= 0 && combatReplayEnd > combatReplayStart, 'combat replay callback must remain present');
+const combatReplayCallback = main.slice(combatReplayStart, combatReplayEnd);
+assert.ok(!combatReplayCallback.includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
 assert.ok(combatReplayCallback, 'combat replay callback must remain present');
 assert.ok(!combatReplayCallback[1].includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
 assert.ok(main.includes('latestRawCombatSnapshot = raw\n      recorder?.observe(raw, ctx)\n      tryVerifyLatestCombat(ctx.seq)'), 'live verification must run only after the current raw poll is installed');
