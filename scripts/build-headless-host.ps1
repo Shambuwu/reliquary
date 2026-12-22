@@ -464,6 +464,7 @@ if ($expectedVersion -eq "v0.115.0") {
     $serverPolicyCatalog = Get-Content -Raw -Path (Join-Path $policyVocab "catalog.json") | ConvertFrom-Json
     if ($serverRemovalRatings.vocab_hash -ne -2099757099 -or
         $serverPolicyCatalog.vocab_hash -ne -2099757099 -or
+        $serverRemovalRatings.vocab_hash -ne $serverPolicyCatalog.vocab_hash -or
         $serverPolicyVocab.game_version -ne "v0.114.0" -or
         $serverPolicyVocab.vocab_version -ne 4 -or
         $serverPolicyVocab.sts2_sha256 -ne "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d") {
