@@ -8,6 +8,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Write-ProgressLine([int]$Percent, [string]$Message) {
+    $boundedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
+    Write-Output ("PROGRESS:{0}:{1}" -f $boundedPercent, $Message)
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([string]::IsNullOrWhiteSpace($GameDir)) {
     $defaultGameDir = "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
@@ -91,7 +97,7 @@ if (Test-Path $hostRoot) { Remove-Item -Recurse -Force $hostRoot }
 New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
 
 $archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
-Write-Output "PROGRESS:Downloading the pinned SpireNet v1.1 source"
+Write-ProgressLine 45 "Downloading the pinned SpireNet v1.1 source"
 Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
 & tar.exe -xf $archivePath -C $extractRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet source archive extraction failed." }
@@ -139,7 +145,7 @@ $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_STS2_SHA256 = "62ecbe9
 $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_BUNDLE_SHA256 = "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e"' 'PINNED_BUNDLE_SHA256 = None' "game preparation localization bundle pin"
 $prepareSource = Replace-ExactOnce $prepareSource 'if bundle_sha != PINNED_BUNDLE_SHA256:' 'if PINNED_BUNDLE_SHA256 is not None and bundle_sha != PINNED_BUNDLE_SHA256:' "game preparation bundle verification"
 Set-Content -Path $prepare -Value $prepareSource -NoNewline -Encoding utf8
-Write-Output "PROGRESS:Reading the game assemblies and English localization from your install"
+Write-ProgressLine 58 "Reading the game assemblies and English localization from your install"
 & $PythonExe $prepare $gameRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet game directory preparation failed." }
 
@@ -172,12 +178,12 @@ $publicize = Join-Path $hostRoot "make-publicized.ps1"
 $publicizeSource = Get-Content -Raw -Path $publicize
 $publicizeSource = Replace-ExactOnce $publicizeSource '62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3' $expectedHash "publicizer assembly pin"
 Set-Content -Path $publicize -Value $publicizeSource -NoNewline -Encoding utf8
-Write-Output "PROGRESS:Generating the host's public game API references"
+Write-ProgressLine 69 "Generating the host's public game API references"
 & $publicize
 if ($LASTEXITCODE -ne 0) { throw "SpireNet publicized reference generation failed." }
 
 $project = Join-Path $hostRoot "SpireHost\SpireHost.csproj"
-Write-Output "PROGRESS:Compiling SpireNet against $expectedVersion/$expectedCommit"
+Write-ProgressLine 79 "Compiling SpireNet against $expectedVersion/$expectedCommit"
 & $DotnetExe build $project --configuration Release --nodeReuse:false -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw "SpireHost compilation failed." }
 
@@ -220,7 +226,7 @@ if ($outputVocabData.sts2_sha256 -ne $actualHash -or
     throw "Generated vocabulary and catalog were not copied correctly beside the SpireHost executable."
 }
 
-Write-Output "PROGRESS:Running SpireNet startup and simulation self-checks"
+Write-ProgressLine 93 "Running SpireNet startup and simulation self-checks"
 & $exe --boot
 if ($LASTEXITCODE -ne 0) { throw "SpireHost boot self-test failed." }
 & $exe --selftest-driver
@@ -283,7 +289,7 @@ $installProfile = [ordered]@{
 }
 $installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDir "reliquary-profile.json") -Encoding utf8
 
-Write-Output "PROGRESS:SpireNet host is installed and verified"
+Write-ProgressLine 98 "SpireNet host build and self-checks passed"
 Write-Output "SpireNet: YuuLuo/spirenet v1.1"
 Write-Output "Game profile: $expectedVersion/$expectedCommit"
 Write-Output "STS2 SHA-256: $actualHash"

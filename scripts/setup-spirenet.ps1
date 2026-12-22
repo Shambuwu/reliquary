@@ -15,15 +15,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-function Write-ProgressLine([string]$Message) {
-    Write-Output ("PROGRESS:" + $Message)
+function Write-ProgressLine([int]$Percent, [string]$Message) {
+    $boundedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
+    Write-Output ("PROGRESS:{0}:{1}" -f $boundedPercent, $Message)
 }
 
 New-Item -ItemType Directory -Force -Path $ToolDir, $WorkDir, (Split-Path -Parent $OutputDir) | Out-Null
 $dotnetRoot = Join-Path $ToolDir 'dotnet'
 $dotnetExe = Join-Path $dotnetRoot 'dotnet.exe'
 
-Write-ProgressLine 'Checking the local .NET build tools'
+Write-ProgressLine 3 'Checking the local .NET build tools'
 $hasSdk9 = $false
 if (Test-Path -LiteralPath $dotnetExe) {
     $installed = & $dotnetExe --list-sdks 2>&1
@@ -41,7 +42,7 @@ if (-not $hasSdk9) {
     }
 }
 if (-not $hasSdk9) {
-    Write-ProgressLine 'Downloading the .NET 9 SDK into Reliquary user data'
+    Write-ProgressLine 9 'Downloading the .NET 9 SDK into Reliquary user data'
     $installer = Join-Path $ToolDir 'dotnet-install.ps1'
     Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer -UseBasicParsing
     & $installer -Channel '9.0' -InstallDir $dotnetRoot -NoPath
@@ -56,7 +57,7 @@ if ($LASTEXITCODE -ne 0 -or $dotnetVersion -notmatch '^9\.') {
     throw 'The SpireNet host requires the .NET 9 SDK. Found: ' + ($dotnetVersion | Out-String).Trim()
 }
 
-Write-ProgressLine 'Checking the Python standard-library helper'
+Write-ProgressLine 23 'Checking the Python standard-library helper'
 $pythonExe = $null
 $systemPython = Get-Command python -ErrorAction SilentlyContinue
 if ($systemPython) {
@@ -69,7 +70,7 @@ if (-not $pythonExe) {
     $pythonRoot = Join-Path $ToolDir 'python-3.14.11'
     $embeddedExe = Join-Path $pythonRoot 'python.exe'
     if (-not (Test-Path -LiteralPath $embeddedExe)) {
-        Write-ProgressLine 'Downloading the isolated Python 3.14 runtime'
+        Write-ProgressLine 31 'Downloading the isolated Python 3.14 runtime'
         $archive = Join-Path $ToolDir 'python-3.14.11-embed-amd64.zip'
         Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip' -OutFile $archive -UseBasicParsing
         $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
@@ -97,7 +98,7 @@ $builder = Join-Path $SetupRoot 'scripts\build-headless-host.ps1'
 if (-not (Test-Path -LiteralPath $builder)) {
     throw 'The embedded SpireNet build script is missing from this Reliquary installation.'
 }
-Write-ProgressLine 'Preparing the game-specific SpireNet host'
+Write-ProgressLine 40 'Preparing the game-specific SpireNet host'
 $builderArgs = @{
     GameDir = $GameDir
     OutputDir = $OutputDir
@@ -109,4 +110,4 @@ $builderArgs = @{
 if ($LASTEXITCODE -ne 0) {
     throw 'SpireNet host build failed with exit code ' + $LASTEXITCODE
 }
-Write-ProgressLine 'SpireNet host is installed and verified'
+Write-ProgressLine 100 'SpireNet host is installed and verified'

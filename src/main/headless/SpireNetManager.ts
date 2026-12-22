@@ -57,6 +57,7 @@ export class SpireNetManager {
     status: 'checking',
     detail: 'Checking SpireNet installation.',
     progress: null,
+    progressPercent: 0,
     gameDir: null,
     gameVersion: null,
     gameCommit: null,
@@ -203,6 +204,7 @@ export class SpireNetManager {
       status: 'installing',
       detail: 'Starting the game-specific SpireNet setup.',
       progress: 'Checking build tools',
+      progressPercent: 1,
       gameDir: inspected.path,
       gameVersion: inspected.profile.version,
       gameCommit: inspected.profile.commit,
@@ -251,12 +253,12 @@ export class SpireNetManager {
       else stdoutRemainder = remainder
       for (const line of combined.map((value) => value.trim()).filter(Boolean)) {
         if (line.startsWith('PROGRESS:')) {
-          this.state = {
-            ...this.state,
-            progress: line.slice('PROGRESS:'.length),
-            detail: line.slice('PROGRESS:'.length),
-            updatedAt: Date.now()
-          }
+          const payload = line.slice('PROGRESS:'.length)
+          const match = /^(\d{1,3}):(.*)$/.exec(payload)
+          const detail = match ? match[2]! : payload
+          const reportedPercent = match ? Number(match[1]) : (this.state.progressPercent ?? 0)
+          const percent = Math.max(this.state.progressPercent ?? 0, Math.max(0, Math.min(99, reportedPercent)))
+          this.state = { ...this.state, progress: detail, progressPercent: percent, detail, updatedAt: Date.now() }
           this.emit()
         } else {
           console.log('[SpireNet setup] ' + line.slice(0, 1000))
@@ -315,6 +317,7 @@ export class SpireNetManager {
       status: 'ready',
       detail: 'SpireNet is installed for this exact game build. It starts automatically when a combat replay is ready.',
       progress: null,
+      progressPercent: 100,
       error: null,
       updatedAt: Date.now()
     }
@@ -422,6 +425,7 @@ export class SpireNetManager {
           ? 'SpireNet has not been built for the detected game installation yet.'
           : 'Select a supported Slay the Spire 2 game folder to prepare SpireNet.',
       progress: null,
+      progressPercent: undefined,
       gameDir,
       gameVersion: profile?.version ?? null,
       gameCommit: profile?.commit ?? null,
@@ -442,6 +446,7 @@ export class SpireNetManager {
       status: 'error',
       detail: message,
       progress: null,
+      progressPercent: undefined,
       error: message,
       updatedAt: Date.now()
     }

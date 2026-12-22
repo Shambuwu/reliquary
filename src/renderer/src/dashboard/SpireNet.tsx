@@ -126,10 +126,15 @@ export function SpireNet(): JSX.Element {
 
         {busy ? (
           <Progress>
-            <div className="top"><strong>Preparing SpireNet for your game</strong><Spinner size={17} /></div>
+            <div className="top">
+              <strong>Preparing SpireNet for your game</strong>
+              <strong className="percent">{runtime?.progressPercent ?? 0}%</strong>
+            </div>
             <div className="step">{runtime?.progress ?? runtime?.detail}</div>
-            <div className="bar"><span /></div>
-            <p>Reliquary is preparing local build tools, compiling against your installed game files, and running host checks. Keep Reliquary open until setup finishes.</p>
+            <div className="bar" role="progressbar" aria-label="SpireNet setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={runtime?.progressPercent ?? 0}>
+              <span style={{ width: (runtime?.progressPercent ?? 0) + '%' }} />
+            </div>
+            <p>Progress advances as setup stages complete. Downloads and compilation can hold at the current stage until that task finishes. Keep Reliquary open until verification completes.</p>
           </Progress>
         ) : null}
         {runtime?.error ? <ErrorPanel><strong>SpireNet setup needs attention</strong><Mono className="err">{runtime.error}</Mono></ErrorPanel> : null}
@@ -276,12 +281,11 @@ const Progress = styled(Card)`
   margin-top: 13px;
   padding: 15px 17px;
   .top { display: flex; align-items: center; justify-content: space-between; gap: 14px; color: var(--ink); }
+  .percent { color: var(--brand); font-variant-numeric: tabular-nums; }
   .step { margin-top: 8px; color: var(--brand); font-size: var(--fs-sm); }
-  .bar { height: 5px; margin-top: 10px; overflow: hidden; border-radius: 8px; background: oklch(1 0 0 / 9%); }
-  .bar span { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--brand); animation: progress 1.8s ease-in-out infinite alternate; }
+  .bar { height: 6px; margin-top: 10px; overflow: hidden; border-radius: 8px; background: oklch(1 0 0 / 9%); }
+  .bar span { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width 240ms ease; }
   p { margin: 9px 0 0; color: var(--ink-faint); font-size: var(--fs-xs); line-height: 1.5; }
-  @keyframes progress { from { transform: translateX(-8%); } to { transform: translateX(205%); } }
-  @media (prefers-reduced-motion: reduce) { .bar span { animation: none; } }
 `
 const ErrorPanel = styled.div`
   display: grid;

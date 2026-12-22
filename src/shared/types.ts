@@ -583,6 +583,8 @@ export interface SpireNetRuntimeState {
   status: 'checking' | 'unsupported' | 'not-installed' | 'installing' | 'ready' | 'error'
   detail: string
   progress: string | null
+  /** Last completed setup milestone, 0-100. Long-running stages hold this value. */
+  progressPercent?: number
   gameDir: string | null
   gameVersion: string | null
   gameCommit: string | null
