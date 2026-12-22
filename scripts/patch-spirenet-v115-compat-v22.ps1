@@ -297,7 +297,14 @@ $preview = Replace-ExactOnce $preview 'CreatureCmd.GetDamageResultsPreview(runSt
 # v0.115.0 marks AoE damage variables explicitly. Match SpireAdvisor v1.9.0 by
 # avoiding a single-target hook preview when the dynamic variable is AoE.
 $preview = Replace-ExactOnce $preview '            num = ModifyDamage(card.Owner.RunState, card.CombatState, target, card.Owner.Creature, dv.BaseValue, dv.Props, card, null, ModifyDamageHookType.All, previewMode);' ('            Creature? effectiveTarget = dv.Props.HasFlag(ValueProp.IsAoe) ? null : target;' + $newline + '            num = ModifyDamage(card.Owner.RunState, card.CombatState, effectiveTarget, card.Owner.Creature, dv.BaseValue, dv.Props, card, null, ModifyDamageHookType.All, previewMode);') "v0.115.0 AoE damage preview target"
-$preview = Replace-ExactOnce $preview ('            if (target != null)' + $newline + '            {' + $newline + '                num = PreviewDamageResultSum(card.Owner.RunState, card.CombatState, target, num, dv.Props, card.Owner.Creature, card);' + $newline + '            }') ('            if (effectiveTarget != null)' + $newline + '            {' + $newline + '                num = PreviewDamageResultSum(card.Owner.RunState, card.CombatState, effectiveTarget, num, dv.Props, card.Owner.Creature, card);' + $newline + '            }') "v0.115.0 AoE damage preview sum"
+$damageVarStart = $preview.IndexOf('    private void DamageVarPreview(')
+$damageVarEnd = $preview.IndexOf('    private static decimal PreviewDamageResultSum(', $damageVarStart)
+if ($damageVarStart -lt 0 -or $damageVarEnd -le $damageVarStart) {
+    throw "Could not isolate SpireNet v2.2 DamageVarPreview method for the v0.115.0 AoE patch."
+}
+$damageVar = $preview.Substring($damageVarStart, $damageVarEnd - $damageVarStart)
+$damageVar = Replace-ExactOnce $damageVar ('            if (target != null)' + $newline + '            {' + $newline + '                num = PreviewDamageResultSum(card.Owner.RunState, card.CombatState, target, num, dv.Props, card.Owner.Creature, card);' + $newline + '            }') ('            if (effectiveTarget != null)' + $newline + '            {' + $newline + '                num = PreviewDamageResultSum(card.Owner.RunState, card.CombatState, effectiveTarget, num, dv.Props, card.Owner.Creature, card);' + $newline + '            }') "v0.115.0 AoE damage preview sum"
+$preview = $preview.Substring(0, $damageVarStart) + $damageVar + $preview.Substring($damageVarEnd)
 Set-Content -Path $previewPath -Value $preview -NoNewline -Encoding utf8
 
 # Non-graceful teardown avoids entering the v0.115 abandon UI on a disposable host run.
