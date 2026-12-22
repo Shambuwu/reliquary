@@ -139,11 +139,11 @@ if ($expectedVersion -eq "v0.115.0") {
     if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
     $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
     if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
-    $advisorHostSrc = Join-Path $advisorSource.FullName "mod\\HostSrc"
+    $advisorHostSrc = Join-Path $advisorSource.FullName "mod\HostSrc"
     if (-not (Test-Path (Join-Path $advisorHostSrc "SOURCES.sha256"))) {
         throw "Pinned SpireAdvisor v1.9.0 shared HostSrc source manifest is missing."
     }
-    $syncHostSrc = Join-Path $repoRoot "scripts\\sync-spireadvisor-hostsrc-v19.ps1"
+    $syncHostSrc = Join-Path $repoRoot "scripts\sync-spireadvisor-hostsrc-v19.ps1"
     & $syncHostSrc -HostRoot $hostRoot -AdvisorHostSrc $advisorHostSrc
     if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor v1.9.0 shared host source synchronization failed." }
 }
