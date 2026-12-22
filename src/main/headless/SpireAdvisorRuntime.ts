@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { spawn, type ChildProcessByStdio } from 'child_process'
+import type { Readable } from 'stream'
 import { createServer, createConnection, type Socket } from 'net'
 import { existsSync } from 'fs'
 
@@ -74,7 +75,7 @@ async function reserveLoopbackPort(): Promise<number> {
  * SpireNet inference stack and never trains or modifies checkpoint weights.
  */
 export class SpireAdvisorRuntime {
-  private child: ChildProcessWithoutNullStreams | null = null
+  private child: ChildProcessByStdio<null, Readable, Readable> | null = null
   private port = 0
   private nextRequestId = 1
   private starting: Promise<SpireAdvisorHello> | null = null
@@ -171,7 +172,7 @@ export class SpireAdvisorRuntime {
         throw new Error('SpireAdvisor inference server exited during startup: ' + this.outputTail.slice(-2400))
       }
       try {
-        const hello = await this.exchange({ op: 'hello', client: 'Reliquary' })
+        const hello = await this.exchange({ op: 'hello', client: 'Reliquary' }) as unknown as SpireAdvisorHello
         if (hello.ok === true && typeof hello.server === 'string' && hello.server.startsWith('advisor/')) {
           if (!Number.isInteger(hello.reset_flags) || (hello.reset_flags as number) <= 0) {
             throw new Error('SpireAdvisor returned invalid checkpoint reset flags.')
