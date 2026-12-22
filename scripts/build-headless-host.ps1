@@ -122,6 +122,32 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 
+$advisorSource = $null
+if ($expectedVersion -eq "v0.115.0") {
+    # SpireAdvisor v1.9.0 carries the beta-compatible shared encoder/driver
+    # implementation. Sync only its manifest-listed HostSrc files into the
+    # standalone SpireNet host; retain SpireNet replay/search/worker projects.
+    $advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
+    $advisorRoot = Join-Path $downloadRoot "spire-advisor-v1.9.0"
+    $advisorArchive = Join-Path $downloadRoot "spire-advisor-v1.9.0.zip"
+    if (Test-Path $advisorRoot) { Remove-Item -Recurse -Force $advisorRoot }
+    New-Item -ItemType Directory -Force -Path $advisorRoot | Out-Null
+    $advisorUrl = "https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip"
+    Write-ProgressLine 50 "Downloading pinned SpireAdvisor v1.9.0 beta-compatible host sources"
+    Invoke-WebRequest -Uri $advisorUrl -OutFile $advisorArchive -UseBasicParsing
+    & tar.exe -xf $advisorArchive -C $advisorRoot
+    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
+    $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
+    if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+    $advisorHostSrc = Join-Path $advisorSource.FullName "mod\\HostSrc"
+    if (-not (Test-Path (Join-Path $advisorHostSrc "SOURCES.sha256"))) {
+        throw "Pinned SpireAdvisor v1.9.0 shared HostSrc source manifest is missing."
+    }
+    $syncHostSrc = Join-Path $repoRoot "scripts\\sync-spireadvisor-hostsrc-v19.ps1"
+    & $syncHostSrc -HostRoot $hostRoot -AdvisorHostSrc $advisorHostSrc
+    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor v1.9.0 shared host source synchronization failed." }
+}
+
 function Replace-ExactOnce {
     param([string]$Source, [string]$Before, [string]$After, [string]$Label)
     $newline = [string][char]10
@@ -252,18 +278,9 @@ if ($expectedVersion -eq "v0.115.0") {
     # The v2.2 source repository intentionally omits catalog.json. The matching
     # v0.114.0 catalog is published with SpireAdvisor v1.9.0, pinned to this commit.
     # Load it before host self-tests, and never substitute the v0.115.0 diagnostic export.
-    $advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
-    $advisorRoot = Join-Path $downloadRoot "spire-advisor-v1.9.0"
-    $advisorArchive = Join-Path $downloadRoot "spire-advisor-v1.9.0.zip"
-    if (Test-Path $advisorRoot) { Remove-Item -Recurse -Force $advisorRoot }
-    New-Item -ItemType Directory -Force -Path $advisorRoot | Out-Null
-    $advisorUrl = "https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip"
-    Write-ProgressLine 88 "Retrieving the checkpoint-matched SpireNet v2.2 catalog"
-    Invoke-WebRequest -Uri $advisorUrl -OutFile $advisorArchive -UseBasicParsing
-    & tar.exe -xf $advisorArchive -C $advisorRoot
-    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
-    $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
-    if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+    # Reuse the already downloaded, commit-pinned source used for HostSrc synchronization.
+    if (-not $advisorSource) { throw "Pinned SpireAdvisor v1.9.0 source was not prepared before host compilation." }
+    Write-ProgressLine 88 "Verifying the checkpoint-matched SpireNet v2.2 catalog"
     $advisorVocabSource = Join-Path $advisorSource.FullName "vocab\vocab.json"
     $advisorCatalogSource = Join-Path $advisorSource.FullName "vocab\catalog.json"
     if (-not (Test-Path $advisorVocabSource) -or -not (Test-Path $advisorCatalogSource)) {
