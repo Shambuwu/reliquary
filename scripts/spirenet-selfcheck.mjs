@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.56', 'app version should include the checkpoint catalog provisioning fix');
+assert.equal(pkg.version, '0.10.57', 'app version should include the SpireAdvisor v1.9.0 beta host parity fixes');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -38,10 +38,13 @@ const patchSelfcheck = await read('scripts/spirenet-patch-selfcheck.ps1');
 assert.ok(v115CompatV22.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
 assert.ok(v115CompatV22.includes('ExpectedBundleSha256 = "__BUNDLE_SHA256__"'));
 assert.ok(v115CompatV22.includes('GetProgressRunCount(p)'));
-assert.ok(v115CompatV22.includes('ReadConductorsBatonTriggered(cb)'));
-assert.ok(v115CompatV22.includes('SetConductorsBatonTriggeredForTest'));
+assert.ok(v115CompatV22.includes('cb._triggeredCompletions.Contains(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(cb.Owner, null).Resets)'));
+assert.ok(v115CompatV22.includes('baton._triggeredCompletions.Add(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(ctx.LocalPlayer, null).Resets)'));
 assert.ok(v115CompatV22.includes('l.Vocab.Hash == -2099757099'));
 assert.ok(v115CompatV22.includes('l.CatalogHash == -1799481386'));
+assert.ok(v115CompatV22.includes('MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player)'));
+assert.ok(v115CompatV22.includes('var_name/TunePower'));
+assert.ok(v115CompatV22.includes('unexpectedUnknownNames.Count == 0'));
 assert.ok(v115CompatV22.includes('TWIN_SHOT (14x2): expected FOE.DMG_REACHABLE=28'));
 assert.ok(shadowReplayV22.includes('mode is not ("fight" or "verify_only" or "decision")'));
 assert.ok(shadowReplayV22.includes('["policy_history"] = driver.PolicyHistory'));
