@@ -263,7 +263,7 @@ Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
 
 $ledgerPath = Join-Path $HostRoot "FIDELITY.md"
 $ledger = Get-Content -Raw -Path $ledgerPath
-$oldLedgerNote = 'LocManager.Instance is populated from a pinned eng bundle (46 tables, 7768 entries, sha256 930ad636b677...) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.'
+$oldLedgerNote = 'LocManager.Instance is populated from the pinned eng bundle (46 tables, 7768 entries, sha256 930ad636b677...) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.'
 $newLedgerNote = 'LocManager.Instance is populated from the selected game''s locally extracted English bundle instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.'
 $ledger = Replace-ExactOnce $ledger $oldLedgerNote $newLedgerNote "v0.115.0 localization fidelity ledger"
 Set-Content -Path $ledgerPath -Value $ledger -NoNewline -Encoding utf8
