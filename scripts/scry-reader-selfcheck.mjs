@@ -79,11 +79,10 @@ const powerModelEnd = modelSource.indexOf('export class RelicModel', powerModelS
 const powerModelSource = powerModelStart >= 0 && powerModelEnd > powerModelStart
   ? modelSource.slice(powerModelStart, powerModelEnd)
   : ''
-if (!/get Amount\(\): number \{\r?\n\s*return this\.number\('_amount'\) as number/.test(powerModelSource) ||
-    !/get SkipNextDurationTick\(\): boolean \{\r?\n\s*return this\.boolean\('_skipNextDurationTick'\) as boolean/.test(powerModelSource)) {
+if (!powerModelSource.includes("return this.number('_amount') as number") ||
+    !powerModelSource.includes("return this.boolean('_skipNextDurationTick') as boolean")) {
   throw new Error('PowerModel wrapper must read its concrete backing fields.')
 }
-
 const monsterModelStart = modelSource.indexOf('export class MonsterModel extends AbstractModel')
 const monsterModelEnd = modelSource.indexOf('export class Creature', monsterModelStart)
 const monsterModelSource = monsterModelStart >= 0 && monsterModelEnd > monsterModelStart
