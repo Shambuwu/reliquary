@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.69', 'app version should include the SpireAdvisor policy vocabulary path and immutable host dist fix');
+assert.equal(pkg.version, '0.10.70', 'app version should include awaited SpireAdvisor process-tree shutdown before policy replacement');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -154,6 +154,9 @@ assert.ok(main.includes('recommendationRefreshGate.observe(liveState.state)'), '
 assert.ok(main.includes('liveState.state.player.energy <= 0'), 'do not start a fresh prediction after the last energy is spent');
 assert.ok(main.includes('pendingHeadlessAttemptKey'));
 assert.ok(main.includes("import { SpireAdvisorRuntime, type SpireAdvisorInference }"));
+assert.ok(policyRuntime.includes('async disposeAndWait()'), 'SpireAdvisor shutdown must wait for the Windows process tree to exit');
+assert.ok(policyRuntime.includes("spawn('taskkill.exe'"), 'SpireAdvisor shutdown must terminate Python descendants as well as the PowerShell launcher');
+assert.ok(main.includes('await disposeSpireAdvisorRuntimeAndWait()'), 'setup must await policy server shutdown before replacing policy files');
 assert.ok(main.includes('policyRuntime.inferReplay('));
 assert.ok(main.includes('buildPolicyAdvisorUpdate('));
 assert.ok(main.includes('policyWinProbability: inference.pwin'));

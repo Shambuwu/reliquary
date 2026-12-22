@@ -330,6 +330,48 @@ export class SpireAdvisorRuntime {
     this.stopChild()
   }
 
+  /**
+   * Stop the PowerShell launcher and its Python descendants before setup
+   * replaces the policy directory. child.kill() alone only terminates the
+   * launcher on Windows and can leave the inference server holding vocab files.
+   */
+  async disposeAndWait(): Promise<void> {
+    this.stopping = true
+    const child = this.child
+    this.child = null
+    this.helloCache = null
+    if (!child || child.exitCode !== null || child.signalCode !== null) return
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false
+      const finish = (error?: Error): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
+        if (error) reject(error)
+        else resolve()
+      }
+      const timeout = setTimeout(() => {
+        child.kill()
+        finish(new Error('SpireAdvisor process tree did not exit before the policy directory replacement timeout.'))
+      }, 15_000)
+      child.once('close', () => finish())
+
+      if (process.platform === 'win32' && child.pid) {
+        const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore'
+        })
+        killer.once('error', () => child.kill())
+        killer.once('close', () => {
+          if (child.exitCode !== null || child.signalCode !== null) finish()
+        })
+      } else {
+        child.kill()
+      }
+    })
+  }
+
   private stopChild(): void {
     const child = this.child
     this.child = null

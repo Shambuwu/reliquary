@@ -471,6 +471,12 @@ function disposeSpireAdvisorRuntime(): void {
   spireAdvisorRuntime = null
 }
 
+async function disposeSpireAdvisorRuntimeAndWait(): Promise<void> {
+  const runtime = spireAdvisorRuntime
+  spireAdvisorRuntime = null
+  await runtime?.disposeAndWait()
+}
+
 type PolicyLegalAction = NonNullable<SpireNetShadowSummary['decision_snapshot']>['actions'][number]
 
 function policyHumanize(value: string | null | undefined): string {
@@ -1390,7 +1396,7 @@ function wireIpc(): void {
     async () => {
       spireNetHostPool?.dispose()
       spireNetHostPool = null
-      disposeSpireAdvisorRuntime()
+      await disposeSpireAdvisorRuntimeAndWait()
       if (!spireNetManager) return unavailableSpireNetState()
       const state = await spireNetManager.installOrRepair()
       if (state.status === 'ready') {
@@ -1406,7 +1412,7 @@ function wireIpc(): void {
     async () => {
       spireNetHostPool?.dispose()
       spireNetHostPool = null
-      disposeSpireAdvisorRuntime()
+      await disposeSpireAdvisorRuntimeAndWait()
       if (!spireNetManager) return unavailableSpireNetState()
       return spireNetManager.chooseGameDirectory()
     },
