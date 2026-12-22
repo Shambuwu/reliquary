@@ -1110,6 +1110,14 @@ function wireIpc(): void {
     },
     unavailableSpireNetState()
   )
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetDownloadModels,
+    async () => {
+      if (!spireNetManager) return unavailableSpireNetState()
+      return spireNetManager.downloadModels()
+    },
+    unavailableSpireNetState()
+  )
   on(IPC.SetSettings, (_e, patch: Partial<Sts2Settings>) => {
     // Single owner for both live and stub modes; persists + re-emits so toggles
     // actually take effect during real play and survive relaunch.
