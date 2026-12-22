@@ -341,6 +341,22 @@ foreach ($relative in @(
 }
 Copy-Item -Recurse -Force $v22SourceHost $v22HostRoot
 
+# Sync the same verified beta-compatible shared encoder/driver sources used by
+# the production setup path before applying Reliquary's standalone-host adapters.
+$advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
+$advisorWork = Join-Path $v22DownloadRoot "spire-advisor-v1.9.0"
+$advisorArchive = Join-Path $v22DownloadRoot "spire-advisor-v1.9.0.zip"
+New-Item -ItemType Directory -Force -Path $advisorWork | Out-Null
+Invoke-WebRequest -Uri ("https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip") -OutFile $advisorArchive
+& tar.exe -xf $advisorArchive -C $advisorWork
+if ($LASTEXITCODE -ne 0) { throw "Could not extract pinned SpireAdvisor v1.9.0 source archive." }
+$advisorSource = Get-ChildItem -Path $advisorWork -Directory | Select-Object -First 1
+if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+$advisorHostSrc = Join-Path $advisorSource.FullName "mod\HostSrc"
+$syncHostSrc = Join-Path $repoRoot "scripts\sync-spireadvisor-hostsrc-v19.ps1"
+& $syncHostSrc -HostRoot $v22HostRoot -AdvisorHostSrc $advisorHostSrc
+if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor v1.9.0 HostSrc synchronization self-check failed." }
+
 $v22CompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat-v22.ps1"
 & $v22CompatPatch -HostRoot $v22HostRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet v2.2 STS2 v0.115.0 compatibility patch failed." }
