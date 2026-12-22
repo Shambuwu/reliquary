@@ -59,6 +59,22 @@ const MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 const STARTUP_TIMEOUT_MS = 180_000
 const REQUEST_TIMEOUT_MS = 90_000
 
+function normalizeCharacterName(value: string | null | undefined): string {
+  const up = (value ?? '').trim().toUpperCase()
+  const aliases: Record<string, string> = {
+    ROBOT: 'DEFECT',
+    THE_DEFECT: 'DEFECT',
+    NECRO: 'NECROBINDER',
+    THE_NECROBINDER: 'NECROBINDER',
+    THE_SILENT: 'SILENT',
+    THE_IRONCLAD: 'IRONCLAD',
+    WARRIOR: 'IRONCLAD',
+    THE_FOOL: 'FOOL',
+    THE_REGENT: 'REGENT'
+  }
+  return aliases[up] ?? up.replace(/[^A-Z0-9]/g, '')
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
@@ -198,7 +214,7 @@ export class SpireAdvisorRuntime {
   }
 
   async selectCharacterModel(character: string): Promise<SpireAdvisorHello> {
-    const requested = character.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const requested = normalizeCharacterName(character)
     const supported = new Set(['IRONCLAD', 'SILENT', 'DEFECT', 'REGENT', 'NECROBINDER', 'FOOL'])
     if (!supported.has(requested)) {
       throw new Error('No released SpireNet v2.2 checkpoint is mapped for character "' + character + '".')
@@ -212,10 +228,7 @@ export class SpireAdvisorRuntime {
       game_mode: 'Standard'
     }) as unknown as SpireAdvisorHello
 
-    const selected = (response.model_character ?? response.model?.character ?? '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
+    const selected = normalizeCharacterName(response.model_character ?? response.model?.character)
     if (response.ok !== true) {
       throw new Error('SpireAdvisor could not select the ' + requested + ' checkpoint: ' + String(response.error ?? 'unknown error'))
     }
@@ -299,8 +312,8 @@ export class SpireAdvisorRuntime {
       if (finalResponse.mode_mismatch || finalResponse.frame_is_dread === true || finalResponse.model_is_dread === true) {
         throw new Error('SpireNet v2.2 standard-mode checkpoints cannot advise on Dread combat.')
       }
-      const selectedCharacter = (finalResponse.model_character ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-      const observedCharacter = (finalResponse.frame_character ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const selectedCharacter = normalizeCharacterName(finalResponse.model_character)
+      const observedCharacter = normalizeCharacterName(finalResponse.frame_character)
       if (selectedCharacter && observedCharacter && selectedCharacter !== observedCharacter) {
         throw new Error('The selected pretrained checkpoint does not match the character in the current OBS frame.')
       }
