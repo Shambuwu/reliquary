@@ -391,6 +391,17 @@ if (-not $v22Runtime.Contains('l.Vocab.Hash == -2099757099 && l.CatalogHash == -
     -not $v22Runtime.Contains('!checkpointCompatibility)')) {
     throw "SpireNet v2.2 does not enforce the exact v0.115.0 checkpoint vocabulary compatibility profile."
 }
+$v22Audit = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\EncoderAudit.cs")
+if (-not $v22Audit.Contains('("PlayerOdds", new[] { "EncodeCalc6r6Run" }),') -or
+    $v22Audit.Contains('("PlayerOdds", null),')) {
+    throw "SpireNet v2.2 audit must allow PlayerOdds only in the public CALC6R6 reward-odds encoder."
+}
+$v22Calc6r6 = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.Calc6r6.cs")
+if (-not $v22Calc6r6.Contains('player.PlayerOdds.PotionReward.CurrentValue') -or
+    -not $v22Calc6r6.Contains('bool cardRarityMasked = HasUnopenedCardRewardForSeat(seat)') -or
+    -not $v22Calc6r6.Contains('player.PlayerOdds.CardRarity.CurrentValue')) {
+    throw "SpireAdvisor CALC6R6 reward odds encoder no longer matches the audited public/masked access contract."
+}
 $v22VocabTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\SelfTest.cs")
 if (-not $v22VocabTests.Contains('checkpoint_vocab_compatibility = checkpointCompatibility') -or
     -not $v22VocabTests.Contains('l.MissingNames == 0 || checkpointCompatibility') -or
