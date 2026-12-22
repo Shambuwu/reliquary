@@ -54,10 +54,23 @@ if (-not $hasSdk9) {
 }
 $env:DOTNET_ROOT = $dotnetRoot
 $env:PATH = $dotnetRoot + [IO.Path]::PathSeparator + $env:PATH
-$dotnetVersion = & $dotnetExe --version 2>&1
-if ($LASTEXITCODE -ne 0 -or $dotnetVersion -notmatch '^9\.') {
-    throw 'The SpireNet host requires the .NET 9 SDK. Found: ' + ($dotnetVersion | Out-String).Trim()
-}
+# Pin SDK resolution for this install. A machine may have .NET 10/11 installed
+# alongside .NET 9; dotnet --version otherwise selects the newest SDK and the
+# SpireNet host build fails even though the required SDK is present.
+$sdkPin = Join-Path $WorkDir 'global.json'
+@{
+    sdk = @{
+        version = '9.0.100'
+        rollForward = 'latestFeature'
+        allowPrerelease = $false
+    }
+} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sdkPin -Encoding utf8
+Push-Location $WorkDir
+try {
+    $dotnetVersion = & $dotnetExe --version 2>&1
+    if ($LASTEXITCODE -ne 0 -or $dotnetVersion -notmatch '^9\.') {
+        throw 'The SpireNet host requires the .NET 9 SDK. Found: ' + ($dotnetVersion | Out-String).Trim()
+    }
 
 Write-ProgressLine 23 'Checking the Python standard-library helper'
 $pythonExe = $null
@@ -114,3 +127,7 @@ if ($LASTEXITCODE -ne 0) {
     throw 'SpireNet host build failed with exit code ' + $LASTEXITCODE
 }
 Write-ProgressLine 100 'SpireNet host is installed and verified'
+}
+finally {
+    Pop-Location
+}
