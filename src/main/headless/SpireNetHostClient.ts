@@ -86,6 +86,7 @@ export class SpireNetHostClient {
   private child: ChildProcessWithoutNullStreams | null = null
   private pending: PendingRequest | null = null
   private output = Buffer.alloc(0)
+  private stderrTail = ''
   private closed = false
 
   constructor(
@@ -143,7 +144,9 @@ export class SpireNetHostClient {
   private ensureProcess(): ChildProcessWithoutNullStreams {
     if (this.child && !this.child.killed && !this.closed) return this.child
 
-    const args = ['--shadow-serve', '--vocab-dir', this.vocabDirectory]
+    // Verbose startup diagnostics are written to stderr, never to the binary
+    // stdout protocol. Capture them so a startup exit is actionable in the UI.
+    const args = ['--shadow-serve', '--vocab-dir', this.vocabDirectory, '--verbose']
     if (this.gameDirectory) args.push('--game-dir', this.gameDirectory)
     const env = { ...process.env }
     if (this.dotnetRoot) {
@@ -159,6 +162,7 @@ export class SpireNetHostClient {
     this.child = child
     this.onStateChange?.()
     this.output = Buffer.alloc(0)
+    this.stderrTail = ''
 
     child.stdout.on('data', (chunk: Buffer) => {
       this.output = this.output.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.output, chunk])
@@ -166,7 +170,10 @@ export class SpireNetHostClient {
     })
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trim()
-      if (text) console.log('[SpireNet]', text.slice(0, 2000))
+      if (text) {
+        this.stderrTail = (this.stderrTail + text + '\n').slice(-6_000)
+        console.log('[SpireNet]', text.slice(0, 2000))
+      }
     })
     child.on('error', (error) => this.fail(new Error('Could not start SpireNet host: ' + error.message)))
     child.on('close', (code, signal) => {
@@ -175,7 +182,11 @@ export class SpireNetHostClient {
         this.onStateChange?.()
       }
       if (this.pending) {
-        this.fail(new Error('SpireNet host exited before completing the request (code=' + code + ', signal=' + signal + ').'))
+        const diagnostic = this.stderrTail.trim()
+        const suffix = diagnostic ? ': ' + diagnostic.slice(-2_400) : ''
+        this.fail(new Error(
+          'SpireNet host exited before completing the request (code=' + code + ', signal=' + signal + ').' + suffix
+        ))
       }
     })
     return child

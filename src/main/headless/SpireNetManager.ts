@@ -4,7 +4,7 @@ import { createHash } from 'crypto'
 import { existsSync } from 'fs'
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { homedir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { dialog } from 'electron'
 import type { SpireNetRuntimeState } from '@shared/types'
 
@@ -379,23 +379,32 @@ export class SpireNetManager {
 
   private async readInstalledProfile(): Promise<InstalledProfile | null> {
     for (const directory of [this.hostDirectory, this.bundledHostDirectory]) {
-      try {
-        const profileText = await readFile(join(directory, 'reliquary-profile.json'), 'utf8')
-        // Windows PowerShell 5.1's Set-Content -Encoding utf8 writes a UTF-8 BOM.
-        // JSON.parse rejects that leading marker, so tolerate it for installed profiles.
-        const info = JSON.parse(profileText.replace(/^\uFEFF/, '')) as InstalledProfile
-        if (
-          typeof info.hostGameDir === 'string' &&
-          typeof info.gameVersion === 'string' &&
-          typeof info.gameCommit === 'string' &&
-          typeof info.sts2Sha256 === 'string' &&
-          typeof info.hostGameDir === 'string' &&
-          existsSync(info.hostGameDir)
-        ) {
-          if (this.hasHost(directory)) return info
+      // The adjacent sidecar is preferred because SpireNet's dist manifest
+      // rejects any unmanifested file placed beside SpireHost.exe. The in-dir
+      // path remains as a compatibility fallback for pre-0.10.48 installations.
+      const profilePaths = [
+        join(dirname(directory), 'reliquary-profile.json'),
+        join(directory, 'reliquary-profile.json')
+      ]
+      for (const profilePath of profilePaths) {
+        try {
+          const profileText = await readFile(profilePath, 'utf8')
+          // Windows PowerShell 5.1's Set-Content -Encoding utf8 writes a UTF-8 BOM.
+          // JSON.parse rejects that leading marker, so tolerate it for installed profiles.
+          const info = JSON.parse(profileText.replace(/^\uFEFF/, '')) as InstalledProfile
+          if (
+            typeof info.hostGameDir === 'string' &&
+            typeof info.gameVersion === 'string' &&
+            typeof info.gameCommit === 'string' &&
+            typeof info.sts2Sha256 === 'string' &&
+            existsSync(info.hostGameDir) &&
+            this.hasHost(directory)
+          ) {
+            return info
+          }
+        } catch {
+          // Try the next sidecar/legacy path or the other host location.
         }
-      } catch {
-        // No Reliquary-managed host in this location.
       }
     }
     return null

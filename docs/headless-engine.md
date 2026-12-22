@@ -62,3 +62,8 @@ Normal map fights and event-triggered fights must be distinguished. Until a
 snapshot hash matches, the host result must not be surfaced as an optimal
 recommendation. The live replay reader and exact action-prefix reconstruction
 are the next integration step.
+
+
+## Reliquary host profile sidecar
+
+The immutable SpireNet distribution directory contains only files recorded by its `dist.json` manifest. Reliquary's local `reliquary-profile.json` is written beside that directory, not beside `SpireHost.exe`; SpireNet verifies the complete directory on every process startup and intentionally rejects unmanifested files. The app reads the adjacent sidecar first and accepts the legacy in-directory location only for upgrades from older Reliquary builds.

@@ -287,7 +287,16 @@ $installProfile = [ordered]@{
     dotnetRoot = (Split-Path -Parent $DotnetExe)
     installedAt = [DateTime]::UtcNow.ToString("o")
 }
-$installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDir "reliquary-profile.json") -Encoding utf8
+# reliquary-profile.json is Reliquary metadata, not part of SpireNet's immutable
+# dist. Keep it beside the host directory so DistManifest.VerifyAtStartup sees
+# exactly the file set recorded in dist.json on every runtime launch.
+$profilePath = Join-Path (Split-Path -Parent $OutputDir) "reliquary-profile.json"
+$installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $profilePath -Encoding utf8
+
+# Verify again after writing the sidecar. This catches accidental additions to
+# the executable directory before the app reports the engine as installed.
+& $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")
+if ($LASTEXITCODE -ne 0) { throw "SpireNet distribution was modified by Reliquary install metadata." }
 
 Write-ProgressLine 98 "SpireNet host build and self-checks passed"
 Write-Output "SpireNet: YuuLuo/spirenet v1.1"

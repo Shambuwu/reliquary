@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.47', 'app version should decode v0.115 end-turn replay actions');
+assert.equal(pkg.version, '0.10.48', 'app version should keep SpireNet metadata outside the immutable host dist');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -102,6 +102,16 @@ assert.ok(builder.includes('failed cases: {1}'));
 
 assert.ok(builder.includes('hostGameDir = (Join-Path $hostRoot "game")'));
 assert.ok(builder.includes('dotnetRoot = (Split-Path -Parent $DotnetExe)'));
+assert.ok(builder.includes('$profilePath = Join-Path (Split-Path -Parent $OutputDir) "reliquary-profile.json"'));
+assert.ok(builder.includes('Set-Content -LiteralPath $profilePath'));
+const profileWriteIndex = builder.indexOf('Set-Content -LiteralPath $profilePath');
+const postProfileVerifyIndex = builder.indexOf('& $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")', profileWriteIndex);
+assert.ok(profileWriteIndex >= 0 && postProfileVerifyIndex > profileWriteIndex, 'the packaged host must pass dist verification after writing the adjacent Reliquary profile');
+assert.ok(manager.includes("join(dirname(directory), 'reliquary-profile.json')"));
+assert.ok(manager.includes("join(directory, 'reliquary-profile.json')"), 'legacy in-directory profiles remain readable during upgrade');
+assert.ok(hostClient.includes("'--verbose'"));
+assert.ok(hostClient.includes('this.stderrTail = (this.stderrTail + text +'));
+assert.ok(hostClient.includes("const diagnostic = this.stderrTail.trim()"));
 assert.ok(bootstrap.includes('Python 3.14.11'));
 assert.ok(bootstrap.includes('https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip'));
 assert.ok(!bootstrap.includes('3.13.17/python-3.14.11'));
