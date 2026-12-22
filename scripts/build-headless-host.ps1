@@ -118,7 +118,7 @@ $sourceRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First
 if (-not $sourceRoot) { throw "SpireNet archive did not contain a source directory." }
 $sourceHost = Join-Path $sourceRoot.FullName "host"
 if (-not (Test-Path (Join-Path $sourceHost "SpireHost\SpireHost.csproj"))) {
-    throw "SpireNet v1.1 host project was not found in the downloaded source."
+    throw ("SpireNet " + $sourceTag + " host project was not found in the downloaded source.")
 }
 Copy-Item -Recurse -Force $sourceHost $hostRoot
 
@@ -148,15 +148,21 @@ if (-not (Test-Path $shadowReplayPatch)) {
 & $shadowReplayPatch -HostRoot $hostRoot -PatchRoot $patchRoot -GameVersion $expectedVersion -GameCommit $expectedCommit
 if ($LASTEXITCODE -ne 0) { throw "Reliquary exact-replay patch failed." }
 
-# The upstream preparation script is pinned to v0.113.1. Retarget its exact
-# assembly/profile checks to the user's verified build. Its PCK parser still
-# validates every extracted localization entry against the pack's MD5 index.
+# Retarget the host's local-game preparation script to the verified assembly.
+# For the v2.2 host, localization hashes are bound dynamically to this install.
 $prepare = Join-Path $hostRoot "tools\prepare_game_dir.py"
 $prepareSource = Get-Content -Raw -Path $prepare
-$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_VERSION = "v0.113.1"' ('PINNED_VERSION = "' + $expectedVersion + '"') "game preparation version"
-$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_STS2_SHA256 = "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3"' ('PINNED_STS2_SHA256 = "' + $expectedHash + '"') "game preparation assembly hash"
-$prepareSource = Replace-ExactOnce $prepareSource 'PINNED_BUNDLE_SHA256 = "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e"' 'PINNED_BUNDLE_SHA256 = None' "game preparation localization bundle pin"
-$prepareSource = Replace-ExactOnce $prepareSource 'if bundle_sha != PINNED_BUNDLE_SHA256:' 'if PINNED_BUNDLE_SHA256 is not None and bundle_sha != PINNED_BUNDLE_SHA256:' "game preparation bundle verification"
+if ($expectedVersion -eq "v0.115.0") {
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_VERSION = "v0.114.0"' ('PINNED_VERSION = "' + $expectedVersion + '"') "v2.2 game preparation version"
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_STS2_SHA256 = "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d"' ('PINNED_STS2_SHA256 = "' + $expectedHash + '"') "v2.2 game preparation assembly hash"
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_BUNDLE_SHA256 = "930ad636b677c4088f68aa3490191884b474cc43877fa27d872951e9524fd6eb"' 'PINNED_BUNDLE_SHA256 = None' "v2.2 localization hash pin"
+    $prepareSource = Replace-ExactOnce $prepareSource 'if bundle_sha != PINNED_BUNDLE_SHA256:' 'if PINNED_BUNDLE_SHA256 is not None and bundle_sha != PINNED_BUNDLE_SHA256:' "v2.2 localization hash validation"
+} else {
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_VERSION = "v0.113.1"' ('PINNED_VERSION = "' + $expectedVersion + '"') "game preparation version"
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_STS2_SHA256 = "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3"' ('PINNED_STS2_SHA256 = "' + $expectedHash + '"') "game preparation assembly hash"
+    $prepareSource = Replace-ExactOnce $prepareSource 'PINNED_BUNDLE_SHA256 = "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e"' 'PINNED_BUNDLE_SHA256 = None' "game preparation localization bundle pin"
+    $prepareSource = Replace-ExactOnce $prepareSource 'if bundle_sha != PINNED_BUNDLE_SHA256:' 'if PINNED_BUNDLE_SHA256 is not None and bundle_sha != PINNED_BUNDLE_SHA256:' "game preparation bundle verification"
+}
 Set-Content -Path $prepare -Value $prepareSource -NoNewline -Encoding utf8
 Write-ProgressLine 58 "Reading the game assemblies and English localization from your install"
 & $PythonExe $prepare $gameRoot
