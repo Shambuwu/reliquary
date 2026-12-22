@@ -90,6 +90,56 @@ export async function runHeadlessPlannerTests(): Promise<void> {
   assert(result.recommendation?.sequence[0]?.targetSide === 'enemy', 'Enemy targets must be preserved.')
   assert(result.recommendation?.sequence[0]?.targetName === 'Slime', 'Target names must be preserved.')
 
+  const energyRoot = snapshot('energy-root', [
+    action(0, 'turbo', 'TURBO', { card_cost: 1 })
+  ])
+  energyRoot.state.player.energy = 3
+  const energyPool = {
+    workerCount: 1,
+    run: async (request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> => {
+      const prefix = request.branch_action_fingerprints?.join('>')
+      if (prefix === 'turbo') {
+        const afterTurbo = snapshot('after-turbo', [
+          action(0, 'energy-potion', 'ENERGY_POTION', {
+            verb: 'UsePotion', source_kind: 'PotionSlot', source_id: 'ENERGY_POTION',
+            potion_id: 'ENERGY_POTION', card_id: null, target_type: 'Self', target_is_self: true
+          })
+        ])
+        afterTurbo.state.player.energy = 4
+        afterTurbo.state.potions = ['ENERGY_POTION']
+        return { ok: true, status: 'decision', detail: 'Turbo generated energy', decision_snapshot: afterTurbo }
+      }
+      if (prefix === 'turbo>energy-potion') {
+        const afterPotion = snapshot('after-energy-potion', [
+          action(0, 'three-cost-card', 'THREE_COST_CARD', { card_cost: 3 })
+        ])
+        afterPotion.state.player.energy = 6
+        afterPotion.state.potions = [null]
+        return { ok: true, status: 'decision', detail: 'Energy potion generated energy', decision_snapshot: afterPotion }
+      }
+      if (prefix === 'turbo>energy-potion>three-cost-card') {
+        const afterCard = snapshot('after-three-cost-card', [])
+        afterCard.state.player.energy = 3
+        afterCard.state.potions = [null]
+        afterCard.state.enemies[0]!.current_hp = 0
+        return { ok: true, status: 'decision', detail: 'Three-energy card paid by accumulated resources', decision_snapshot: afterCard }
+      }
+      throw new Error('Unexpected energy test branch: ' + prefix)
+    }
+  } as unknown as SpireNetHostPool
+  const energyResult = await searchCombatWithSpireNet(
+    energyPool, baseRequest(), energyRoot,
+    { budgetMs: 1_000, maxNodes: 8, beamWidth: 4, maxDepth: 3 }
+  )
+  const energySequence = energyResult.recommendation?.sequence ?? []
+  assert(energySequence.length === 3, 'Energy-generating cards and potions must be included in the finite action sequence.')
+  assert(energySequence[0]?.cardId === 'TURBO' && energySequence[0]?.energyBefore === 3 && energySequence[0]?.energyAfter === 4,
+    'The card energy refund must use the engine-reported 3-to-4 energy transition.')
+  assert(energySequence[1]?.potionId === 'ENERGY_POTION' && energySequence[1]?.energyBefore === 4 && energySequence[1]?.energyAfter === 6,
+    'The energy potion must appear as an action and report its 4-to-6 energy transition.')
+  assert(energySequence[2]?.cardId === 'THREE_COST_CARD' && energySequence[2]?.energyBefore === 6 && energySequence[2]?.energyAfter === 3,
+    'The three-energy card must only appear after the actual engine reports six energy.')
+
   const discard = action(0, 'discard-hand-card', 'DAGGER_SPRAY', {
     verb: 'SelectCard', decision_kind: 'CardSelect', selection_kind: 'HandDiscard',
     selection_prompt: 'DISCARD_CARDS', selection_pile: 'Hand'

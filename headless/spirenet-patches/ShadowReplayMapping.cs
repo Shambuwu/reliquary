@@ -30,8 +30,15 @@ internal static class ShadowReplayMapping
     /// host policy must reproduce. Game-generated hooks/resumptions and
     /// non-policy actions are produced by the actual game engine itself.
     /// </summary>
-    public static JsonObject? NextRelevantEvent(JsonArray events, ref int cursor, Decision decision, RunContext ctx)
+    public static JsonObject? NextRelevantEvent(
+        JsonArray events, ref int cursor, Decision decision, RunContext ctx, ref ulong? replayOwnerId)
     {
+        if (ctx.SeatCount != 1 || ctx.Run.Players.Count != 1 ||
+            !ReferenceEquals(ctx.Run.Players[0], ctx.LocalPlayer))
+        {
+            throw new InvalidOperationException("Exact MCR replay requires one restored local player.");
+        }
+
         while (cursor < events.Count)
         {
             if (events[cursor] is not JsonObject replayEvent)
@@ -44,11 +51,17 @@ internal static class ShadowReplayMapping
             if (eventPlayerText != null)
             {
                 ulong? eventPlayerId = UInt64(replayEvent, "playerId");
-                if (!eventPlayerId.HasValue || eventPlayerId.Value != ctx.LocalPlayer.NetId)
+                if (!eventPlayerId.HasValue)
                 {
                     throw new InvalidOperationException(
-                        "The replay event at index " + (cursor - 1) + " belongs to a different or unreadable player.");
+                        "The replay event at index " + (cursor - 1) + " has an unreadable player id.");
                 }
+                if (replayOwnerId.HasValue && replayOwnerId.Value != eventPlayerId.Value)
+                {
+                    throw new InvalidOperationException(
+                        "The single-player replay changed owner id at event " + (cursor - 1) + ".");
+                }
+                replayOwnerId = eventPlayerId.Value;
             }
 
             string? kind = String(replayEvent, "kind");

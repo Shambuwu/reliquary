@@ -623,6 +623,10 @@ export interface Sts2CombatAdvisorStep {
   targetSide: 'ally' | 'enemy' | null
   targetIsSelf: boolean
   targetType: string | null
+  /** Engine-reported available energy immediately before this action. */
+  energyBefore?: number | null
+  /** Engine-reported available energy at the next decision after this action. */
+  energyAfter?: number | null
 }
 
 export interface Sts2HeadlessAdvisorState {

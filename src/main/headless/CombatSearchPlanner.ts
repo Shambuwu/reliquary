@@ -116,7 +116,7 @@ export interface CombatSearchResult {
 interface SearchNode {
   prefix: number[]
   fingerprints: string[]
-  actions: EngineDecisionAction[]
+  steps: Sts2CombatAdvisorStep[]
   rootAction: EngineDecisionAction | null
   snapshot: EngineDecisionSnapshot
   score: number
@@ -193,7 +193,11 @@ function labelAction(action: EngineDecisionAction, kind = actionKind(action)): s
   }
 }
 
-function actionStep(action: EngineDecisionAction): Sts2CombatAdvisorStep {
+function actionStep(
+  action: EngineDecisionAction,
+  energyBefore: number,
+  energyAfter: number | null
+): Sts2CombatAdvisorStep {
   const kind = actionKind(action)
   return {
     kind, label: labelAction(action, kind), verb: action.verb, decisionKind: action.decision_kind,
@@ -202,12 +206,9 @@ function actionStep(action: EngineDecisionAction): Sts2CombatAdvisorStep {
     sourceId: action.source_id, cardId: action.card_id, cardUpgrade: action.card_upgrade,
     potionId: action.potion_id ?? (kind === 'use-potion' || kind === 'discard-potion' ? action.source_id : null),
     targetId: action.target_id, targetModelId: action.target_model_id, targetName: action.target_name,
-    targetSide: action.target_side, targetIsSelf: action.target_is_self, targetType: action.target_type
+    targetSide: action.target_side, targetIsSelf: action.target_is_self, targetType: action.target_type,
+    energyBefore, energyAfter
   }
-}
-
-function actionSteps(actions: EngineDecisionAction[]): Sts2CombatAdvisorStep[] {
-  return actions.filter(action => action.verb !== 'ConfirmSelection').map(actionStep)
 }
 
 function cappedPowerValue(power: { id: string; amount: number; type: string }, side: 'enemy' | 'player' | 'ally'): number {
@@ -314,7 +315,7 @@ export async function searchCombatWithSpireNet(
   }
 
   const root: SearchNode = {
-    prefix: [], fingerprints: [], actions: [], rootAction: null, snapshot: rootSnapshot,
+    prefix: [], fingerprints: [], steps: [], rootAction: null, snapshot: rootSnapshot,
     score: scoreSnapshot(rootSnapshot), seen: new Set([rootSnapshot.state_signature])
   }
   let frontier: SearchNode[] = []
@@ -330,9 +331,16 @@ export async function searchCombatWithSpireNet(
   ): void => {
     visitedNodes++
     const rootAction = task.parent.rootAction ?? task.action
-    const actionSequence = [...task.parent.actions, task.action]
     const scoreTerminal = terminalScore(summary)
     const childSnapshot = summary.decision_snapshot as EngineDecisionSnapshot | null | undefined
+    const energyBefore = task.parent.snapshot.state.player.energy
+    const energyAfter = childSnapshot?.state.player.energy ?? null
+    if (!Number.isFinite(energyBefore) || energyBefore < 0 ||
+        (childSnapshot && (energyAfter === null || !Number.isFinite(energyAfter) || energyAfter < 0))) {
+      branchFailures++
+      return
+    }
+    const actionSequence = [...task.parent.steps, actionStep(task.action, energyBefore, energyAfter)]
     let childScore: number
     if (scoreTerminal !== null) childScore = scoreTerminal
     else if (summary.status === 'decision' && childSnapshot) childScore = scoreSnapshot(childSnapshot)
@@ -342,7 +350,7 @@ export async function searchCombatWithSpireNet(
     const current = bestByRoot.get(rootKey)
     if (!current || childScore > current.score) {
       bestByRoot.set(rootKey, {
-        action: rootAction, score: childScore, sequence: actionSteps(actionSequence),
+        action: rootAction, score: childScore, sequence: actionSequence,
         stateSignature: childSnapshot?.state_signature ?? ''
       })
     }
@@ -359,7 +367,7 @@ export async function searchCombatWithSpireNet(
     nextFrontier.push({
       prefix: [...task.parent.prefix, task.action.index],
       fingerprints: [...task.parent.fingerprints, task.action.fingerprint],
-      actions: actionSequence, rootAction, snapshot: childSnapshot, score: childScore, seen
+      steps: actionSequence, rootAction, snapshot: childSnapshot, score: childScore, seen
     })
   }
 

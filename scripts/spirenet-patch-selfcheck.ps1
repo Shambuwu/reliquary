@@ -157,6 +157,9 @@ $requiredShadow = @(
     'req["game_version"]?.GetValue<string>() != "v0.115.0"',
     'req["game_commit"]?.GetValue<string>() != "5b7e59a8"',
     'ShadowReplayMapping.NextRelevantEvent',
+    'ref _replayOwnerId',
+    'ctx.SeatCount != 1',
+    'replayOwnerId.Value != eventPlayerId.Value',
     'ShadowLiveStateMatcher.Compare',
     'ShadowDecisionSnapshot.Capture',
     'ShadowDecisionSnapshot.Fingerprint',
@@ -183,6 +186,21 @@ foreach ($relative in @(
     if (-not (Test-Path (Join-Path $hostRoot $relative))) {
         throw "Patched host source is missing $relative"
     }
+}
+
+$mappingPath = Join-Path $hostRoot "SpireHost.Search\ShadowReplayMapping.cs"
+$mapping = Get-Content -Raw -Path $mappingPath
+foreach ($needle in @(
+    'ctx.SeatCount != 1',
+    'ReferenceEquals(ctx.Run.Players[0], ctx.LocalPlayer)',
+    'replayOwnerId.Value != eventPlayerId.Value'
+)) {
+    if (-not $mapping.Contains($needle)) {
+        throw "Typed replay mapping is missing single-player owner validation: $needle"
+    }
+}
+if ($mapping.Contains('eventPlayerId.Value != ctx.LocalPlayer.NetId')) {
+    throw "Typed replay mapping must not compare runtime NetIds across isolated game processes."
 }
 
 $decisionSnapshotPath = Join-Path $hostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs"

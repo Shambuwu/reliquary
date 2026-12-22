@@ -383,6 +383,9 @@ function RecommendedSequence({
       {!step.art && step.action.potionId ? <SequenceActionMark>POTION</SequenceActionMark> : null}
       <SequenceTileName>{step.name}{step.upgrade?'+'+step.upgrade:''}</SequenceTileName>
       {step.target ? <SequenceTarget>{step.target}</SequenceTarget> : null}
+      {!compact && typeof step.action.energyBefore === 'number' && typeof step.action.energyAfter === 'number' ? (
+        <SequenceEnergy>{step.action.energyBefore}E → {step.action.energyAfter}E</SequenceEnergy>
+      ) : null}
     </SequenceTile>
   )
   return (
@@ -410,6 +413,9 @@ function RecommendedSequence({
           <SequencePreviewText>
             <SequencePreviewName>{active.name}{active.upgrade?'+'+active.upgrade:''}</SequencePreviewName>
             <SequencePreviewMeta>{active.tag} · {active.action.label}</SequencePreviewMeta>
+            {typeof active.action.energyBefore === 'number' && typeof active.action.energyAfter === 'number' ? (
+              <SequencePreviewMeta>Energy: {active.action.energyBefore} → {active.action.energyAfter}</SequencePreviewMeta>
+            ) : null}
             {active.target ? <SequencePreviewMeta>Target: {active.target}</SequencePreviewMeta> : null}
             {active.selection ? <SequencePreviewMeta>Choice: {active.selection}</SequencePreviewMeta> : null}
             {active.action.selectionPrompt ? <SequencePreviewMeta>Prompt: {humanizeId(active.action.selectionPrompt.split('/').pop())}</SequencePreviewMeta> : null}
@@ -781,9 +787,16 @@ const SequenceTileName = styled.span`
   -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 `
 const SequenceTarget = styled.span`
-  position: absolute; left: 3px; right: 3px; bottom: 24px; z-index: 1; overflow: hidden;
+  position: absolute; left: 3px; right: 3px; bottom: 34px; z-index: 1; overflow: hidden;
   color: #f0d39a; font-size: 6px; font-weight: 900; text-overflow: ellipsis; white-space: nowrap;
   text-shadow: 0 1px 3px #000, 0 1px 4px rgba(0,0,0,0.9);
+`
+const SequenceEnergy = styled.span`
+  position: absolute; left: 2px; right: 2px; bottom: 18px; z-index: 1;
+  padding: 2px 1px; overflow: hidden; color: #e7f2ce; text-align: center;
+  background: rgba(8,10,14,0.82); border-radius: 3px;
+  font-size: 6px; font-weight: 900; white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
 `
 const SequenceActionTag = styled.span`
   position: absolute; top: 3px; right: 3px; z-index: 1; max-width: calc(100% - 25px);

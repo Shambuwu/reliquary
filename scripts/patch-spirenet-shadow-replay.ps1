@@ -219,6 +219,7 @@ $fieldAfter = @'
         private int _liveStateFieldsCompared;
         private ShadowReplaySelection? _replaySelection;
         private int _replayEventIdx;
+        private ulong? _replayOwnerId;
 '@
 $shadow = Replace-ExactOnce $shadow $fieldBefore $fieldAfter "shadow driver event fields"
 
@@ -518,7 +519,7 @@ $replayMethod = @'
                 }
 
                 JsonObject? replayEvent = ShadowReplayMapping.NextRelevantEvent(
-                    _replayEvents!, ref _replayEventIdx, decision, ctx);
+                    _replayEvents!, ref _replayEventIdx, decision, ctx, ref _replayOwnerId);
                 if (replayEvent == null)
                 {
                     return null;
