@@ -16,14 +16,27 @@ if (-not (Test-Path -LiteralPath $manifestPath)) {
 }
 
 function Get-NormalizedSha256([string]$Path) {
-    $source = [IO.File]::ReadAllText($Path)
-    $normalized = $source.Replace([string][char]13 + [string][char]10, [string][char]10).Replace([string][char]13, [string][char]10)
-    $bytes = [Text.Encoding]::UTF8.GetBytes($normalized)
-    $sha = [Security.Cryptography.SHA256]::Create()
+    # Normalize line endings at the byte level so the manifest check does not
+    # depend on PowerShell's text decoding or the archive's checkout settings.
+    $source = [IO.File]::ReadAllBytes($Path)
+    $stream = New-Object IO.MemoryStream
     try {
-        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+        for ($i = 0; $i -lt $source.Length; $i++) {
+            if ($source[$i] -eq 13) {
+                if ($i + 1 -lt $source.Length -and $source[$i + 1] -eq 10) { $i++ }
+                $stream.WriteByte(10)
+            } else {
+                $stream.WriteByte($source[$i])
+            }
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream.ToArray())).Replace("-", "").ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
     } finally {
-        $sha.Dispose()
+        $stream.Dispose()
     }
 }
 
