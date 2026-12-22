@@ -18,8 +18,13 @@ if (-not (Test-Path -LiteralPath $manifestPath)) {
 function Get-NormalizedSha256([string]$Path) {
     $source = [IO.File]::ReadAllText($Path)
     $normalized = $source.Replace([string][char]13 + [string][char]10, [string][char]10).Replace([string][char]13, [string][char]10)
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($normalized)
-    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $bytes = [Text.Encoding]::UTF8.GetBytes($normalized)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 $manifestEntries = @(Get-Content -LiteralPath $manifestPath | Where-Object { $_ -match '^([0-9a-f]{64})\s+(.+)$' })
