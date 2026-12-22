@@ -513,3 +513,6 @@ SpireNet verification/search is keyed to the current ordered replay prefix and n
 When SpireNet has a verified recommendation, the former empty-sequence area now shows the full recommended order as card-art tiles, with numbered steps, upgrades, targets, alternatives and a hover/focus details preview. The text-only action/sequence/alternative labels are removed from the engine status header. The embedded Run Intelligence mini-panel and its Combat Advisor data props have been removed; the standalone Run Intelligence panel remains unchanged.
 
 Scry memory-access failures explicitly classified as transient are now logged as informational retry messages rather than ordinary warnings. The native reader already retries these reads, preserves the most recent good core snapshot briefly, and resets its consecutive-error streak on a successful poll. Non-transient read failures remain warnings and continue to be recorded in telemetry.
+
+
+The limited rule-based fallback remains available only in the stub/demo mode. Live combat no longer presents that estimate as a substitute sequence when SpireNet is preparing, rejected, or has no engine-backed recommendation. In those states the card area stays empty and the engine's exact replay or state-match detail remains visible.

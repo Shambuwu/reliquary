@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.50', 'app version should use visual SpireNet action sequences and current-state replay refresh');
+assert.equal(pkg.version, '0.10.51', 'app version should show only engine-backed live sequences and visual card order');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -63,6 +63,7 @@ assert.ok(page.includes('Combat verification'));
 assert.ok(page.includes('Choose game folder'));
 assert.ok(page.includes('Install SpireNet'));
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
+assert.ok(combatAdvisor.includes('isStub && plan && plan.actions.length > 0'));
 assert.ok(combatAdvisor.includes('SequenceTile'));
 assert.ok(combatAdvisor.includes('getCardArtUrl'));
 assert.ok(!combatAdvisor.includes('CombatAdvisorWatchlist'));

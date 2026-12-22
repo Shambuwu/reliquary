@@ -176,11 +176,7 @@ export function CombatAdvisor({
                 <EngineStatusDetail>
                   Live state was reconstructed, but no engine-backed action sequence is currently available.
                 </EngineStatusDetail>
-              ) : (
-                <EngineStatusDetail>
-                  The existing card sequence is a limited rules estimate, not a SpireNet simulation result.
-                </EngineStatusDetail>
-              )}
+              ) : null}
             </EngineStatus>
           ) : null}
 
@@ -214,7 +210,7 @@ export function CombatAdvisor({
               searchDepth={headlessState.searchDepth}
               confidence={headlessState.confidence}
             />
-          ) : plan && plan.actions.length > 0 ? (
+          ) : isStub && plan && plan.actions.length > 0 ? (
             <>
               <SectionHeading>
                 <span>LIMITED RULE-BASED ESTIMATE</span>
@@ -271,7 +267,7 @@ export function CombatAdvisor({
           )}
 
                     <Footer>
-            Card images show the recommended play order. Hover a card for its details. Nothing is played automatically; new combat state triggers a fresh replay and search.
+            SpireNet card images show the recommended play order. Hover to inspect a card. Nothing is played automatically.
           </Footer>
         </Body>
       ) : null}
