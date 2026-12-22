@@ -231,6 +231,15 @@ $runtime = Replace-ExactOnce $runtime '        if (!allowMissingNames && !string
 $runtime = Replace-ExactOnce $runtime '        if (l.MissingNames > 0 && !allowMissingNames)' '        if (l.MissingNames > 0 && !allowMissingNames && !checkpointCompatibility)' "v0.115.0 checkpoint vocabulary missing-name guard"
 Set-Content -Path $runtimePath -Value $runtime -NoNewline -Encoding utf8
 
+# SpireAdvisor v1.9.0's CALC6R6_RUN extension reads two explicitly public odds:
+# PotionRewardOdds is deterministic from public combat/reward history, and CardRarity
+# is masked whenever an unopened card reward exists. Permit PlayerOdds only in this
+# one encoder method; all other PlayerOdds reads remain forbidden by EncoderAudit.
+$auditPath = Join-Path $HostRoot "SpireHost.Obs\Tests\EncoderAudit.cs"
+$audit = Get-Content -Raw -Path $auditPath
+$audit = Replace-ExactOnce $audit '("PlayerOdds", null),' '("PlayerOdds", new[] { "EncodeCalc6r6Run" }),' "v0.115.0 public reward-odds audit allowance"
+Set-Content -Path $auditPath -Value $audit -NoNewline -Encoding utf8
+
 $selfTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\SelfTest.cs"
 $selfTest = Get-Content -Raw -Path $selfTestPath
 $selfTest = Replace-ExactOnce $selfTest '        bool sameAsFile = fresh.Hash == l.Vocab.Hash;' ('        bool sameAsFile = fresh.Hash == l.Vocab.Hash;' + $newline + '        bool checkpointCompatibility = SpireHost.Boot.GameAssemblies.PinnedVersion == "v0.115.0" && l.Vocab.Hash == -2099757099 && l.CatalogHash == -1799481386 && l.Vocab.GameVersion == "v0.114.0" && l.Vocab.VocabVersion == 4 && l.Vocab.Sts2Sha256 == "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d";') "v0.115.0 vocab self-test compatibility profile"
