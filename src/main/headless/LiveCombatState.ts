@@ -187,12 +187,15 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
     }
     const powers = completePowers(enemy.powers, enemy.powersComplete, 'Enemy ' + i)
     if (!powers.ok) return powers
+    // The field-by-field diagnostic above proves these values are present.
+    // Use non-null assertions here because TypeScript cannot narrow properties
+    // based on collecting their missing-field names in an array.
     enemies.push({
-      model_id: enemy.modelId,
-      next_move_id: enemy.nextMoveId,
-      current_hp: enemy.currentHp,
-      max_hp: enemy.maxHp,
-      block: enemy.block,
+      model_id: enemy.modelId!,
+      next_move_id: enemy.nextMoveId!,
+      current_hp: enemy.currentHp!,
+      max_hp: enemy.maxHp!,
+      block: enemy.block!,
       powers: powers.powers
     })
   }
