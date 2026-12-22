@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import type { SpireAdvisorHistoryFrame } from './SpireAdvisorRuntime'
 
 export interface SpireNetShadowSummary {
   ok: boolean
@@ -13,6 +14,8 @@ export interface SpireNetShadowSummary {
   live_state_match?: boolean
   live_state_detail?: string
   live_state_fields_compared?: number
+  policy_history?: SpireAdvisorHistoryFrame[]
+  trailing_obs?: string
   total_ms?: number
   restore_ms?: number
   rollout_ms?: number
@@ -26,6 +29,16 @@ export interface SpireNetShadowSummary {
       index: number
       fingerprint: string
       verb: string
+      decision_kind: string
+      selection_kind: string | null
+      selection_prompt: string | null
+      selection_pile: string | null
+      source_id: string | null
+      potion_id: string | null
+      target_name: string | null
+      target_side: 'ally' | 'enemy' | null
+      target_is_self: boolean
+      target_type: string | null
       source_kind: string
       source_index: number
       card_id: string | null
@@ -66,6 +79,7 @@ export interface SpireNetShadowRequest {
   expected_obs_hash: 0
   expected_kind: -1
   expected_n_actions: -1
+  reset_flags?: number
   branch_actions?: number[]
   branch_action_fingerprints?: string[]
   max_steps: number
@@ -221,6 +235,8 @@ export class SpireNetHostClient {
       let summary: SpireNetShadowSummary
       try {
         summary = JSON.parse(payload.subarray(5, 5 + jsonLength).toString('utf8')) as SpireNetShadowSummary
+        const trailingObservation = payload.subarray(5 + jsonLength)
+        if (trailingObservation.length > 0) summary.trailing_obs = trailingObservation.toString('base64')
       } catch (error) {
         this.fail(new Error('Could not decode SpireNet DONE summary: ' + String(error)))
         return
