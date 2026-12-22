@@ -65,6 +65,11 @@ try {
     "src/main/headless/__tests__/CombatSearchPlanner.test.ts"
   ).replace(/\\/g, "/");
 
+  const recommendationGateTest = join(
+    repo,
+    "src/main/headless/__tests__/RecommendationRefreshGate.test.ts"
+  ).replace(/\\/g, "/");
+
   await writeFile(
     entry,
     [
@@ -76,6 +81,7 @@ try {
       'export { runSimulatorTests } from ' + JSON.stringify(simulatorTest),
       'export { runHeadlessStateTests } from ' + JSON.stringify(headlessStateTest),
       'export { runHeadlessPlannerTests } from ' + JSON.stringify(headlessPlannerTest),
+      'export { runRecommendationRefreshGateTests } from ' + JSON.stringify(recommendationGateTest),
       ""
     ].join("\n"),
     "utf8"
@@ -101,7 +107,8 @@ try {
     ["combat event ordering and event budget", tests.runEventTests],
     ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
     ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests],
-    ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests]
+    ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests],
+    ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests]
   ];
 
   let passed = 0;

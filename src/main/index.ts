@@ -19,6 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { RecommendationRefreshGate } from './headless/RecommendationRefreshGate'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -155,6 +156,10 @@ let headlessVerificationInFlight = false
 let activeHeadlessAttemptKey: string | null = null
 let pendingHeadlessAttemptKey: string | null = null
 let lastHeadlessAttemptKey: string | null = null
+let headlessStabilityCandidateKey: string | null = null
+let headlessStabilityCandidatePolls = 0
+let lastHeadlessStabilityPollSeq = 0
+const recommendationRefreshGate = new RecommendationRefreshGate()
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   status: 'idle',
   detail: 'Waiting for a complete live combat replay checkpoint.',
@@ -627,7 +632,7 @@ function buildPolicyAdvisorUpdate(
   }
 }
 
-function tryVerifyLatestCombat(): void {
+function tryVerifyLatestCombat(pollSeq?: number): void {
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
 
@@ -825,7 +830,40 @@ function tryVerifyLatestCombat(): void {
   }
 
   const attemptKey = currentHeadlessRevisionKey()
-  if (!attemptKey || attemptKey === lastHeadlessAttemptKey) return
+  if (!attemptKey) return
+
+  // Keep the current sequence while the player follows it. A newly drawn card,
+  // an unexpected card/potion action, or a new turn invalidates the cached path.
+  const refreshReason = recommendationRefreshGate.observe(liveState.state)
+  if (recommendationRefreshGate.active && refreshReason === null) {
+    lastHeadlessAttemptKey = attemptKey
+    return
+  }
+  if (refreshReason !== null) recommendationRefreshGate.clear()
+
+  // There is no useful new decision after the player has spent all energy,
+  // unless a zero-cost card remains playable. Wait for a draw or next turn.
+  if (
+    liveState.state.current_side !== 1 ||
+    (liveState.state.player.energy <= 0 &&
+      !liveState.state.piles.hand.some(card => card.current_cost === 0 && !card.costs_x))
+  ) return
+
+  if (attemptKey === lastHeadlessAttemptKey) return
+
+  // Replay deltas are published just before the matching raw poll. Require two
+  // distinct, identical raw polls before launching the expensive restore/infer
+  // pipeline, preventing a one-poll replay/live-state skew from racing the host.
+  if (pollSeq !== undefined && pollSeq > lastHeadlessStabilityPollSeq) {
+    lastHeadlessStabilityPollSeq = pollSeq
+    if (headlessStabilityCandidateKey === attemptKey) {
+      headlessStabilityCandidatePolls++
+    } else {
+      headlessStabilityCandidateKey = attemptKey
+      headlessStabilityCandidatePolls = 1
+    }
+  }
+  if (headlessStabilityCandidateKey !== attemptKey || headlessStabilityCandidatePolls < 2) return
 
   if (!spireNetHostPool) spireNetHostPool = createSpireNetHostPool()
   if (!spireNetHostPool) {
@@ -996,6 +1034,8 @@ function tryVerifyLatestCombat(): void {
         gameCommit
       )
       publishHeadlessAdvisor(update)
+      if (update.recommendation) recommendationRefreshGate.arm(liveState.state, update.recommendation.sequence)
+      else recommendationRefreshGate.clear()
       telemetry.capture('pretrained_spirenet_policy_result', {
         status: update.status,
         replay_events: replay.eventCount,
@@ -1185,6 +1225,9 @@ function wireScry(): void {
         lastCheckpointTelemetryToken = null
         latestRawCombatSnapshot = null
         lastHeadlessAttemptKey = null
+        headlessStabilityCandidateKey = null
+        headlessStabilityCandidatePolls = 0
+        recommendationRefreshGate.clear()
       }
     },
     // The journal's real input: every poll, as read. Guarded inside the
@@ -1192,7 +1235,7 @@ function wireScry(): void {
     onRaw: (raw: RawSnapshot, ctx: RawTapContext) => {
       latestRawCombatSnapshot = raw
       recorder?.observe(raw, ctx)
-      tryVerifyLatestCombat()
+      tryVerifyLatestCombat(ctx.seq)
     },
     onRawSignal: (signal: RawTapSignal) => recorder?.onSignal(signal),
     // The compendium's own cached card catalog (disk-backed, 7-day TTL), so
