@@ -654,7 +654,7 @@ export interface Sts2CombatAdvisorStep {
 }
 
 export interface Sts2HeadlessAdvisorState {
-  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
+  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
   replayEvents: number
   comparedFields: number
@@ -670,6 +670,7 @@ export interface Sts2HeadlessAdvisorState {
     cardId: string | null
     targetId: number | null
     score: number
+    probability?: number
     sequence: Sts2CombatAdvisorStep[]
   } | null
   alternatives: Array<{
@@ -678,6 +679,7 @@ export interface Sts2HeadlessAdvisorState {
     cardId: string | null
     targetId: number | null
     score: number
+    probability?: number
     sequence: Sts2CombatAdvisorStep[]
   }>
   searchNodes: number
@@ -689,7 +691,15 @@ export interface Sts2HeadlessAdvisorState {
   searchBudgetMs: number
   searchElapsedMs: number
   searchComplete: boolean
-  confidence: 'approximate' | 'uncertain' | null
+  confidence: 'policy' | 'approximate' | 'uncertain' | null
+  /** Values returned directly by the selected pretrained SpireNet checkpoint. */
+  policyWinProbability?: number | null
+  policyValue?: number | null
+  policyEntropy?: number | null
+  policyModel?: string | null
+  policyModelFile?: string | null
+  policyCharacter?: string | null
+  policyInferenceMs?: number | null
 }
 
 /** The keyed data contract. `useIpc(key)` returns the matching value type. */
