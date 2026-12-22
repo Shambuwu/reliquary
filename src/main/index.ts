@@ -792,6 +792,23 @@ function tryVerifyLatestCombat(): void {
     return
   }
 
+  if (replay.version !== 'v0.115.0' || replay.gitCommit !== '5b7e59a8') {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: 'The pretrained SpireNet v2.2 policy is pinned to STS2 v0.115.0/5b7e59a8.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null,
+      confidence: 'uncertain'
+    })
+    return
+  }
+  const gameVersion = replay.version
+  const gameCommit = replay.gitCommit
+
   const liveState = buildHeadlessLiveState(raw)
   if (!liveState.ok) {
     publishHeadlessAdvisor({
@@ -975,8 +992,8 @@ function tryVerifyLatestCombat(): void {
         summary,
         replay.eventCount,
         summary.live_state_fields_compared ?? 0,
-        replay.version,
-        replay.gitCommit
+        gameVersion,
+        gameCommit
       )
       publishHeadlessAdvisor(update)
       telemetry.capture('pretrained_spirenet_policy_result', {
