@@ -692,7 +692,8 @@ function tryVerifyLatestCombat(): void {
     if (!verified) {
       publishHeadlessAdvisor({
         status: 'rejected',
-        detail: summary.live_state_detail ?? summary.detail ?? 'SpireNet did not verify the live combat state.',
+        detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
+          `SpireNet rejected the replay (status: ${summary.status || 'unknown'}). No diagnostic detail was returned.`,
         replayEvents: replay.eventCount,
         comparedFields: summary.live_state_fields_compared ?? 0,
         liveStateMatch: summary.live_state_match ?? false,

@@ -171,8 +171,12 @@ export function SpireNet(): JSX.Element {
             <RowAside><Value>{advisor?.comparedFields ?? 0}</Value></RowAside>
           </Row>
           <Row>
-            <RowMain><RowLabel>Game profile in replay</RowLabel><RowDesc>{advisor?.gameVersion ? advisor.gameVersion + ' · ' + (advisor.gameCommit ?? 'commit unavailable') : 'No replay profile yet.'}</RowDesc></RowMain>
-            <RowAside><Pip $tone={advisor?.liveStateMatch === true ? 'ok' : 'idle'}>{advisor?.liveStateMatch === true ? 'Matched' : advisor?.liveStateMatch === false ? 'Mismatch' : 'Pending'}</Pip></RowAside>
+            <RowMain><RowLabel>Replay game profile</RowLabel><RowDesc>{advisor?.gameVersion ? advisor.gameVersion + ' · ' + (advisor.gameCommit ?? 'commit unavailable') : 'No replay profile yet.'}</RowDesc></RowMain>
+            <RowAside><Pip $tone={advisor?.gameVersion ? 'ok' : 'idle'}>{advisor?.gameVersion ? 'Captured' : 'Pending'}</Pip></RowAside>
+          </Row>
+          <Row>
+            <RowMain><RowLabel>Live-state comparison</RowLabel><RowDesc>{advisor?.liveStateMatch === true ? 'Reconstructed combat matches the live snapshot.' : advisor?.liveStateMatch === false ? 'The reconstructed combat did not pass live-state verification.' : 'Waiting for replay verification.'}</RowDesc></RowMain>
+            <RowAside><Pip $tone={advisor?.liveStateMatch === true ? 'ok' : advisor?.liveStateMatch === false ? 'bad' : 'idle'}>{advisor?.liveStateMatch === true ? 'Matched' : advisor?.liveStateMatch === false ? 'Mismatch' : 'Pending'}</Pip></RowAside>
           </Row>
         </Panel>
       </Section>
