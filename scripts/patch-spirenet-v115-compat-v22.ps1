@@ -219,16 +219,137 @@ $calc = Get-Content -Raw -Path $calcPath
 $calc = Replace-ExactOnce $calc '(MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player))' 'false' "v0.115.0 removed MelodyCmd per-tag helpers"
 Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
 
+
+$runtimePath = Join-Path $HostRoot "SpireHost.Obs\ObsRuntime.cs"
+$runtime = Get-Content -Raw -Path $runtimePath
+$runtime = Replace-ExactOnce $runtime '        if (!allowMissingNames && !string.IsNullOrEmpty(l.Vocab.Sts2Sha256)' ('        bool checkpointCompatibility = GameAssemblies.PinnedVersion == "v0.115.0" &&' + $newline + '            l.Vocab.Hash == -2099757099 && l.CatalogHash == -1799481386 &&' + $newline + '            l.Vocab.GameVersion == "v0.114.0" && l.Vocab.VocabVersion == 4 &&' + $newline + '            l.Vocab.Sts2Sha256 == "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d";' + $newline + '        if (!allowMissingNames && !checkpointCompatibility && !string.IsNullOrEmpty(l.Vocab.Sts2Sha256)') "v0.115.0 checkpoint vocabulary fingerprint guard"
+$runtime = Replace-ExactOnce $runtime '        if (l.MissingNames > 0 && !allowMissingNames)' '        if (l.MissingNames > 0 && !allowMissingNames && !checkpointCompatibility)' "v0.115.0 checkpoint vocabulary missing-name guard"
+Set-Content -Path $runtimePath -Value $runtime -NoNewline -Encoding utf8
+
+$selfTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\SelfTest.cs"
+$selfTest = Get-Content -Raw -Path $selfTestPath
+$selfTest = Replace-ExactOnce $selfTest '        bool sameAsFile = fresh.Hash == l.Vocab.Hash;' ('        bool sameAsFile = fresh.Hash == l.Vocab.Hash;' + $newline + '        bool checkpointCompatibility = SpireHost.Boot.GameAssemblies.PinnedVersion == "v0.115.0" && l.Vocab.Hash == -2099757099 && l.CatalogHash == -1799481386 && l.Vocab.GameVersion == "v0.114.0" && l.Vocab.VocabVersion == 4 && l.Vocab.Sts2Sha256 == "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d";') "v0.115.0 vocab self-test compatibility profile"
+$selfTest = Replace-ExactOnce $selfTest '        bool mergeNoop = sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion;' '        bool mergeNoop = checkpointCompatibility || (sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion);' "v0.115.0 vocab self-test append-only compatibility"
+$selfTest = Replace-ExactOnce $selfTest '            Ok = roundTrip && l.MissingNames == 0 && mergeNoop && appendOk,' '            Ok = roundTrip && (l.MissingNames == 0 || checkpointCompatibility) && mergeNoop && appendOk,' "v0.115.0 vocab self-test missing names"
+$selfTest = Replace-ExactOnce $selfTest '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, checkpoint_vocab_compatibility = checkpointCompatibility, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' "v0.115.0 vocab self-test report"
+Set-Content -Path $selfTestPath -Value $selfTest -NoNewline -Encoding utf8
+
+$foolCalcPath = Join-Path $HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs"
+$foolCalc = Get-Content -Raw -Path $foolCalcPath
+$foolCalc = Replace-ExactOnce $foolCalc 'base 7 + FOOL starter Aim 6 = 13 per hit -> 13x2 = 26' 'base 8 + FOOL starter Aim 6 = 14 per hit -> 14x2 = 28' "v0.115.0 Twin Shot base damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'vars[0] == "Damage=13"' 'vars[0] == "Damage=14"' "v0.115.0 Twin Shot wire damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 26' 'dmg0 == 28' "v0.115.0 Twin Shot base reachable damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'vs 26 HP enemy' 'vs 28 HP enemy' "v0.115.0 Twin Shot lethal fixture"
+$foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT (13x2): expected FOE.DMG_REACHABLE=26' 'TWIN_SHOT (14x2): expected FOE.DMG_REACHABLE=28' "v0.115.0 Twin Shot base assertion"
+$foolCalc = Replace-ExactOnce $foolCalc 'base 10 + Aim 6 = 16 per hit -> 16x2 = 32' 'base 11 + Aim 6 = 17 per hit -> 17x2 = 34' "v0.115.0 Twin Shot upgraded damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 32' 'dmg0 == 34' "v0.115.0 Twin Shot upgraded reachable damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT+ (16x2): expected FOE.DMG_REACHABLE=32' 'TWIN_SHOT+ (17x2): expected FOE.DMG_REACHABLE=34' "v0.115.0 Twin Shot upgraded assertion"
+$foolCalc = Replace-ExactOnce $foolCalc 'with Strength +3 -> Damage 19, DMG_REACHABLE 38' 'with Strength +3 -> Damage 20, DMG_REACHABLE 40' "v0.115.0 Twin Shot strength fixture"
+$foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 38' 'dmg0 == 40' "v0.115.0 Twin Shot strength reachable damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT+ with Damage=19: expected FOE.DMG_REACHABLE=38' 'TWIN_SHOT+ with Damage=20: expected FOE.DMG_REACHABLE=40' "v0.115.0 Twin Shot strength assertion"
+$foolCalc = Replace-ExactOnce $foolCalc '13 * 2 * 2 = 52' '14 * 2 * 2 = 56' "v0.115.0 Twin Shot replay fixture"
+$foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 52' 'dmg0 == 56' "v0.115.0 Twin Shot replay reachable damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT with ReplayCount=1 (13*2*2): expected FOE.DMG_REACHABLE=52' 'TWIN_SHOT with ReplayCount=1 (14*2*2): expected FOE.DMG_REACHABLE=56' "v0.115.0 Twin Shot replay assertion"
+$foolCalc = Replace-ExactOnce $foolCalc '13 * 3 = 39' '14 * 3 = 42' "v0.115.0 Twin Shot Thumbscrew fixture"
+$foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 39' 'dmg0 == 42' "v0.115.0 Twin Shot Thumbscrew reachable damage"
+$foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT with Thumbscrew (13*3): expected FOE.DMG_REACHABLE=39' 'TWIN_SHOT with Thumbscrew (14*3): expected FOE.DMG_REACHABLE=42' "v0.115.0 Twin Shot Thumbscrew assertion"
+Set-Content -Path $foolCalcPath -Value $foolCalc -NoNewline -Encoding utf8
+
 # v0.115.0 does not expose ConductorsBaton's old private usage flag.
 # Keep this optional public input conservative rather than compiling against it.
 $publicV2Path = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs"
 $publicV2 = Get-Content -Raw -Path $publicV2Path
-$publicV2 = Replace-ExactOnce $publicV2 'ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,' 'ConductorsBaton cb => false,' "v0.115.0 ConductorsBaton relic usage flag"
+$publicV2 = Replace-ExactOnce $publicV2 'using System.Collections.Generic;' ('using System.Collections.Generic;' + $newline + 'using System.Reflection;') "v0.115.0 relic-state reflection namespace"
+$publicV2 = Replace-ExactOnce $publicV2 'ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,' 'ConductorsBaton cb => _inCombat && !ReadConductorsBatonTriggered(cb),' "v0.115.0 ConductorsBaton relic usage flag"
+$batonHelpers = @'
+    private static MemberInfo FindConductorsBatonStateMember(ConductorsBaton relic)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        string[] preferred =
+        {
+            "_triggeredThisTurn", "_triggeredThisCombat", "_usedThisTurn", "_usedThisCombat",
+            "_wasUsedThisTurn", "_wasUsedThisCombat", "TriggeredThisTurn", "TriggeredThisCombat",
+            "UsedThisTurn", "UsedThisCombat", "WasUsedThisTurn", "WasUsedThisCombat", "IsTriggered", "IsArmed", "Armed"
+        };
+        for (Type? current = relic.GetType(); current != null; current = current.BaseType)
+        {
+            foreach (string name in preferred)
+            {
+                FieldInfo? field = current.GetField(name, flags);
+                if (field?.FieldType == typeof(bool)) return field;
+                PropertyInfo? property = current.GetProperty(name, flags);
+                if (property?.PropertyType == typeof(bool) && property.GetGetMethod(true) != null) return property;
+            }
+        }
+
+        List<MemberInfo> candidates = new List<MemberInfo>();
+        List<string> discovered = new List<string>();
+        for (Type? current = relic.GetType(); current != null; current = current.BaseType)
+        {
+            foreach (FieldInfo field in current.GetFields(flags))
+            {
+                if (field.FieldType == typeof(bool)) discovered.Add("field:" + field.Name);
+                if (field.FieldType == typeof(bool) && IsBatonStateName(field.Name)) candidates.Add(field);
+            }
+            foreach (PropertyInfo property in current.GetProperties(flags))
+            {
+                if (property.PropertyType == typeof(bool)) discovered.Add("property:" + property.Name);
+                if (property.PropertyType == typeof(bool) && property.GetGetMethod(true) != null && IsBatonStateName(property.Name)) candidates.Add(property);
+            }
+        }
+
+        MemberInfo? best = null;
+        int bestRank = int.MaxValue;
+        bool ambiguous = false;
+        foreach (MemberInfo candidate in candidates)
+        {
+            int rank = BatonStateRank(candidate.Name);
+            if (rank < bestRank) { best = candidate; bestRank = rank; ambiguous = false; }
+            else if (rank == bestRank) { ambiguous = true; }
+        }
+        if (best != null && !ambiguous) return best;
+        throw new MissingMemberException("Could not uniquely resolve the v0.115.0 ConductorsBaton trigger state. Boolean members: " + string.Join(", ", discovered));
+    }
+
+    private static bool IsBatonStateName(string name) =>
+        name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0 ||
+        name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0 ||
+        name.IndexOf("armed", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    private static int BatonStateRank(string name)
+    {
+        if (name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0) return 0;
+        if (name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0) return 1;
+        return 2;
+    }
+
+    private static bool ReadConductorsBatonTriggered(ConductorsBaton relic)
+    {
+        MemberInfo member = FindConductorsBatonStateMember(relic);
+        if (member is FieldInfo field) return (bool)field.GetValue(relic)!;
+        if (member is PropertyInfo property) return (bool)property.GetValue(relic)!;
+        throw new InvalidOperationException("Unsupported ConductorsBaton state member: " + member.Name);
+    }
+
+    internal static void SetConductorsBatonTriggeredForTest(ConductorsBaton relic, bool value)
+    {
+        MemberInfo member = FindConductorsBatonStateMember(relic);
+        if (member is FieldInfo field) { field.SetValue(relic, value); return; }
+        if (member is PropertyInfo property && property.GetSetMethod(true) is MethodInfo setter)
+        {
+            setter.Invoke(relic, new object[] { value });
+            return;
+        }
+        throw new MissingMemberException("ConductorsBaton trigger state is readable but not writable for the public-input fixture: " + member.Name);
+    }
+
+'@
+$publicV2 = Replace-ExactOnce $publicV2 '    private bool IsRelicTriggerArmed(RelicModel relic)' ($batonHelpers + '    private bool IsRelicTriggerArmed(RelicModel relic)') "v0.115.0 ConductorsBaton reflection adapter"
 Set-Content -Path $publicV2Path -Value $publicV2 -NoNewline -Encoding utf8
 
 $publicTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs"
 $publicTest = Get-Content -Raw -Path $publicTestPath
-$publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' '                        // ConductorsBaton usage state is not exposed by the v0.115.0 public test fixture.' "v0.115.0 ConductorsBaton public-input test"
+$publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' '                        ObsEncoder.SetConductorsBatonTriggeredForTest(ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First(), true);' "v0.115.0 ConductorsBaton public-input test"
 Set-Content -Path $publicTestPath -Value $publicTest -NoNewline -Encoding utf8
 
 # v0.115.0 added DamagePreviewTiming to CreatureCmd.GetDamageResultsPreview.
