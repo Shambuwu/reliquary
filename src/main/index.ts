@@ -1312,6 +1312,7 @@ function wireIpc(): void {
     async () => {
       spireNetHostPool?.dispose()
       spireNetHostPool = null
+      disposeSpireAdvisorRuntime()
       if (!spireNetManager) return unavailableSpireNetState()
       const state = await spireNetManager.installOrRepair()
       if (state.status === 'ready') {
@@ -1327,6 +1328,7 @@ function wireIpc(): void {
     async () => {
       spireNetHostPool?.dispose()
       spireNetHostPool = null
+      disposeSpireAdvisorRuntime()
       if (!spireNetManager) return unavailableSpireNetState()
       return spireNetManager.chooseGameDirectory()
     },
@@ -1801,6 +1803,7 @@ app.on('will-quit', (e) => {
   lifecycle.dispose()
   scryProvider?.stop()
   spireNetHostPool?.dispose()
+  disposeSpireAdvisorRuntime()
   spireNetManager?.dispose()
   stub?.stop()
   journalDemo?.stop()
