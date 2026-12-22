@@ -359,6 +359,7 @@ $v22Public = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encod
 if (-not $v22Public.Contains('ConductorsBaton cb => _inCombat && !ReadConductorsBatonTriggered(cb)') -or
     -not $v22Public.Contains('FindConductorsBatonStateMember') -or
     -not $v22Public.Contains('SetConductorsBatonTriggeredForTest') -or
+    $v22Public.Contains('name.IndexOf("armed", StringComparison.OrdinalIgnoreCase)') -or
     $v22Public.Contains('ConductorsBaton cb => false,')) {
     throw "SpireNet v2.2 OBS public inputs do not preserve ConductorsBaton trigger state."
 }
