@@ -50,6 +50,8 @@ assert.ok(v115CompatV22.includes('l.Vocab.Hash == -2099757099'));
 assert.ok(v115CompatV22.includes('l.CatalogHash == -1799481386'));
 assert.ok(v115CompatV22.includes('MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player)'));
 assert.ok(v115CompatV22.includes('var_name/TunePower'));
+assert.ok(v115CompatV22.includes('("PlayerOdds", new[] { "EncodeCalc6r6Run" }),'));
+assert.ok(v115CompatV22.includes('v0.115.0 public reward-odds audit allowance'));
 assert.ok(v115CompatV22.includes('unexpectedUnknownNames.Count == 0'));
 assert.ok(v115CompatV22.includes('ValueProp.IsAoe'));
 assert.ok(v115CompatV22.includes('effectiveTarget != null'));
