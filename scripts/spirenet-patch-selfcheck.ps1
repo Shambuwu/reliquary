@@ -356,12 +356,33 @@ if ($v22Calc.Contains('MelodyCmd.PlayedChoThisTurn') -or $v22Calc.Contains('Melo
     throw "SpireNet v2.2 OBS calculations still use removed v0.115.0 MelodyCmd fields."
 }
 $v22Public = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs")
-if ($v22Public.Contains('ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn')) {
-    throw "SpireNet v2.2 OBS public inputs still use the removed ConductorsBaton state field."
+if (-not $v22Public.Contains('ConductorsBaton cb => _inCombat && !ReadConductorsBatonTriggered(cb)') -or
+    -not $v22Public.Contains('FindConductorsBatonStateMember') -or
+    -not $v22Public.Contains('SetConductorsBatonTriggeredForTest') -or
+    $v22Public.Contains('ConductorsBaton cb => false,')) {
+    throw "SpireNet v2.2 OBS public inputs do not preserve ConductorsBaton trigger state."
 }
 $v22PublicTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs")
-if ($v22PublicTests.Contains('OfType<ConductorsBaton>().First()._triggeredThisTurn')) {
-    throw "SpireNet v2.2 OBS tests still use the removed ConductorsBaton state field."
+if (-not $v22PublicTests.Contains('ObsEncoder.SetConductorsBatonTriggeredForTest') -or
+    $v22PublicTests.Contains('OfType<ConductorsBaton>().First()._triggeredThisTurn')) {
+    throw "SpireNet v2.2 OBS tests do not use the ConductorsBaton reflection fixture."
+}
+$v22Runtime = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\ObsRuntime.cs")
+if (-not $v22Runtime.Contains('l.Vocab.Hash == -2099757099 && l.CatalogHash == -1799481386') -or
+    -not $v22Runtime.Contains('!checkpointCompatibility && !string.IsNullOrEmpty(l.Vocab.Sts2Sha256)') -or
+    -not $v22Runtime.Contains('!checkpointCompatibility)')) {
+    throw "SpireNet v2.2 does not enforce the exact v0.115.0 checkpoint vocabulary compatibility profile."
+}
+$v22VocabTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\SelfTest.cs")
+if (-not $v22VocabTests.Contains('checkpoint_vocab_compatibility = checkpointCompatibility') -or
+    -not $v22VocabTests.Contains('l.MissingNames == 0 || checkpointCompatibility')) {
+    throw "SpireNet v2.2 vocabulary self-test does not recognize the pinned checkpoint profile."
+}
+$v22FoolTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs")
+if (-not $v22FoolTests.Contains('vars[0] == "Damage=14"') -or
+    -not $v22FoolTests.Contains('TWIN_SHOT (14x2): expected FOE.DMG_REACHABLE=28') -or
+    -not $v22FoolTests.Contains('TWIN_SHOT+ (17x2): expected FOE.DMG_REACHABLE=34')) {
+    throw "SpireNet v2.2 Fool regression tests do not use the official v0.115.0 Twin Shot values."
 }
 
 $v22DamagePreviews = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\HookCache.Previews.cs")
