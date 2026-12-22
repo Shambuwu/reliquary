@@ -356,7 +356,7 @@ if ($expectedVersion -eq "v0.115.0") {
         $outputCatalogData.vocab_hash -ne -2099757099 -or
         $outputRemovalRatingsData.version -ne 1 -or
         $outputRemovalRatingsData.game_version -ne "v0.114.0" -or
-        $outputRemovalRatingsData.vocab_hash -ne $outputVocabData.vocab_hash) {
+        $outputRemovalRatingsData.vocab_hash -ne $outputCatalogData.vocab_hash) {
         throw "The SpireNet v2.2 checkpoint vocabulary/catalog/removal-ratings bundle is inconsistent."
     }
 } elseif ($outputVocabData.sts2_sha256 -ne $actualHash -or
@@ -461,8 +461,10 @@ if ($expectedVersion -eq "v0.115.0") {
     $serverPolicyVocab = Get-Content -Raw -Path (Join-Path $policyVocab "vocab.json") | ConvertFrom-Json
     $serverPolicyCatalog = Get-Content -Raw -Path (Join-Path $policyVocab "catalog.json") | ConvertFrom-Json
     if ($serverRemovalRatings.vocab_hash -ne -2099757099 -or
-        $serverPolicyVocab.vocab_hash -ne -2099757099 -or
-        $serverPolicyCatalog.vocab_hash -ne -2099757099) {
+        $serverPolicyCatalog.vocab_hash -ne -2099757099 -or
+        $serverPolicyVocab.game_version -ne "v0.114.0" -or
+        $serverPolicyVocab.vocab_version -ne 4 -or
+        $serverPolicyVocab.sts2_sha256 -ne "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d") {
         throw "The SpireAdvisor server vocab/catalog/removal-ratings files do not share the v2.2 checkpoint hash."
     }
     if ($serverRemovalRatings.version -ne 1 -or
