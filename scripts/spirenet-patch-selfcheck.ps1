@@ -192,7 +192,13 @@ $requiredSnapshotFields = @(
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
     '["default_cost"] = card.EnergyCost.Canonical',
     '["current_cost"] = (int)card.EnergyCost.GetWithModifiers(CostModifiers.None)',
-    '["next_move_id"] = enemy.Monster?.NextMove?.StateId'
+    '["next_move_id"] = enemy.Monster?.NextMove?.StateId',
+    '["target_name"] = target?.Name',
+    '["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally"',
+    '["target_type"] = targetType',
+    '["selection_kind"] = selectionContext?.Kind.ToString()',
+    '["potion_id"] = potion?.Id.Entry',
+    '["allies"] = allies'
 )
 foreach ($needle in $requiredSnapshotFields) {
     if (-not $decisionSnapshot.Contains($needle)) {
@@ -202,8 +208,8 @@ foreach ($needle in $requiredSnapshotFields) {
 
 $powerLifecycleField = '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick'
 $powerLifecycleOccurrences = ([regex]::Matches($decisionSnapshot, [regex]::Escape($powerLifecycleField))).Count
-if ($powerLifecycleOccurrences -ne 2) {
-    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for both player and enemy powers; found $powerLifecycleOccurrences occurrences."
+if ($powerLifecycleOccurrences -ne 3) {
+    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for player, enemy and ally powers; found $powerLifecycleOccurrences occurrences."
 }
 
 $matcherPath = Join-Path $hostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs"
