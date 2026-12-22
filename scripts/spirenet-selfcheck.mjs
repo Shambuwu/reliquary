@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.55', 'app version should show checkpoint-compatible SpireNet v2.2 for STS2 v0.115.0');
+assert.equal(pkg.version, '0.10.56', 'app version should include the checkpoint catalog provisioning fix');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -183,6 +183,8 @@ assert.ok(builder.includes('$advisorCatalogSource = Join-Path $advisorSource.Ful
 assert.ok(builder.includes('$advisorCatalogData.vocab_hash -ne -2099757099'));
 assert.ok(builder.includes('$advisorCatalogData.game_version -ne "v0.114.0"'));
 assert.ok(builder.includes('Copy-Item -Force $advisorCatalogSource (Join-Path $hostRoot "vocab\\catalog.json")'));
+assert.ok(builder.includes('Copy-Item -Force $vocabFile (Join-Path $outputVocab "vocab.json")'));
+assert.ok(builder.includes('Copy-Item -Force (Join-Path $hostRoot "vocab\\catalog.json") (Join-Path $outputVocab "catalog.json")'));
 assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
 
 assert.ok(builder.includes('SpireNet v2.2 checkpoint vocabulary/catalog contract changed'));
