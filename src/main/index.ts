@@ -344,7 +344,14 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
       searchDepth: 0,
       searchElapsedMs: 0,
       searchComplete: false,
-      confidence: null
+      confidence: null,
+      policyWinProbability: null,
+      policyValue: null,
+      policyEntropy: null,
+      policyModel: null,
+      policyModelFile: null,
+      policyCharacter: null,
+      policyInferenceMs: null
     } : {}),
     updatedAt: Date.now()
   }
@@ -900,11 +907,22 @@ function tryVerifyLatestCombat(): void {
   void (async () => {
     let replayVerified = false
     try {
-      const hello = await policyRuntime.ensureStarted()
-      if (!Number.isInteger(hello.reset_flags) || (hello.reset_flags ?? 0) <= 0) {
-        throw new Error('SpireAdvisor did not provide the RESET flags required by the selected checkpoint.')
+      const characterId = raw.nGame?.characterId
+      if (!characterId) {
+        throw new Error('The active player character could not be read from the live game snapshot.')
       }
-      request.reset_flags = hello.reset_flags
+      publishHeadlessAdvisor({
+        status: 'verifying',
+        detail: 'Selecting the pretrained ' + characterId + ' checkpoint and its OBS reset flags.',
+        replayEvents: replay.eventCount,
+        comparedFields: 0,
+        liveStateMatch: null,
+        gameVersion: replay.version,
+        gameCommit: replay.gitCommit,
+        rngValidation: null
+      })
+      const selectedModel = await policyRuntime.selectCharacterModel(characterId)
+      request.reset_flags = selectedModel.reset_flags
 
       const summary = await spireNetHostPool!.run(request)
       if (currentHeadlessRevisionKey() !== attemptKey) return
