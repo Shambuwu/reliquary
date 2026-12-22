@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.match(pkg.version, /^\\d+\\.\\d+\\.\\d+$/, 'app version must be a valid semantic version');
+assert.match(pkg.version, /^\d+\.\d+\.\d+$/, 'app version must be a valid semantic version');
 assert.equal(JSON.parse(await read('package-lock.json')).version, pkg.version, 'root lockfile version must match package.json');
 assert.equal(JSON.parse(await read('package-lock.json')).packages[''].version, pkg.version, 'root lockfile package version must match package.json');
 const extraResources = pkg.build.extraResources ?? [];
