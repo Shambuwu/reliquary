@@ -302,7 +302,7 @@ $outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"
 New-Item -ItemType Directory -Force -Path $outputVocab | Out-Null
 if ($expectedVersion -eq "v0.115.0") {
     Copy-Item -Force $vocabFile (Join-Path $outputVocab "vocab.json")
-    Copy-Item -Force (Join-Path $hostRoot "vocab\\catalog.json") (Join-Path $outputVocab "catalog.json")
+    Copy-Item -Force (Join-Path $hostRoot "vocab\catalog.json") (Join-Path $outputVocab "catalog.json")
 } else {
     Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
     Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
