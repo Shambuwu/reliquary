@@ -27,7 +27,7 @@ if ($manifestEntries.Count -ne 37) {
 
 $hostRootFull = [IO.Path]::GetFullPath($HostRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 $copied = 0
-$seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$seen = @{}
 
 foreach ($line in $manifestEntries) {
     if ($line -notmatch '^([0-9a-f]{64})\s+(.+)$') {
@@ -44,9 +44,10 @@ foreach ($line in $manifestEntries) {
         $relative.Split([char[]]@('/', '\\')) -contains '..') {
         throw "Unsafe path in SpireAdvisor HostSrc manifest: $relative"
     }
-    if (-not $seen.Add($relative)) {
+    if ($seen.ContainsKey($relative)) {
         throw "Duplicate path in SpireAdvisor HostSrc manifest: $relative"
     }
+    $seen[$relative] = $true
 
     $sourcePath = [IO.Path]::GetFullPath((Join-Path $AdvisorHostSrc $relative))
     $destinationPath = [IO.Path]::GetFullPath((Join-Path $HostRoot $relative))
