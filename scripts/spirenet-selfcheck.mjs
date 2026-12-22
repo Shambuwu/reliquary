@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.62', 'app version should include the SpireNet removal-ratings sidecar deployment fix');
+assert.equal(pkg.version, '0.10.63', 'app version should include the SpireAdvisor runtime vocabulary path and checkpoint hash fixes');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -37,6 +37,9 @@ const v115CompatV22 = await read('scripts/patch-spirenet-v115-compat-v22.ps1');
 const shadowReplayV22 = await read('scripts/patch-spirenet-shadow-replay-v22.ps1');
 const patchSelfcheck = await read('scripts/spirenet-patch-selfcheck.ps1');
 const advisorHostSync = await read('scripts/sync-spireadvisor-hostsrc-v19.ps1');
+const headlessHostBuild = await read('scripts/build-headless-host.ps1');
+assert.ok(headlessHostBuild.includes('$policyVocab = Join-Path $PolicyDir "vocab"'), 'SpireAdvisor runtime vocab must be installed at PolicyDir/vocab');
+assert.ok(headlessHostBuild.includes('$outputRemovalRatingsData.vocab_hash -ne $outputCatalogData.vocab_hash'), 'removal-ratings hash must be checked against the catalog hash');
 const installBootstrapSmoke = await read('scripts/spirenet-install-bootstrap-smoke.ps1');
 const installFullSmoke = await read('scripts/spirenet-install-full-smoke.ps1');
 const fixturePackager = await read('scripts/create-sts2-beta-ci-fixture.ps1');
