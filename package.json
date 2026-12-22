@@ -70,8 +70,16 @@
         "to": "SpireNetSetup/scripts/patch-spirenet-v115-compat.ps1"
       },
       {
+        "from": "scripts/patch-spirenet-v115-compat-v22.ps1",
+        "to": "SpireNetSetup/scripts/patch-spirenet-v115-compat-v22.ps1"
+      },
+      {
         "from": "scripts/patch-spirenet-shadow-replay.ps1",
         "to": "SpireNetSetup/scripts/patch-spirenet-shadow-replay.ps1"
+      },
+      {
+        "from": "scripts/patch-spirenet-shadow-replay-v22.ps1",
+        "to": "SpireNetSetup/scripts/patch-spirenet-shadow-replay-v22.ps1"
       },
       {
         "from": "headless/spirenet-patches",
