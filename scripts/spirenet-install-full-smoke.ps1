@@ -39,7 +39,9 @@ foreach ($candidate in $gameCandidates) {
         $info = Get-Content -Raw -LiteralPath $candidate.FullName | ConvertFrom-Json
         if ($info.version -eq "v0.115.0" -and $info.commit -eq "5b7e59a8") {
             $dataDirs = @(Get-ChildItem -LiteralPath $candidate.DirectoryName -Directory | Where-Object { $_.Name -like "data_sts2_*" })
-            if ($dataDirs.Count -eq 1 -and (Test-Path (Join-Path $dataDirs[0].FullName "sts2.dll"))) {
+            if ($dataDirs.Count -eq 1 -and
+                (Test-Path (Join-Path $dataDirs[0].FullName "sts2.dll")) -and
+                (Test-Path (Join-Path $candidate.DirectoryName "SlayTheSpire2.pck"))) {
                 $gameDir = $candidate.DirectoryName
                 break
             }
