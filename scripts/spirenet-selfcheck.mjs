@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.67', 'app version should include the SpireAdvisor policy vocabulary path and immutable host dist fix');
+assert.equal(pkg.version, '0.10.68', 'app version should include the SpireAdvisor policy vocabulary path and immutable host dist fix');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
