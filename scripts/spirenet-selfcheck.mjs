@@ -21,7 +21,9 @@ const requiredResources = [
   ['SpireNetSetup/scripts/setup-spirenet.ps1', 'scripts/setup-spirenet.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-v111-compat.ps1', 'scripts/patch-spirenet-v111-compat.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-v115-compat.ps1', 'scripts/patch-spirenet-v115-compat.ps1'],
+  ['SpireNetSetup/scripts/patch-spirenet-v115-compat-v22.ps1', 'scripts/patch-spirenet-v115-compat-v22.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-shadow-replay.ps1', 'scripts/patch-spirenet-shadow-replay.ps1'],
+  ['SpireNetSetup/scripts/patch-spirenet-shadow-replay-v22.ps1', 'scripts/patch-spirenet-shadow-replay-v22.ps1'],
   ['SpireNetSetup/headless/spirenet-patches', 'headless/spirenet-patches']
 ];
 for (const [destination, source] of requiredResources) {
@@ -30,6 +32,17 @@ for (const [destination, source] of requiredResources) {
 }
 
 const v115Compat = await read('scripts/patch-spirenet-v115-compat.ps1');
+const v115CompatV22 = await read('scripts/patch-spirenet-v115-compat-v22.ps1');
+const shadowReplayV22 = await read('scripts/patch-spirenet-shadow-replay-v22.ps1');
+const patchSelfcheck = await read('scripts/spirenet-patch-selfcheck.ps1');
+assert.ok(v115CompatV22.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
+assert.ok(v115CompatV22.includes('ExpectedBundleSha256 = "__BUNDLE_SHA256__"'));
+assert.ok(v115CompatV22.includes('GetProgressRunCount(p)'));
+assert.ok(shadowReplayV22.includes('mode is not ("fight" or "verify_only" or "decision")'));
+assert.ok(shadowReplayV22.includes('["policy_history"] = driver.PolicyHistory'));
+assert.ok(shadowReplayV22.includes('ShadowReplayMapping.NextRelevantEvent'));
+assert.ok(shadowReplayV22.includes('ShadowLiveStateMatcher.Compare'));
+assert.ok(patchSelfcheck.includes('SpireNet v2.2'));
 assert.ok(v115Compat.includes('SpireHost.Boot.GameAssemblies.Sts2Sha256'));
 assert.ok(v115Compat.includes('Options.ExactGameCalls = true;'));
 assert.ok(v115Compat.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
@@ -48,6 +61,7 @@ const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostCl
   read('src/main/headless/SpireNetManager.ts'),
   read('src/main/headless/SpireNetModelLibrary.ts'),
   read('src/main/headless/SpireNetHostClient.ts'),
+  read('src/main/headless/SpireAdvisorRuntime.ts'),
   read('scripts/build-headless-host.ps1'),
   read('scripts/setup-spirenet.ps1'),
   read('src/renderer/src/overlays/sts2/CombatAdvisor.tsx'),
@@ -112,6 +126,15 @@ assert.ok(!watchlistPanel.includes('export function CombatAdvisorWatchlist'));
 assert.ok(scryProvider.includes('transient memory read miss'));
 assert.ok(main.includes('currentHeadlessRevisionKey'));
 assert.ok(main.includes('pendingHeadlessAttemptKey'));
+assert.ok(main.includes("import { SpireAdvisorRuntime, type SpireAdvisorInference }"));
+assert.ok(main.includes('policyRuntime.inferReplay('));
+assert.ok(main.includes('buildPolicyAdvisorUpdate('));
+assert.ok(main.includes('policyWinProbability: inference.pwin'));
+assert.ok(!main.includes('searchCombatWithSpireNet'));
+assert.ok(!main.includes("from './headless/CombatSearchPlanner'"));
+assert.ok(modelLibrary.includes("const RELEASE = 'v2.2'"));
+assert.ok(hostClient.includes('policy_history?: SpireAdvisorHistoryFrame[]'));
+assert.ok(hostClient.includes('trailing_obs?: string'));
 assert.ok(page.includes('role="progressbar"'));
 assert.ok(page.includes('runtime?.progressPercent'));
 assert.ok(!page.includes('animation: progress'), 'setup progress must be determinate');
@@ -126,7 +149,13 @@ assert.ok(main.includes('new SpireNetManager('));
 assert.ok(main.includes('await spireNetManager.initialize()'));
 assert.ok(main.includes('gameDirectory,'));
 assert.ok(main.includes('dotnetRoot: spireNetManager.dotnetRoot'));
-assert.ok(builder.includes('https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip'));
+assert.ok(builder.includes('$sourceTag = "v1.1"'));
+assert.ok(builder.includes('$sourceTag = "v2.2"'));
+assert.ok(builder.includes('$archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/" + $sourceTag + ".zip"'));
+assert.ok(builder.includes('$gameCompatPatchName = "patch-spirenet-v115-compat-v22.ps1"'));
+assert.ok(builder.includes('$shadowReplayPatchName = "patch-spirenet-shadow-replay-v22.ps1"'));
+assert.ok(builder.includes('$advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"'));
+assert.ok(builder.includes('Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")'));
 assert.ok(builder.includes('Write-ProgressLine 45'));
 assert.ok(bootstrap.includes('Write-ProgressLine 3'));
 assert.ok(bootstrap.includes('Write-ProgressLine 100'));
@@ -171,6 +200,18 @@ assert.ok(bootstrap.includes('https://www.python.org/ftp/python/3.14.11/python-3
 assert.ok(!bootstrap.includes('3.13.17/python-3.14.11'));
 assert.ok(bootstrap.includes('52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'));
 assert.ok(bootstrap.includes('dotnet-install.ps1'));
+
+const policyRuntime = await read('src/main/headless/SpireAdvisorRuntime.ts');
+assert.ok(policyRuntime.includes("'-ModelsDir', this.modelsDirectory"));
+assert.ok(policyRuntime.includes("'-VocabDir', this.vocabDirectory"));
+assert.ok(policyRuntime.includes("'-NoUxGuard'"));
+assert.ok(policyRuntime.includes("op: 'reset'"));
+assert.ok(policyRuntime.includes('prev_action: previousAction'));
+assert.ok(policyRuntime.includes('reset_flags: resetFlags'));
+assert.ok(combatAdvisor.includes('PRETRAINED POLICY RANKING'));
+assert.ok(combatAdvisor.includes('Predicted P(win):'));
+assert.ok(combatAdvisor.includes('PROBABILITY'));
+assert.ok(shared.includes("confidence: 'policy' | 'approximate' | 'uncertain' | null"));
 
 const lock = JSON.parse(await read('package-lock.json'));
 assert.equal(lock.version, pkg.version, 'package-lock version must match package.json');
