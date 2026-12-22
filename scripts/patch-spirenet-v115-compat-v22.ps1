@@ -216,7 +216,7 @@ Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
 # The packed melody bits above already contain the Fool's Cho/Ki state.
 # Other characters have no Fool melody state, so the legacy fallback is false.
 $calc = Get-Content -Raw -Path $calcPath
-$calc = Replace-ExactOnce $calc '(MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player))' 'false' "v0.115.0 removed MelodyCmd per-tag helpers"
+$calc = Replace-ExactOnce $calc '(MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player))' '(MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player))' "v0.115.0 Fool melody hit-count state"
 Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
 
 
@@ -232,6 +232,20 @@ $selfTest = Replace-ExactOnce $selfTest '        bool sameAsFile = fresh.Hash ==
 $selfTest = Replace-ExactOnce $selfTest '        bool mergeNoop = sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion;' '        bool mergeNoop = checkpointCompatibility || (sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion);' "v0.115.0 vocab self-test append-only compatibility"
 $selfTest = Replace-ExactOnce $selfTest '            Ok = roundTrip && l.MissingNames == 0 && mergeNoop && appendOk,' '            Ok = roundTrip && (l.MissingNames == 0 || checkpointCompatibility) && mergeNoop && appendOk,' "v0.115.0 vocab self-test missing names"
 $selfTest = Replace-ExactOnce $selfTest '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, checkpoint_vocab_compatibility = checkpointCompatibility, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' "v0.115.0 vocab self-test report"
+$selfTest = Replace-ExactOnce $selfTest @'
+        // No name of a real run may encode as UNK: every lookup of every case above went through the one vocabulary.
+        // (The synthetic and leak cases plant nothing the vocabulary does not know.)
+        long unk = l.Vocab.UnknownLookups;
+        cases.Add(new Case { Name = "no_unk_lookups", Ok = unk == 0, Detail = new { vocabulary_unk_lookups = unk, names = l.Vocab.UnknownLog.Distinct().ToList() } });
+'@ @'
+        // Keep the v0.114.0 checkpoint vocabulary unchanged on v0.115.0, as SpireAdvisor v1.9.0 does.
+        // TunePower is a beta-only dynamic-variable name and intentionally maps to UNK; no other unknown is accepted.
+        long unk = l.Vocab.UnknownLookups;
+        List<string> unknownNames = l.Vocab.UnknownLog.Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+        HashSet<string> allowedUnknownNames = new HashSet<string>(StringComparer.Ordinal) { "var_name/TunePower" };
+        List<string> unexpectedUnknownNames = unknownNames.Where(name => !allowedUnknownNames.Contains(name)).ToList();
+        cases.Add(new Case { Name = "no_unk_lookups", Ok = unexpectedUnknownNames.Count == 0, Detail = new { vocabulary_unk_lookups = unk, names = unknownNames, allowed_names = allowedUnknownNames.OrderBy(x => x, StringComparer.Ordinal).ToList(), unexpected_names = unexpectedUnknownNames } });
+'@ "v0.115.0 checkpoint vocabulary expected unknown allowlist"
 Set-Content -Path $selfTestPath -Value $selfTest -NoNewline -Encoding utf8
 
 $foolCalcPath = Join-Path $HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs"
@@ -260,111 +274,17 @@ $foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 39' 'dmg0 == 42' "v0.115.0 Twin
 $foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT with Thumbscrew (13*3): expected FOE.DMG_REACHABLE=39' 'TWIN_SHOT with Thumbscrew (14*3): expected FOE.DMG_REACHABLE=42' "v0.115.0 Twin Shot Thumbscrew assertion"
 Set-Content -Path $foolCalcPath -Value $foolCalc -NoNewline -Encoding utf8
 
-# v0.115.0 no longer exposes the v0.114.0 ConductorsBaton state member at compile time.
-# Resolve its boolean triggered/used/activated state reflectively and fail closed if ambiguous.
+# Port the exact v0.115.0 state representation used by SpireAdvisor v1.9.0.
+# ConductorsBaton tracks triggered melody resets, not a boolean used/triggered flag.
 $publicV2Path = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs"
 $publicV2 = Get-Content -Raw -Path $publicV2Path
-$publicV2 = Replace-ExactOnce $publicV2 'using System.Collections.Generic;' ('using System.Collections.Generic;' + $newline + 'using System.Reflection;') "v0.115.0 relic-state reflection namespace"
-$publicV2 = Replace-ExactOnce $publicV2 'ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,' 'ConductorsBaton cb => _inCombat && !ReadConductorsBatonTriggered(cb),' "v0.115.0 ConductorsBaton relic usage flag"
-$batonHelpers = @'
-    private static MemberInfo FindConductorsBatonStateMember(ConductorsBaton relic)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        string[] preferred =
-        {
-            "_triggeredThisTurn", "_triggeredThisCombat", "_usedThisTurn", "_usedThisCombat",
-            "_wasUsedThisTurn", "_wasUsedThisCombat", "_activatedThisTurn", "_activatedThisCombat",
-            "TriggeredThisTurn", "TriggeredThisCombat", "UsedThisTurn", "UsedThisCombat",
-            "WasUsedThisTurn", "WasUsedThisCombat", "ActivatedThisTurn", "ActivatedThisCombat", "IsTriggered"
-        };
-        for (Type? current = relic.GetType(); current != null; current = current.BaseType)
-        {
-            foreach (string name in preferred)
-            {
-                FieldInfo? field = current.GetField(name, flags);
-                if (field?.FieldType == typeof(bool)) return field;
-                PropertyInfo? property = current.GetProperty(name, flags);
-                if (property?.PropertyType == typeof(bool) && property.GetGetMethod(true) != null) return property;
-            }
-        }
-
-        List<MemberInfo> candidates = new List<MemberInfo>();
-        List<string> discovered = new List<string>();
-        for (Type? current = relic.GetType(); current != null; current = current.BaseType)
-        {
-            foreach (FieldInfo field in current.GetFields(flags))
-            {
-                if (field.FieldType == typeof(bool)) discovered.Add("field:" + field.Name);
-                if (field.FieldType == typeof(bool) && IsBatonStateName(field.Name)) candidates.Add(field);
-            }
-            foreach (PropertyInfo property in current.GetProperties(flags))
-            {
-                if (property.PropertyType == typeof(bool)) discovered.Add("property:" + property.Name);
-                if (property.PropertyType == typeof(bool) && property.GetGetMethod(true) != null && IsBatonStateName(property.Name)) candidates.Add(property);
-            }
-        }
-
-        MemberInfo? best = null;
-        int bestRank = int.MaxValue;
-        bool ambiguous = false;
-        foreach (MemberInfo candidate in candidates)
-        {
-            int rank = BatonStateRank(candidate.Name);
-            if (rank < bestRank) { best = candidate; bestRank = rank; ambiguous = false; }
-            else if (rank == bestRank) { ambiguous = true; }
-        }
-        if (best != null && !ambiguous) return best;
-        throw new MissingMemberException("Could not uniquely resolve the v0.115.0 ConductorsBaton trigger state. Boolean members: " + string.Join(", ", discovered));
-    }
-
-    private static bool IsBatonStateName(string name) =>
-        name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0 ||
-        name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0 ||
-        name.IndexOf("activat", StringComparison.OrdinalIgnoreCase) >= 0;
-
-    private static int BatonStateRank(string name)
-    {
-        if (name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0) return 0;
-        if (name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0) return 1;
-        return 2;
-    }
-
-    private static bool ReadConductorsBatonTriggered(ConductorsBaton relic)
-    {
-        MemberInfo member = FindConductorsBatonStateMember(relic);
-        if (member is FieldInfo field) return (bool)field.GetValue(relic)!;
-        if (member is PropertyInfo property) return (bool)property.GetValue(relic)!;
-        throw new InvalidOperationException("Unsupported ConductorsBaton state member: " + member.Name);
-    }
-
-    internal static void SetConductorsBatonTriggeredForTest(ConductorsBaton relic, bool value)
-    {
-        MemberInfo member = FindConductorsBatonStateMember(relic);
-        if (member is FieldInfo field) { field.SetValue(relic, value); return; }
-        if (member is PropertyInfo property)
-        {
-            if (property.GetSetMethod(true) is MethodInfo setter)
-            {
-                setter.Invoke(relic, new object[] { value });
-                return;
-            }
-            string backingName = "<" + property.Name + ">k__BackingField";
-            for (Type? current = relic.GetType(); current != null; current = current.BaseType)
-            {
-                FieldInfo? backing = current.GetField(backingName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-                if (backing?.FieldType == typeof(bool)) { backing.SetValue(relic, value); return; }
-            }
-        }
-        throw new MissingMemberException("ConductorsBaton trigger state is readable but not writable for the public-input fixture: " + member.Name);
-    }
-
-'@
-$publicV2 = Replace-ExactOnce $publicV2 '    private bool IsRelicTriggerArmed(RelicModel relic)' ($batonHelpers + '    private bool IsRelicTriggerArmed(RelicModel relic)') "v0.115.0 ConductorsBaton reflection adapter"
+$publicV2 = Replace-ExactOnce $publicV2 'ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,' 'ConductorsBaton cb => _inCombat && cb.Owner != null && !cb._triggeredCompletions.Contains(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(cb.Owner, null).Resets),' "v0.115.0 ConductorsBaton triggered reset state"
 Set-Content -Path $publicV2Path -Value $publicV2 -NoNewline -Encoding utf8
 
 $publicTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs"
 $publicTest = Get-Content -Raw -Path $publicTestPath
-$publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' '                        ObsEncoder.SetConductorsBatonTriggeredForTest(ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First(), true);' "v0.115.0 ConductorsBaton public-input test"
+$publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' '                        ConductorsBaton baton = ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First();' + $newline + '                        baton._triggeredCompletions.Add(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(ctx.LocalPlayer, null).Resets);' "v0.115.0 ConductorsBaton public-input fixture"
+
 Set-Content -Path $publicTestPath -Value $publicTest -NoNewline -Encoding utf8
 
 # v0.115.0 added DamagePreviewTiming to CreatureCmd.GetDamageResultsPreview.
