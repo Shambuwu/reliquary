@@ -212,9 +212,9 @@ $calc = Replace-ExactOnce $calc 'CreatureCmd.GetDamageResultsPreview(_run, _cs, 
 $calc = Replace-ExactOnce $calc 'CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card);' 'CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card, DamagePreviewTiming.Immediate);' "v0.115.0 exact card damage preview timing"
 Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
 
-# MelodyCmd no longer exposes per-tag Played*ThisTurn helpers in v0.115.0.
-# The packed melody bits above already contain the Fool's Cho/Ki state.
-# Other characters have no Fool melody state, so the legacy fallback is false.
+# Port SpireAdvisor v1.9.0's v0.115.0 Fool hit-count check.
+# Walk().Held supplies the packed UI melody bits; HasChoMelody/HasKiMelody
+# retain the separate gameplay predicate used to calculate doubled damage.
 $calc = Get-Content -Raw -Path $calcPath
 $calc = Replace-ExactOnce $calc '(MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player))' '(MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player))' "v0.115.0 Fool melody hit-count state"
 Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
@@ -232,12 +232,13 @@ $selfTest = Replace-ExactOnce $selfTest '        bool sameAsFile = fresh.Hash ==
 $selfTest = Replace-ExactOnce $selfTest '        bool mergeNoop = sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion;' '        bool mergeNoop = checkpointCompatibility || (sameReport.Count == 0 && same.Hash == l.Vocab.Hash && same.VocabVersion == l.Vocab.VocabVersion);' "v0.115.0 vocab self-test append-only compatibility"
 $selfTest = Replace-ExactOnce $selfTest '            Ok = roundTrip && l.MissingNames == 0 && mergeNoop && appendOk,' '            Ok = roundTrip && (l.MissingNames == 0 || checkpointCompatibility) && mergeNoop && appendOk,' "v0.115.0 vocab self-test missing names"
 $selfTest = Replace-ExactOnce $selfTest '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' '                canonical_round_trip = roundTrip, fresh_export_equals_file = sameAsFile, missing_current_names = l.MissingNames, checkpoint_vocab_compatibility = checkpointCompatibility, fresh_hash = fresh.Hash, file_hash = l.Vocab.Hash,' "v0.115.0 vocab self-test report"
-$selfTest = Replace-ExactOnce $selfTest @'
+$oldUnknownCheck = @'
         // No name of a real run may encode as UNK: every lookup of every case above went through the one vocabulary.
         // (The synthetic and leak cases plant nothing the vocabulary does not know.)
         long unk = l.Vocab.UnknownLookups;
         cases.Add(new Case { Name = "no_unk_lookups", Ok = unk == 0, Detail = new { vocabulary_unk_lookups = unk, names = l.Vocab.UnknownLog.Distinct().ToList() } });
-'@ @'
+'@
+$newUnknownCheck = @'
         // Keep the v0.114.0 checkpoint vocabulary unchanged on v0.115.0, as SpireAdvisor v1.9.0 does.
         // TunePower is a beta-only dynamic-variable name and intentionally maps to UNK; no other unknown is accepted.
         long unk = l.Vocab.UnknownLookups;
@@ -245,7 +246,8 @@ $selfTest = Replace-ExactOnce $selfTest @'
         HashSet<string> allowedUnknownNames = new HashSet<string>(StringComparer.Ordinal) { "var_name/TunePower" };
         List<string> unexpectedUnknownNames = unknownNames.Where(name => !allowedUnknownNames.Contains(name)).ToList();
         cases.Add(new Case { Name = "no_unk_lookups", Ok = unexpectedUnknownNames.Count == 0, Detail = new { vocabulary_unk_lookups = unk, names = unknownNames, allowed_names = allowedUnknownNames.OrderBy(x => x, StringComparer.Ordinal).ToList(), unexpected_names = unexpectedUnknownNames } });
-'@ "v0.115.0 checkpoint vocabulary expected unknown allowlist"
+'@
+$selfTest = Replace-ExactOnce $selfTest $oldUnknownCheck $newUnknownCheck "v0.115.0 checkpoint vocabulary expected unknown allowlist"
 Set-Content -Path $selfTestPath -Value $selfTest -NoNewline -Encoding utf8
 
 $foolCalcPath = Join-Path $HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs"
