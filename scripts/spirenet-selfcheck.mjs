@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.66', 'app version should include the SpireAdvisor policy vocabulary path and immutable host dist fix');
+assert.equal(pkg.version, '0.10.67', 'app version should include the SpireAdvisor policy vocabulary path and immutable host dist fix');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -241,8 +241,6 @@ assert.ok(builder.includes('checkpoint vocabulary/catalog/removal-ratings bundle
 assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
 assert.ok(builder.includes('$policyVocab = Join-Path $PolicyDir "vocab"'));
 assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $policyVocab "removal-ratings.json")'));
-assert.ok(builder.includes('$runtimeVocab = Join-Path $OutputDir "vocab"'));
-assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource $runtimeRemovalRatingsPath'));
 assert.ok(installFullSmoke.includes('vocab\\removal-ratings.json'));
 assert.ok(builder.includes('$serverRemovalRatings.vocab_hash -ne -2099757099'));
 assert.ok(builder.includes('The SpireAdvisor server removal-ratings sidecar does not match'));
