@@ -224,13 +224,17 @@ if ($LASTEXITCODE -ne 0) { throw "SpireHost compilation failed." }
 $exe = Join-Path $hostRoot "out\bin\SpireHost\release\SpireHost.exe"
 $vocabExport = Join-Path $hostRoot "out\vocab-export"
 $vocabFile = Join-Path $hostRoot "vocab\vocab.json"
-& $exe --export-vocab $vocabExport --merge $vocabFile
+if ($expectedVersion -eq "v0.115.0") {
+    # SpireNet v2.2 checkpoints were trained against the released v0.114.0
+    # vocabulary/catalog pair. Preserve those exact files and their hashes.
+    # The v0.115.0 export is diagnostic only; newly introduced names map to UNK
+    # instead of changing token IDs or making the pretrained checkpoints unloadable.
+    & $exe --export-vocab $vocabExport --fresh
+} else {
+    & $exe --export-vocab $vocabExport --merge $vocabFile
+}
 if ($LASTEXITCODE -ne 0) { throw "SpireHost vocabulary export failed." }
 
-# --export-vocab writes both generated files to vocabExport. Merge preserves
-# the pinned v1.1 token IDs while updating the game fingerprint and version.
-# The build's initial Content copy still contains the original v0.113.1 file,
-# so replace it in source and beside the already-built executable before boot.
 $exportedVocab = Join-Path $vocabExport "vocab.json"
 if (-not (Test-Path $exportedVocab)) { throw "SpireHost did not export vocab.json." }
 $exportedVocabData = Get-Content -Raw -Path $exportedVocab | ConvertFrom-Json
@@ -240,23 +244,42 @@ if ($exportedVocabData.sts2_sha256 -ne $actualHash) {
 if ($exportedVocabData.game_version -ne $expectedVersion) {
     throw "Generated vocab.json game version does not match the selected game profile."
 }
-Copy-Item -Force $exportedVocab $vocabFile
 
 $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
-Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
 
-# The executable reads both vocabulary files beside itself. The first build
-# ran before these generated files existed, so copy them into that output
-# before --boot. make-dist rebuilds later and consumes the source copies.
+if ($expectedVersion -eq "v0.115.0") {
+    $policyVocabData = Get-Content -Raw -Path $vocabFile | ConvertFrom-Json
+    $policyCatalogData = Get-Content -Raw -Path (Join-Path $hostRoot "vocab\catalog.json") | ConvertFrom-Json
+    if ($policyVocabData.game_version -ne "v0.114.0" -or
+        $policyVocabData.vocab_version -ne 4 -or
+        $policyVocabData.sts2_sha256 -ne "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d" -or
+        $policyCatalogData.vocab_hash -ne -2099757099) {
+        throw "SpireNet v2.2 checkpoint vocabulary/catalog contract changed; refusing to build an incompatible policy host."
+    }
+} else {
+    Copy-Item -Force $exportedVocab $vocabFile
+    Copy-Item -Force $catalog (Join-Path $hostRoot "vocab\catalog.json")
+}
+
+# The executable reads the policy vocabulary/catalog beside itself. The first
+# build copied the upstream files; only the legacy v1.1 profile replaces them.
 $outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"
 New-Item -ItemType Directory -Force -Path $outputVocab | Out-Null
-Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
-Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
+if ($expectedVersion -ne "v0.115.0") {
+    Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
+    Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
+}
 $outputVocabData = Get-Content -Raw -Path (Join-Path $outputVocab "vocab.json") | ConvertFrom-Json
-if ($outputVocabData.sts2_sha256 -ne $actualHash -or
-    $outputVocabData.game_version -ne $expectedVersion -or
-    -not (Test-Path (Join-Path $outputVocab "catalog.json"))) {
+$outputCatalogData = Get-Content -Raw -Path (Join-Path $outputVocab "catalog.json") | ConvertFrom-Json
+if ($expectedVersion -eq "v0.115.0") {
+    if ($outputVocabData.game_version -ne "v0.114.0" -or
+        $outputVocabData.vocab_version -ne 4 -or
+        $outputCatalogData.vocab_hash -ne -2099757099) {
+        throw "The SpireNet v2.2 checkpoint vocabulary/catalog were not preserved beside the host executable."
+    }
+} elseif ($outputVocabData.sts2_sha256 -ne $actualHash -or
+    $outputVocabData.game_version -ne $expectedVersion) {
     throw "Generated vocabulary and catalog were not copied correctly beside the SpireHost executable."
 }
 
