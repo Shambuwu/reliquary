@@ -448,13 +448,23 @@ if ($expectedVersion -eq "v0.115.0") {
     if (Test-Path $PolicyDir) { Remove-Item -Recurse -Force $PolicyDir }
     New-Item -ItemType Directory -Force -Path $PolicyDir | Out-Null
     Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")
-    # removal-ratings.json is a SpireAdvisor sidecar, not part of SpireHost's
-    # immutable dist manifest. The v1.9.0 resolver searches server/vocab when
-    # no explicit table path is supplied, so deploy it beside the server code.
-    $serverVocab = Join-Path $PolicyDir "server\\vocab"
-    New-Item -ItemType Directory -Force -Path $serverVocab | Out-Null
-    Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $serverVocab "removal-ratings.json")
-    $serverRemovalRatings = Get-Content -Raw -Path (Join-Path $serverVocab "removal-ratings.json") | ConvertFrom-Json
+    # start_server.ps1 sets repoDir to the parent of server/ and defaults
+    # VocabDir to repoDir/vocab. The Python resolver uses that same directory.
+    # Putting this file under server/vocab is incorrect and leaves all six
+    # checkpoint loads without a matching removal-ratings table.
+    $policyVocab = Join-Path $PolicyDir "vocab"
+    New-Item -ItemType Directory -Force -Path $policyVocab | Out-Null
+    Copy-Item -Force $advisorVocabSource (Join-Path $policyVocab "vocab.json")
+    Copy-Item -Force $advisorCatalogSource (Join-Path $policyVocab "catalog.json")
+    Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $policyVocab "removal-ratings.json")
+    $serverRemovalRatings = Get-Content -Raw -Path (Join-Path $policyVocab "removal-ratings.json") | ConvertFrom-Json
+    $serverPolicyVocab = Get-Content -Raw -Path (Join-Path $policyVocab "vocab.json") | ConvertFrom-Json
+    $serverPolicyCatalog = Get-Content -Raw -Path (Join-Path $policyVocab "catalog.json") | ConvertFrom-Json
+    if ($serverRemovalRatings.vocab_hash -ne -2099757099 -or
+        $serverPolicyVocab.vocab_hash -ne -2099757099 -or
+        $serverPolicyCatalog.vocab_hash -ne -2099757099) {
+        throw "The SpireAdvisor server vocab/catalog/removal-ratings files do not share the v2.2 checkpoint hash."
+    }
     if ($serverRemovalRatings.version -ne 1 -or
         $serverRemovalRatings.game_version -ne "v0.114.0" -or
         $serverRemovalRatings.vocab_hash -ne -2099757099) {
