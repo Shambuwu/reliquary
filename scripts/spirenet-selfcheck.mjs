@@ -155,9 +155,13 @@ const combatReplayEnd = main.indexOf('// The journal\'s real input:', combatRepl
 assert.ok(combatReplayStart >= 0 && combatReplayEnd > combatReplayStart, 'combat replay callback must remain present');
 const combatReplayCallback = main.slice(combatReplayStart, combatReplayEnd);
 assert.ok(!combatReplayCallback.includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
-assert.ok(combatReplayCallback, 'combat replay callback must remain present');
-assert.ok(!combatReplayCallback[1].includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
-assert.ok(main.includes('latestRawCombatSnapshot = raw\n      recorder?.observe(raw, ctx)\n      tryVerifyLatestCombat(ctx.seq)'), 'live verification must run only after the current raw poll is installed');
+const rawCallbackStart = main.indexOf('onRaw: (raw: RawSnapshot, ctx: RawTapContext) => {');
+const rawCallbackEnd = main.indexOf('onRawSignal:', rawCallbackStart);
+assert.ok(rawCallbackStart >= 0 && rawCallbackEnd > rawCallbackStart, 'raw poll callback must remain present');
+const rawCallback = main.slice(rawCallbackStart, rawCallbackEnd);
+const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = raw');
+const rawVerifyIndex = rawCallback.indexOf('tryVerifyLatestCombat(ctx.seq)');
+assert.ok(rawInstallIndex >= 0 && rawVerifyIndex > rawInstallIndex, 'live verification must run only after the current raw poll is installed');
 assert.ok(main.includes('new RecommendationRefreshGate()'), 'recommendations must be cached while following the predicted sequence');
 assert.ok(main.includes('headlessStabilityCandidatePolls < 2'), 'policy inference must wait for two stable raw polls');
 assert.ok(main.includes('recommendationRefreshGate.observe(liveState.state)'), 'card draws and deviations must invalidate the cached recommendation');
