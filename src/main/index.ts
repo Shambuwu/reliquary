@@ -19,9 +19,9 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { SpireNetHostPool, type SpireNetShadowRequest } from './headless/SpireNetHostClient'
+import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
-import { searchCombatWithSpireNet, type EngineDecisionSnapshot } from './headless/CombatSearchPlanner'
+import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
 import {
   AnalysisRunner,
   type AnalysisAdvisor,
@@ -57,6 +57,7 @@ import {
   type KeyedSnapshot,
   type Sts2Key,
   type Sts2CombatReplayState,
+  type Sts2CombatAdvisorStep,
   type Sts2HeadlessAdvisorState,
   type Sts2Settings,
   type SpireNetRuntimeState,
@@ -149,6 +150,7 @@ let latestRawCombatSnapshot: RawSnapshot | null = null
 let lastCheckpointTelemetryToken: string | null = null
 let spireNetHostPool: SpireNetHostPool | null = null
 let spireNetManager: SpireNetManager | null = null
+let spireAdvisorRuntime: SpireAdvisorRuntime | null = null
 let headlessVerificationInFlight = false
 let activeHeadlessAttemptKey: string | null = null
 let pendingHeadlessAttemptKey: string | null = null
@@ -428,6 +430,194 @@ function createSpireNetHostPool(): SpireNetHostPool | null {
     dotnetRoot: spireNetManager.dotnetRoot,
     onWorkerCount: (count) => spireNetManager?.setWorkerCount(count)
   })
+}
+
+function getSpireAdvisorRuntime(): SpireAdvisorRuntime | null {
+  if (process.platform !== 'win32' || !spireNetManager) return null
+  const runtime = spireNetManager.snapshot()
+  if (
+    runtime.status !== 'ready' ||
+    runtime.hostGameVersion !== 'v0.115.0' ||
+    runtime.hostGameCommit !== '5b7e59a8' ||
+    runtime.modelLibrary?.status !== 'ready' ||
+    !existsSync(spireNetManager.policyServerScript)
+  ) {
+    return null
+  }
+  if (!spireAdvisorRuntime) {
+    spireAdvisorRuntime = new SpireAdvisorRuntime(
+      spireNetManager.policyServerScript,
+      spireNetManager.modelDirectory,
+      spireNetManager.vocabularyDirectory
+    )
+  }
+  return spireAdvisorRuntime
+}
+
+function disposeSpireAdvisorRuntime(): void {
+  spireAdvisorRuntime?.dispose()
+  spireAdvisorRuntime = null
+}
+
+type PolicyLegalAction = NonNullable<SpireNetShadowSummary['decision_snapshot']>['actions'][number]
+
+function policyHumanize(value: string | null | undefined): string {
+  return (value ?? '')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, letter => letter.toUpperCase())
+    .trim()
+}
+
+function policyStepKind(action: PolicyLegalAction): Sts2CombatAdvisorStep['kind'] {
+  switch (action.verb) {
+    case 'PlayCard': return 'play-card'
+    case 'UsePotion': return 'use-potion'
+    case 'DiscardPotion': return 'discard-potion'
+    case 'EndTurn': return 'end-turn'
+    case 'UndoEndTurn': return 'undo-end-turn'
+    case 'SelectCard':
+      switch (action.selection_kind) {
+        case 'HandDiscard': return 'discard-card'
+        case 'DeckRemoval': return 'remove-card'
+        case 'HandUpgrade':
+        case 'DeckUpgrade': return 'upgrade-card'
+        case 'DeckTransform': return 'transform-card'
+        case 'DeckEnchant': return 'enchant-card'
+        default: return 'select-card'
+      }
+    case 'Skip': return 'skip-selection'
+    case 'Cancel': return 'cancel-selection'
+    default: return 'other'
+  }
+}
+
+function policyStepLabel(action: PolicyLegalAction, kind: Sts2CombatAdvisorStep['kind']): string {
+  const card = policyHumanize(action.card_id ?? action.source_id)
+  const potion = policyHumanize(action.potion_id ?? action.source_id)
+  switch (kind) {
+    case 'play-card': return (card || 'Play card') + (action.card_upgrade ? '+' + action.card_upgrade : '')
+    case 'use-potion': return 'Use ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-potion': return 'Discard ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-card': return 'Discard ' + (card || 'selected card')
+    case 'remove-card': return 'Remove ' + (card || 'selected card')
+    case 'upgrade-card': return 'Upgrade ' + (card || 'selected card')
+    case 'transform-card': return 'Transform ' + (card || 'selected card')
+    case 'enchant-card': return 'Enchant ' + (card || 'selected card')
+    case 'select-card': return 'Select ' + (card || 'card')
+    case 'skip-selection': return 'Skip selection'
+    case 'cancel-selection': return 'Cancel selection'
+    case 'end-turn': return 'End turn'
+    case 'undo-end-turn': return 'Undo end turn'
+    default: return policyHumanize(action.verb) || action.verb
+  }
+}
+
+function policyStep(action: PolicyLegalAction, energy: number): Sts2CombatAdvisorStep {
+  const kind = policyStepKind(action)
+  return {
+    kind,
+    label: policyStepLabel(action, kind),
+    verb: action.verb,
+    decisionKind: action.decision_kind,
+    selectionKind: action.selection_kind,
+    selectionPrompt: action.selection_prompt,
+    selectionPile: action.selection_pile,
+    sourceKind: action.source_kind,
+    sourceIndex: action.source_index,
+    sourceId: action.source_id,
+    cardId: action.card_id,
+    cardUpgrade: action.card_upgrade,
+    potionId: action.potion_id ?? (kind === 'use-potion' || kind === 'discard-potion' ? action.source_id : null),
+    targetId: action.target_id,
+    targetModelId: action.target_model_id,
+    targetName: action.target_name,
+    targetSide: action.target_side,
+    targetIsSelf: action.target_is_self,
+    targetType: action.target_type,
+    energyBefore: energy,
+    energyAfter: null
+  }
+}
+
+function buildPolicyAdvisorUpdate(
+  inference: SpireAdvisorInference,
+  summary: SpireNetShadowSummary,
+  replayEvents: number,
+  comparedFields: number,
+  gameVersion: string,
+  gameCommit: string
+): Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>> {
+  const snapshot = summary.decision_snapshot
+  if (!snapshot) throw new Error('SpireNet did not return the matched legal-action snapshot.')
+  if (inference.n_actions !== snapshot.action_count) {
+    throw new Error('Pretrained model action count (' + inference.n_actions + ') does not match the game engine legal-action count (' + snapshot.action_count + ').')
+  }
+  if (!Array.isArray(inference.actions) || inference.actions.length !== snapshot.action_count) {
+    throw new Error('Pretrained model did not return one probability row for every legal game action.')
+  }
+
+  const legalByRow = new Map(snapshot.actions.map(action => [action.index, action]))
+  const ranked = inference.actions
+    .filter(row => !row.banned && Number.isInteger(row.row) && Number.isFinite(row.prob) && row.prob >= 0)
+    .map(row => {
+      const action = legalByRow.get(row.row)
+      if (!action) throw new Error('Pretrained model returned an action row that is absent from the game engine legal-action list: ' + row.row)
+      return { action, probability: row.prob }
+    })
+    .sort((a, b) => b.probability - a.probability || a.action.index - b.action.index)
+
+  const player = snapshot.state['player']
+  const playerState = player && typeof player === 'object' ? player as Record<string, unknown> : {}
+  const energyValue = playerState['energy']
+  const energy = typeof energyValue === 'number' && Number.isFinite(energyValue) ? energyValue : 0
+  const toRecommendation = (rankedAction: { action: PolicyLegalAction; probability: number }) => {
+    const step = policyStep(rankedAction.action, energy)
+    return {
+      label: step.label,
+      verb: step.verb,
+      cardId: step.cardId,
+      targetId: step.targetId,
+      score: rankedAction.probability,
+      probability: rankedAction.probability,
+      sequence: [step]
+    }
+  }
+
+  const top = ranked[0] ? toRecommendation(ranked[0]) : null
+  const alternatives = ranked.slice(1, 4).map(toRecommendation)
+  const percent = top ? (top.probability * 100).toFixed(1) + '%' : null
+  const detail = top
+    ? 'Pretrained SpireNet policy recommends ' + top.label + ' (' + percent + '). The ranking is the checkpoint probability over the current game-engine legal actions.'
+    : 'The pretrained checkpoint returned no unmasked legal action. No fallback heuristic suggestion was generated.'
+
+  return {
+    status: top ? 'recommended' : 'verified',
+    detail,
+    replayEvents,
+    comparedFields,
+    liveStateMatch: true,
+    gameVersion,
+    gameCommit,
+    rngValidation: 'replayed-not-directly-compared',
+    recommendation: top,
+    alternatives,
+    searchNodes: 0,
+    rootActionsEvaluated: ranked.length,
+    rootActionsTotal: snapshot.action_count,
+    searchDepth: 1,
+    searchBudgetMs: 0,
+    searchElapsedMs: inference.infer_ms ?? 0,
+    searchComplete: true,
+    confidence: top ? 'policy' : 'uncertain',
+    policyWinProbability: inference.pwin ?? null,
+    policyValue: inference.value ?? null,
+    policyEntropy: inference.entropy ?? null,
+    policyModel: inference.model ?? null,
+    policyModelFile: inference.model_file ?? null,
+    policyCharacter: inference.model_character ?? inference.frame_character ?? null,
+    policyInferenceMs: inference.infer_ms ?? null
+  }
 }
 
 function tryVerifyLatestCombat(): void {
