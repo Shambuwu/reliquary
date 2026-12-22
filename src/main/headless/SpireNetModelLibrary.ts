@@ -280,7 +280,7 @@ export class SpireNetModelLibrary {
 
     try {
       await pipeline(
-        Readable.fromWeb(response.body as ReadableStream<Uint8Array>),
+        Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream),
         meter,
         createWriteStream(temporary, { flags: 'w' })
       )
