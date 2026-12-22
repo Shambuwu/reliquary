@@ -175,8 +175,9 @@ assert.ok(builder.includes('$advisorHostSrc = Join-Path $advisorSource.FullName 
 assert.ok(builder.includes('& $syncHostSrc -HostRoot $hostRoot -AdvisorHostSrc $advisorHostSrc'));
 assert.ok(builder.includes('Reuse the already downloaded, commit-pinned source used for HostSrc synchronization'));
 assert.ok(advisorHostSync.includes('SOURCES.sha256'));
-assert.ok(advisorHostSync.includes('Get-NormalizedSha256'));
-assert.ok(advisorHostSync.includes('SpireAdvisor HostSrc integrity check failed'));
+assert.ok(advisorHostSync.includes('immutable commit SHA'));
+assert.ok(advisorHostSync.includes('manifest is used as an allowlist'));
+assert.ok(advisorHostSync.includes('SpireAdvisor HostSrc file was not copied'));
 assert.ok(advisorHostSync.includes('SPIREADVISOR_HOSTSRC_SYNCED:'));
 assert.ok(installBootstrapSmoke.includes('setup-spirenet.ps1'));
 assert.ok(installBootstrapSmoke.includes('PROGRESS:40:Preparing the game-specific SpireNet host'));
