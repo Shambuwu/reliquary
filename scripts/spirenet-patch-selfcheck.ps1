@@ -380,8 +380,10 @@ if (-not $v22VocabTests.Contains('checkpoint_vocab_compatibility = checkpointCom
 }
 $v22FoolTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs")
 if (-not $v22FoolTests.Contains('vars[0] == "Damage=14"') -or
+    -not $v22FoolTests.Contains('SetCurrentHpInternal(28)') -or
     -not $v22FoolTests.Contains('TWIN_SHOT (14x2): expected FOE.DMG_REACHABLE=28') -or
-    -not $v22FoolTests.Contains('TWIN_SHOT+ (17x2): expected FOE.DMG_REACHABLE=34')) {
+    -not $v22FoolTests.Contains('TWIN_SHOT+ (17x2): expected FOE.DMG_REACHABLE=34') -or
+    -not $v22FoolTests.Contains('twinshot-dmg20')) {
     throw "SpireNet v2.2 Fool regression tests do not use the official v0.115.0 Twin Shot values."
 }
 
