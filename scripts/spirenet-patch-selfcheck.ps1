@@ -352,21 +352,20 @@ foreach ($needle in @(
 )) {
     if (-not $v22Calc.Contains($needle)) { throw "SpireNet v2.2 OBS calculations are missing timing compatibility: $needle" }
 }
-if ($v22Calc.Contains('MelodyCmd.PlayedChoThisTurn') -or $v22Calc.Contains('MelodyCmd.PlayedKiThisTurn')) {
-    throw "SpireNet v2.2 OBS calculations still use removed v0.115.0 MelodyCmd fields."
+if ($v22Calc.Contains('MelodyCmd.PlayedChoThisTurn') -or $v22Calc.Contains('MelodyCmd.PlayedKiThisTurn') -or
+    -not $v22Calc.Contains('MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player)')) {
+    throw "SpireNet v2.2 OBS calculations do not preserve SpireAdvisor v1.9.0 Fool melody hit-count semantics."
 }
 $v22Public = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs")
-if (-not $v22Public.Contains('ConductorsBaton cb => _inCombat && !ReadConductorsBatonTriggered(cb)') -or
-    -not $v22Public.Contains('FindConductorsBatonStateMember') -or
-    -not $v22Public.Contains('SetConductorsBatonTriggeredForTest') -or
-    $v22Public.Contains('name.IndexOf("armed", StringComparison.OrdinalIgnoreCase)') -or
-    $v22Public.Contains('ConductorsBaton cb => false,')) {
-    throw "SpireNet v2.2 OBS public inputs do not preserve ConductorsBaton trigger state."
+if (-not $v22Public.Contains('ConductorsBaton cb => _inCombat && cb.Owner != null && !cb._triggeredCompletions.Contains(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(cb.Owner, null).Resets)') -or
+    $v22Public.Contains('ReadConductorsBatonTriggered') -or
+    $v22Public.Contains('FindConductorsBatonStateMember')) {
+    throw "SpireNet v2.2 OBS public inputs do not match SpireAdvisor v1.9.0 ConductorsBaton state handling."
 }
 $v22PublicTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs")
-if (-not $v22PublicTests.Contains('ObsEncoder.SetConductorsBatonTriggeredForTest') -or
+if (-not $v22PublicTests.Contains('baton._triggeredCompletions.Add(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(ctx.LocalPlayer, null).Resets)') -or
     $v22PublicTests.Contains('OfType<ConductorsBaton>().First()._triggeredThisTurn')) {
-    throw "SpireNet v2.2 OBS tests do not use the ConductorsBaton reflection fixture."
+    throw "SpireNet v2.2 OBS tests do not use the v0.115.0 ConductorsBaton reset fixture."
 }
 $v22Runtime = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\ObsRuntime.cs")
 if (-not $v22Runtime.Contains('l.Vocab.Hash == -2099757099 && l.CatalogHash == -1799481386') -or
@@ -376,8 +375,10 @@ if (-not $v22Runtime.Contains('l.Vocab.Hash == -2099757099 && l.CatalogHash == -
 }
 $v22VocabTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\SelfTest.cs")
 if (-not $v22VocabTests.Contains('checkpoint_vocab_compatibility = checkpointCompatibility') -or
-    -not $v22VocabTests.Contains('l.MissingNames == 0 || checkpointCompatibility')) {
-    throw "SpireNet v2.2 vocabulary self-test does not recognize the pinned checkpoint profile."
+    -not $v22VocabTests.Contains('l.MissingNames == 0 || checkpointCompatibility') -or
+    -not $v22VocabTests.Contains('var_name/TunePower') -or
+    -not $v22VocabTests.Contains('unexpectedUnknownNames.Count == 0')) {
+    throw "SpireNet v2.2 vocabulary self-test does not recognize the pinned checkpoint profile and its single beta-only unknown."
 }
 $v22FoolTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\FoolCalcTests.cs")
 if (-not $v22FoolTests.Contains('vars[0] == "Damage=14"') -or
@@ -391,6 +392,11 @@ if (-not $v22FoolTests.Contains('vars[0] == "Damage=14"') -or
 $v22DamagePreviews = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\HookCache.Previews.cs")
 if (-not $v22DamagePreviews.Contains('CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);')) {
     throw "SpireNet v2.2 damage preview does not pass the v0.115.0 timing argument."
+}
+if (-not $v22DamagePreviews.Contains('ValueProp.IsAoe') -or
+    -not $v22DamagePreviews.Contains('effectiveTarget != null') -or
+    -not $v22DamagePreviews.Contains('PreviewDamageResultSum(card.Owner.RunState, card.CombatState, effectiveTarget')) {
+    throw "SpireNet v2.2 damage preview does not preserve v0.115.0 AoE target semantics."
 }
 
 $v22Assembly = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Core\Boot\GameAssemblies.cs")
