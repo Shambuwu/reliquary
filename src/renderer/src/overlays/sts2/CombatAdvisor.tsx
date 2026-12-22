@@ -292,8 +292,9 @@ export function CombatAdvisor({
               ) : null}
             </>
           ) : (
-            <EmptyState>
-              <EmptyTitle>{reason}</EmptyTitle>
+            <>
+              <EmptyState>
+                <EmptyTitle>{reason}</EmptyTitle>
               {isStub ? (
                 <EmptyNote>
                   Stub values and example card effects are illustrative only. They are not sourced
@@ -312,7 +313,8 @@ export function CombatAdvisor({
                 pending={watchlistPending}
                 cardData={cardData}
               />
-            ) : null}
+              ) : null}
+            </>
           )}
 
           <Footer>
