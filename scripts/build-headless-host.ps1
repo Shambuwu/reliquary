@@ -444,6 +444,18 @@ if ($expectedVersion -eq "v0.115.0") {
     if (Test-Path $PolicyDir) { Remove-Item -Recurse -Force $PolicyDir }
     New-Item -ItemType Directory -Force -Path $PolicyDir | Out-Null
     Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")
+    # removal-ratings.json is a SpireAdvisor sidecar, not part of SpireHost's
+    # immutable dist manifest. The v1.9.0 resolver searches server/vocab when
+    # no explicit table path is supplied, so deploy it beside the server code.
+    $serverVocab = Join-Path $PolicyDir "server\\vocab"
+    New-Item -ItemType Directory -Force -Path $serverVocab | Out-Null
+    Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $serverVocab "removal-ratings.json")
+    $serverRemovalRatings = Get-Content -Raw -Path (Join-Path $serverVocab "removal-ratings.json") | ConvertFrom-Json
+    if ($serverRemovalRatings.version -ne 1 -or
+        $serverRemovalRatings.game_version -ne "v0.114.0" -or
+        $serverRemovalRatings.vocab_hash -ne -2099757099) {
+        throw "The SpireAdvisor server removal-ratings sidecar does not match the SpireNet v2.2 checkpoint vocabulary."
+    }
     Copy-Item -Force (Join-Path $advisorSource.FullName "LICENSE") (Join-Path $PolicyDir "LICENSE")
     if (-not (Test-Path (Join-Path $PolicyDir "server\requirements.txt"))) {
         throw "The pinned SpireAdvisor Python requirements file was not installed."

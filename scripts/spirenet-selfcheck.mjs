@@ -234,6 +234,10 @@ assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-
 assert.ok(builder.includes('$outputRemovalRatingsData.vocab_hash -ne $outputVocabData.vocab_hash'));
 assert.ok(builder.includes('checkpoint vocabulary/catalog/removal-ratings bundle is inconsistent'));
 assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
+assert.ok(builder.includes('$serverVocab = Join-Path $PolicyDir "server\\\\vocab"'));
+assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $serverVocab "removal-ratings.json")'));
+assert.ok(builder.includes('$serverRemovalRatings.vocab_hash -ne -2099757099'));
+assert.ok(builder.includes('The SpireAdvisor server removal-ratings sidecar does not match'));
 
 assert.ok(builder.includes('SpireNet v2.2 checkpoint vocabulary/catalog contract changed'));
 assert.ok(builder.includes('Copy-Item -Force $exportedVocab $vocabFile'));
