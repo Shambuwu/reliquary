@@ -242,4 +242,30 @@ $replay = Replace-ExactOnce $replay 'r.version != "v0.113.0" || r.gitCommit != "
 $replay = Replace-ExactOnce $replay 'host is v0.113.0/16ac0fe3' 'host is v0.115.0/5b7e59a8' "v0.115.0 MCR replay error detail"
 Set-Content -Path $replayPath -Value $replay -NoNewline -Encoding utf8
 
+
+# The v2.2 source bundle is pinned to v0.114.0. At build time bind the host
+# to the user's exact v0.115.0 English localization extracted from their PCK.
+$bootstrapsPath = Join-Path $HostRoot "SpireHost.Core\\Boot\\Bootstraps.cs"
+$bootstraps = Get-Content -Raw -Path $bootstrapsPath
+$bootstraps = Replace-ExactOnce $bootstraps 'ExpectedBundleSha256 = "930ad636b677c4088f68aa3490191884b474cc43877fa27d872951e9524fd6eb";' 'ExpectedBundleSha256 = "__BUNDLE_SHA256__";' "v0.115.0 English bundle hash"
+$bootstraps = Replace-ExactOnce $bootstraps 'ExpectedBundleSha256NoTrailingLf = "dae3f5c34f045ef580fe2ae7731383d3eae8831fa8363829cca35f47e63373b2";' 'ExpectedBundleSha256NoTrailingLf = "__BUNDLE_SHA256_NO_LF__";' "v0.115.0 English bundle hash without LF"
+$bootstraps = Replace-ExactOnce $bootstraps 'root.GetProperty("version").GetString() != "v0.114.0"' 'root.GetProperty("version").GetString() != "v0.115.0"' "v0.115.0 English bundle version check"
+$oldNote = @'
+            $"LocManager.Instance is populated from the pinned eng bundle ({tables.Count} tables, {entries} entries, sha256 {ExpectedBundleSha256.Substring(0, 12)}...) instead of res:// FileAccess. " +
+            "Formatters are the game's own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.");
+'@
+$newNote = @'
+            "LocManager.Instance is populated from the selected game's locally extracted English bundle instead of res:// FileAccess. " +
+            "Formatters are the game's own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.");
+'@
+$bootstraps = Replace-ExactOnce $bootstraps $oldNote $newNote "stable v0.115.0 localization patch description"
+Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
+
+$ledgerPath = Join-Path $HostRoot "FIDELITY.md"
+$ledger = Get-Content -Raw -Path $ledgerPath
+$oldLedgerNote = 'LocManager.Instance is populated from a pinned eng bundle (46 tables, 7768 entries, sha256 930ad636b677...) instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.'
+$newLedgerNote = 'LocManager.Instance is populated from the selected game''s locally extracted English bundle instead of res:// FileAccess. Formatters are the game''s own (LoadLocFormatters). Text never reaches the policy; it exists so that game code that formats strings behaves as in the real game.'
+$ledger = Replace-ExactOnce $ledger $oldLedgerNote $newLedgerNote "v0.115.0 localization fidelity ledger"
+Set-Content -Path $ledgerPath -Value $ledger -NoNewline -Encoding utf8
+
 Write-Host "SpireNet v2.2 host compatibility patches applied for STS2 v0.115.0/5b7e59a8."
