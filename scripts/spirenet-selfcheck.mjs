@@ -176,7 +176,7 @@ assert.ok(builder.includes('& $syncHostSrc -HostRoot $hostRoot -AdvisorHostSrc $
 assert.ok(builder.includes('Reuse the already downloaded, commit-pinned source used for HostSrc synchronization'));
 assert.ok(advisorHostSync.includes('SOURCES.sha256'));
 assert.ok(advisorHostSync.includes('immutable commit SHA'));
-assert.ok(advisorHostSync.includes('manifest is used as an allowlist'));
+assert.ok(advisorHostSync.includes('manifest'));\nassert.ok(advisorHostSync.includes('allowlist of exactly which shared HostSrc files'));
 assert.ok(advisorHostSync.includes('SpireAdvisor HostSrc file was not copied'));
 assert.ok(advisorHostSync.includes('SPIREADVISOR_HOSTSRC_SYNCED:'));
 assert.ok(installBootstrapSmoke.includes('setup-spirenet.ps1'));
