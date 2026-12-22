@@ -1,7 +1,7 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 import { planCombat } from './combatPlanner'
