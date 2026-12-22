@@ -818,6 +818,24 @@ function tryVerifyLatestCombat(): void {
     return
   }
 
+  const policyRuntime = getSpireAdvisorRuntime()
+  if (!policyRuntime) {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: replay.version === 'v0.115.0'
+        ? 'The pretrained SpireNet policy is not ready. Install the v2.2 host and download all six verified checkpoints in the SpireNet tab.'
+        : 'The released v2.2 pretrained policies require STS2 v0.115.0/5b7e59a8. This older game profile cannot use those checkpoints.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null,
+      confidence: 'uncertain'
+    })
+    return
+  }
+
   const request: SpireNetShadowRequest = {
     op: 'shadow_run',
     mode: 'decision',
@@ -853,7 +871,7 @@ function tryVerifyLatestCombat(): void {
   headlessVerificationInFlight = true
   publishHeadlessAdvisor({
     status: 'verifying',
-    detail: 'Replaying the complete live MCR prefix in an isolated SpireNet process and comparing the resulting combat state.',
+    detail: 'Replaying the complete live MCR prefix in the v2.2 SpireNet host. The game state and legal actions are checked before policy inference.',
     replayEvents: replay.eventCount,
     comparedFields: 0,
     liveStateMatch: null,
@@ -866,103 +884,117 @@ function tryVerifyLatestCombat(): void {
     rootActionsEvaluated: 0,
     rootActionsTotal: 0,
     searchDepth: 0,
-    searchBudgetMs: 9_000,
+    searchBudgetMs: 0,
     searchElapsedMs: 0,
     searchComplete: false,
-    confidence: null
+    confidence: null,
+    policyWinProbability: null,
+    policyValue: null,
+    policyEntropy: null,
+    policyModel: null,
+    policyModelFile: null,
+    policyCharacter: null,
+    policyInferenceMs: null
   })
 
-  void spireNetHostPool.run(request).then(async summary => {
-    if (currentHeadlessRevisionKey() !== attemptKey) return
-    const verified = summary.ok === true &&
-      summary.status === 'decision' &&
-      summary.live_state_match === true &&
-      summary.decision_snapshot !== null &&
-      summary.decision_snapshot !== undefined
-    if (!verified) {
+  void (async () => {
+    let replayVerified = false
+    try {
+      const hello = await policyRuntime.ensureStarted()
+      if (!Number.isInteger(hello.reset_flags) || (hello.reset_flags ?? 0) <= 0) {
+        throw new Error('SpireAdvisor did not provide the RESET flags required by the selected checkpoint.')
+      }
+      request.reset_flags = hello.reset_flags
+
+      const summary = await spireNetHostPool!.run(request)
+      if (currentHeadlessRevisionKey() !== attemptKey) return
+
+      const verified = summary.ok === true &&
+        summary.status === 'decision' &&
+        summary.live_state_match === true &&
+        summary.decision_snapshot !== null &&
+        summary.decision_snapshot !== undefined &&
+        summary.policy_history !== undefined &&
+        summary.trailing_obs !== undefined
+
+      if (!verified) {
+        publishHeadlessAdvisor({
+          status: 'rejected',
+          detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
+            'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
+          replayEvents: replay.eventCount,
+          comparedFields: summary.live_state_fields_compared ?? 0,
+          liveStateMatch: summary.live_state_match ?? false,
+          gameVersion: replay.version,
+          gameCommit: replay.gitCommit,
+          rngValidation: null,
+          confidence: 'uncertain'
+        })
+        return
+      }
+      replayVerified = true
+
       publishHeadlessAdvisor({
-        status: 'rejected',
-        detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
-          `SpireNet rejected the replay (status: ${summary.status || 'unknown'}). No diagnostic detail was returned.`,
+        status: 'inferring',
+        detail: 'Live state matched. Replaying public OBS history through the selected character checkpoint.',
         replayEvents: replay.eventCount,
         comparedFields: summary.live_state_fields_compared ?? 0,
-        liveStateMatch: summary.live_state_match ?? false,
+        liveStateMatch: true,
         gameVersion: replay.version,
         gameCommit: replay.gitCommit,
-        rngValidation: null,
+        rngValidation: 'replayed-not-directly-compared'
+      })
+
+      const inference = await policyRuntime.inferReplay(
+        attemptKey,
+        summary.policy_history!,
+        summary.trailing_obs!
+      )
+      if (currentHeadlessRevisionKey() !== attemptKey) return
+
+      const update = buildPolicyAdvisorUpdate(
+        inference,
+        summary,
+        replay.eventCount,
+        summary.live_state_fields_compared ?? 0,
+        replay.version,
+        replay.gitCommit
+      )
+      publishHeadlessAdvisor(update)
+      telemetry.capture('pretrained_spirenet_policy_result', {
+        status: update.status,
+        replay_events: replay.eventCount,
+        compared_fields: summary.live_state_fields_compared ?? 0,
+        model: inference.model ?? null,
+        model_file: inference.model_file ?? null,
+        model_character: inference.model_character ?? inference.frame_character ?? null,
+        top_action: update.recommendation?.label ?? null,
+        top_probability: update.recommendation?.probability ?? null,
+        pwin: inference.pwin ?? null,
+        value: inference.value ?? null,
+        entropy: inference.entropy ?? null,
+        inference_ms: inference.infer_ms ?? null
+      })
+    } catch (error) {
+      if (currentHeadlessRevisionKey() !== attemptKey) return
+      publishHeadlessAdvisor({
+        status: 'error',
+        detail: error instanceof Error ? error.message : String(error),
+        replayEvents: replay.eventCount,
+        comparedFields: replayVerified ? (headlessAdvisorState.comparedFields ?? 0) : 0,
+        liveStateMatch: replayVerified ? true : false,
+        gameVersion: replay.version,
+        gameCommit: replay.gitCommit,
+        rngValidation: replayVerified ? 'replayed-not-directly-compared' : null,
         confidence: 'uncertain'
       })
-      return
+    } finally {
+      headlessVerificationInFlight = false
+      activeHeadlessAttemptKey = null
+      pendingHeadlessAttemptKey = null
+      tryVerifyLatestCombat()
     }
-
-    publishHeadlessAdvisor({
-      status: 'searching',
-      detail: 'The current combat was reconstructed and matched. Evaluating legal action sequences in independent game-engine branches.',
-      replayEvents: replay.eventCount,
-      comparedFields: summary.live_state_fields_compared ?? 0,
-      liveStateMatch: true,
-      gameVersion: replay.version,
-      gameCommit: replay.gitCommit,
-      rngValidation: 'replayed-not-directly-compared'
-    })
-
-    const search = await searchCombatWithSpireNet(
-      spireNetHostPool!,
-      request,
-      summary.decision_snapshot as unknown as EngineDecisionSnapshot
-    )
-    if (currentHeadlessRevisionKey() !== attemptKey) return
-    publishHeadlessAdvisor({
-      status: search.recommendation ? 'recommended' : 'verified',
-      detail: search.recommendation
-        ? search.reason
-        : 'Live combat state verified, but no branch produced a sufficiently verified action recommendation. ' + search.reason,
-      replayEvents: replay.eventCount,
-      comparedFields: summary.live_state_fields_compared ?? 0,
-      liveStateMatch: true,
-      gameVersion: replay.version,
-      gameCommit: replay.gitCommit,
-      rngValidation: 'replayed-not-directly-compared',
-      recommendation: search.recommendation,
-      alternatives: search.alternatives,
-      searchNodes: search.visitedNodes,
-      rootActionsEvaluated: search.rootActionsEvaluated,
-      rootActionsTotal: search.rootActionsTotal,
-      searchDepth: search.depthReached,
-      searchBudgetMs: search.budgetMs,
-      searchElapsedMs: search.elapsedMs,
-      searchComplete: search.complete,
-      confidence: search.confidence
-    })
-    telemetry.capture('headless_combat_replay_result', {
-      status: summary.status,
-      live_state_match: true,
-      replay_events: replay.eventCount,
-      compared_fields: summary.live_state_fields_compared ?? 0,
-      search_nodes: search.visitedNodes,
-      root_actions_evaluated: search.rootActionsEvaluated,
-      root_actions_total: search.rootActionsTotal,
-      search_depth: search.depthReached,
-      recommendation: search.recommendation?.label ?? null
-    })
-  }).catch(error => {
-    if (currentHeadlessRevisionKey() !== attemptKey) return
-    publishHeadlessAdvisor({
-      status: 'error',
-      detail: error instanceof Error ? error.message : String(error),
-      replayEvents: replay.eventCount,
-      comparedFields: 0,
-      liveStateMatch: false,
-      gameVersion: replay.version,
-      gameCommit: replay.gitCommit,
-      rngValidation: null
-    })
-  }).finally(() => {
-    headlessVerificationInFlight = false
-    activeHeadlessAttemptKey = null
-    pendingHeadlessAttemptKey = null
-    tryVerifyLatestCombat()
-  })
+  })()
 }
 
 
