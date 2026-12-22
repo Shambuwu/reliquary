@@ -1,3 +1,4 @@
+import type { Sts2CombatAdvisorStep, Sts2CombatAdvisorStepKind } from '@shared/types'
 import {
   SpireNetHostPool,
   type SpireNetShadowRequest,
@@ -18,6 +19,16 @@ export interface EngineDecisionAction {
   target_model_id: string | null
   target_hp: number | null
   target_block: number | null
+  decision_kind: string
+  selection_kind: string | null
+  selection_prompt: string | null
+  selection_pile: string | null
+  source_id: string | null
+  potion_id: string | null
+  target_name: string | null
+  target_side: 'ally' | 'enemy' | null
+  target_is_self: boolean
+  target_type: string | null
 }
 
 export interface EngineDecisionSnapshot {
@@ -35,7 +46,7 @@ export interface EngineDecisionSnapshot {
       energy: number
       max_energy: number
       stars: number
-      powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
+      powers: Array<{ id: string; amount: number; type: string; skip_next_duration_tick: boolean }>
     }
     enemies: Array<{
       combat_id: number | null
@@ -44,7 +55,16 @@ export interface EngineDecisionSnapshot {
       max_hp: number
       block: number
       next_move_id: string | null
-      powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean }>
+      powers: Array<{ id: string; amount: number; type: string; skip_next_duration_tick: boolean }>
+    }>
+    allies: Array<{
+      model_id: string
+      name: string
+      current_hp: number
+      max_hp: number
+      block: number
+      is_player: boolean
+      powers: Array<{ id: string; amount: number; type: string; skip_next_duration_tick: boolean }>
     }>
     piles: Record<'hand' | 'draw' | 'discard' | 'play' | 'exhaust', Array<{
       id: string
@@ -75,7 +95,7 @@ export interface CombatActionRecommendation {
   cardId: string | null
   targetId: number | null
   score: number
-  sequence: string[]
+  sequence: Sts2CombatAdvisorStep[]
 }
 
 export interface CombatSearchResult {
@@ -88,6 +108,8 @@ export interface CombatSearchResult {
   elapsedMs: number
   complete: boolean
   confidence: 'approximate' | 'uncertain'
+  rootActionsEvaluated: number
+  rootActionsTotal: number
   reason: string
 }
 
@@ -104,7 +126,7 @@ interface SearchNode {
 interface RootEvaluation {
   action: EngineDecisionAction
   score: number
-  sequence: string[]
+  sequence: Sts2CombatAdvisorStep[]
   stateSignature: string
 }
 
@@ -123,25 +145,89 @@ function number(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
-function labelAction(action: EngineDecisionAction): string {
-  if (action.card_id) {
-    const upgrade = action.card_upgrade ? '+' + action.card_upgrade : ''
-    const target = action.target_model_id ? ' → ' + action.target_model_id : ''
-    return action.card_id + upgrade + target
+function humanizeModelId(id: string | null | undefined): string {
+  return (id ?? '').replace(/[_-]+/g, ' ').toLowerCase().replace(/\b\w/g, value => value.toUpperCase()).trim()
+}
+
+function actionKind(action: EngineDecisionAction): Sts2CombatAdvisorStepKind {
+  switch (action.verb) {
+    case 'PlayCard': return 'play-card'
+    case 'UsePotion': return 'use-potion'
+    case 'DiscardPotion': return 'discard-potion'
+    case 'EndTurn': return 'end-turn'
+    case 'UndoEndTurn': return 'undo-end-turn'
+    case 'SelectCard':
+      switch (action.selection_kind) {
+        case 'HandDiscard': return 'discard-card'
+        case 'DeckRemoval': return 'remove-card'
+        case 'HandUpgrade':
+        case 'DeckUpgrade': return 'upgrade-card'
+        case 'DeckTransform': return 'transform-card'
+        case 'DeckEnchant': return 'enchant-card'
+        default: return 'select-card'
+      }
+    case 'Skip': return 'skip-selection'
+    case 'Cancel': return 'cancel-selection'
+    default: return 'other'
   }
-  if (action.verb === 'UsePotion') {
-    const target = action.target_model_id ? ' → ' + action.target_model_id : ''
-    return 'Use potion ' + (action.source_index + 1) + target
+}
+
+function labelAction(action: EngineDecisionAction, kind = actionKind(action)): string {
+  const card = humanizeModelId(action.card_id ?? action.source_id)
+  const potion = humanizeModelId(action.potion_id ?? action.source_id)
+  switch (kind) {
+    case 'play-card': return (card || 'Play card') + (action.card_upgrade ? '+' + action.card_upgrade : '')
+    case 'use-potion': return 'Use ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-potion': return 'Discard ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-card': return 'Discard ' + (card || 'selected card')
+    case 'remove-card': return 'Remove ' + (card || 'selected card')
+    case 'upgrade-card': return 'Upgrade ' + (card || 'selected card')
+    case 'transform-card': return 'Transform ' + (card || 'selected card')
+    case 'enchant-card': return 'Enchant ' + (card || 'selected card')
+    case 'select-card': return 'Select ' + (card || 'card')
+    case 'skip-selection': return 'Skip selection'
+    case 'cancel-selection': return 'Cancel selection'
+    case 'end-turn': return 'End turn'
+    case 'undo-end-turn': return 'Undo end turn'
+    default: return humanizeModelId(action.verb) || action.verb
   }
-  if (action.verb === 'DiscardPotion') return 'Discard potion ' + (action.source_index + 1)
-  if (action.verb === 'EndTurn') return 'End turn'
-  if (action.verb === 'UndoEndTurn') return 'Undo end turn'
-  return action.verb + (action.target_model_id ? ' → ' + action.target_model_id : '')
+}
+
+function actionStep(action: EngineDecisionAction): Sts2CombatAdvisorStep {
+  const kind = actionKind(action)
+  return {
+    kind, label: labelAction(action, kind), verb: action.verb, decisionKind: action.decision_kind,
+    selectionKind: action.selection_kind, selectionPrompt: action.selection_prompt,
+    selectionPile: action.selection_pile, sourceKind: action.source_kind, sourceIndex: action.source_index,
+    sourceId: action.source_id, cardId: action.card_id, cardUpgrade: action.card_upgrade,
+    potionId: action.potion_id ?? (kind === 'use-potion' || kind === 'discard-potion' ? action.source_id : null),
+    targetId: action.target_id, targetModelId: action.target_model_id, targetName: action.target_name,
+    targetSide: action.target_side, targetIsSelf: action.target_is_self, targetType: action.target_type
+  }
+}
+
+function actionSteps(actions: EngineDecisionAction[]): Sts2CombatAdvisorStep[] {
+  return actions.filter(action => action.verb !== 'ConfirmSelection').map(actionStep)
+}
+
+function cappedPowerValue(power: { id: string; amount: number; type: string }, side: 'enemy' | 'player' | 'ally'): number {
+  const stacks = Math.min(10, Math.abs(number(power.amount)))
+  if (stacks === 0) return 0
+  if (power.type === 'Debuff') {
+    // Game ModelDb slugifies class names: WeakPower -> WEAK_POWER (not WEAK).
+    const perStack = power.id.includes('WEAK') ? 145
+      : power.id.includes('VULNERABLE') ? 90
+        : power.id.includes('POISON') ? 18 : 58
+    return side === 'enemy' ? stacks * perStack : -stacks * (side === 'player' ? 105 : 82)
+  }
+  if (power.type === 'Buff') return side === 'enemy' ? -stacks * 28 : stacks * (side === 'player' ? 32 : 46)
+  return 0
 }
 
 function scoreSnapshot(snapshot: EngineDecisionSnapshot, terminalStatus?: string): number {
   const player = snapshot.state.player
   const enemies = snapshot.state.enemies
+  const allies = snapshot.state.allies
   const hp = number(player.current_hp)
   const maxHp = Math.max(1, number(player.max_hp, 1))
   const block = number(player.block)
@@ -152,24 +238,21 @@ function scoreSnapshot(snapshot: EngineDecisionSnapshot, terminalStatus?: string
   const deadEnemies = enemies.filter(enemy => number(enemy.current_hp) <= 0).length
   const livingEnemies = enemies.filter(enemy => number(enemy.current_hp) > 0).length
   const potions = snapshot.state.potions.filter(Boolean).length
+  const enemyPowerValue = enemies.reduce((sum, enemy) =>
+    sum + enemy.powers.reduce((value, power) => value + cappedPowerValue(power, 'enemy'), 0), 0)
+  const playerPowerValue = player.powers.reduce((sum, power) => sum + cappedPowerValue(power, 'player'), 0)
+  const allyPowerValue = allies.reduce((sum, ally) =>
+    sum + ally.powers.reduce((value, power) => value + cappedPowerValue(power, 'ally'), 0), 0)
 
   if (terminalStatus === 'wiped' || hp <= 0) return -1_000_000_000
   if (terminalStatus === 'won' || terminalStatus === 'run_won' || livingEnemies === 0) {
     return 1_000_000_000 + hp * 1_000 + block * 10
   }
-
-  // Survival and HP preservation dominate. Enemy progress and retained resources
-  // break ties. All combat effects and the resulting state came from the game engine.
-  return 200_000_000
-    + hp * 1_000
-    + (maxHp - hp) * -700
-    + deadEnemies * 100_000
-    - enemyHp * 20
-    + block * 30
-    + energy * 14
-    + stars * 10
-    + potions * 35
-    + (enemyMaxHp - enemyHp) * 4
+  // All effects are executed by the real game engine; rank resulting status effects too.
+  return 200_000_000 + hp * 1_000 + (maxHp - hp) * -700
+    - enemyHp * 20 + deadEnemies * 100_000 + block * 30 + energy * 14 + stars * 10
+    + potions * 8 + (enemyMaxHp - enemyHp) * 4
+    + enemyPowerValue + playerPowerValue + allyPowerValue
 }
 
 function makeRequest(
@@ -213,12 +296,7 @@ export async function searchCombatWithSpireNet(
   pool: SpireNetHostPool,
   liveRequest: SpireNetShadowRequest,
   rootSnapshot: EngineDecisionSnapshot,
-  options: {
-    budgetMs?: number
-    maxNodes?: number
-    beamWidth?: number
-    maxDepth?: number
-  } = {}
+  options: { budgetMs?: number; maxNodes?: number; beamWidth?: number; maxDepth?: number } = {}
 ): Promise<CombatSearchResult> {
   const budgetMs = options.budgetMs ?? DEFAULT_BUDGET_MS
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES
@@ -226,183 +304,152 @@ export async function searchCombatWithSpireNet(
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH
   const started = Date.now()
   const deadline = started + budgetMs
+  const rootActionsTotal = rootSnapshot.actions.length
 
-  if (rootSnapshot.actions.length === 0) {
-    return {
-      recommendation: null,
-      alternatives: [],
-      visitedNodes: 0,
-      transpositionsPruned: 0,
-      depthReached: 0,
-      budgetMs,
-      elapsedMs: Date.now() - started,
-      complete: true,
-      confidence: 'uncertain',
-      reason: 'The current engine decision has no legal actions.'
-    }
+  if (rootActionsTotal === 0) return {
+    recommendation: null, alternatives: [], visitedNodes: 0, transpositionsPruned: 0,
+    depthReached: 0, budgetMs, elapsedMs: Date.now() - started, complete: true,
+    confidence: 'uncertain', rootActionsEvaluated: 0, rootActionsTotal: 0,
+    reason: 'The current engine decision has no legal actions.'
   }
 
-  let frontier: SearchNode[] = [{
-    prefix: [],
-    fingerprints: [],
-    actions: [],
-    rootAction: null,
-    snapshot: rootSnapshot,
-    score: scoreSnapshot(rootSnapshot),
-    seen: new Set([rootSnapshot.state_signature])
-  }]
+  const root: SearchNode = {
+    prefix: [], fingerprints: [], actions: [], rootAction: null, snapshot: rootSnapshot,
+    score: scoreSnapshot(rootSnapshot), seen: new Set([rootSnapshot.state_signature])
+  }
+  let frontier: SearchNode[] = []
   const bestByRoot = new Map<string, RootEvaluation>()
-  // Keep transposition pruning scoped to a root action. Different first moves
-  // that converge to the same state still need independent evaluations.
   const transpositions = new Map<string, number>()
-  let visitedNodes = 0
-  let transpositionsPruned = 0
-  let depthReached = 0
-  let complete = true
+  let visitedNodes = 0, transpositionsPruned = 0, depthReached = 0
+  let rootActionsEvaluated = 0, branchFailures = 0, complete = true
 
-  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
-    if (Date.now() >= deadline || visitedNodes >= maxNodes) {
-      complete = false
-      break
+  const evaluate = (
+    task: { parent: SearchNode; action: EngineDecisionAction },
+    summary: SpireNetShadowSummary,
+    nextFrontier: SearchNode[]
+  ): void => {
+    visitedNodes++
+    const rootAction = task.parent.rootAction ?? task.action
+    const actionSequence = [...task.parent.actions, task.action]
+    const scoreTerminal = terminalScore(summary)
+    const childSnapshot = summary.decision_snapshot as EngineDecisionSnapshot | null | undefined
+    let childScore: number
+    if (scoreTerminal !== null) childScore = scoreTerminal
+    else if (summary.status === 'decision' && childSnapshot) childScore = scoreSnapshot(childSnapshot)
+    else { branchFailures++; return }
+
+    const rootKey = rootAction.fingerprint
+    const current = bestByRoot.get(rootKey)
+    if (!current || childScore > current.score) {
+      bestByRoot.set(rootKey, {
+        action: rootAction, score: childScore, sequence: actionSteps(actionSequence),
+        stateSignature: childSnapshot?.state_signature ?? ''
+      })
     }
+    // Root action has been scored. Cycle/transposition pruning only stops deeper expansion.
+    if (!childSnapshot || scoreTerminal !== null) return
+    const signature = childSnapshot.state_signature
+    if (task.parent.seen.has(signature)) { transpositionsPruned++; return }
+    const key = rootKey + '|' + signature
+    const prior = transpositions.get(key)
+    if (prior !== undefined && prior >= childScore) { transpositionsPruned++; return }
+    transpositions.set(key, childScore)
+    const seen = new Set(task.parent.seen)
+    seen.add(signature)
+    nextFrontier.push({
+      prefix: [...task.parent.prefix, task.action.index],
+      fingerprints: [...task.parent.fingerprints, task.action.fingerprint],
+      actions: actionSequence, rootAction, snapshot: childSnapshot, score: childScore, seen
+    })
+  }
 
+  // First pass: every legal opener is evaluated, even if it is late in hand order
+  // or the deeper-search node budget is small.
+  const roots = rootSnapshot.actions.map(action => ({ parent: root, action }))
+  const batchSize = Math.max(1, pool.workerCount)
+  for (let offset = 0; offset < roots.length; offset += batchSize) {
+    const results = await Promise.all(roots.slice(offset, offset + batchSize).map(async task => {
+      try {
+        const summary = await pool.run(makeRequest(
+          liveRequest, 'branch', [task.action.index], [task.action.fingerprint]
+        ))
+        return { task, summary: summary as SpireNetShadowSummary | null }
+      } catch { return { task, summary: null } }
+    }))
+    for (const result of results) {
+      if (!result.summary) { visitedNodes++; branchFailures++; continue }
+      const existed = bestByRoot.has(result.task.action.fingerprint)
+      evaluate(result.task, result.summary, frontier)
+      if (!existed && bestByRoot.has(result.task.action.fingerprint)) rootActionsEvaluated++
+    }
+  }
+  depthReached = 1
+
+  const nodeLimit = Math.max(maxNodes, rootActionsTotal)
+  if (Date.now() >= deadline || visitedNodes >= nodeLimit) complete = false
+  frontier.sort((a, b) => b.score - a.score)
+  frontier = frontier.slice(0, beamWidth)
+
+  // Second pass: beam search deeper branches after all root actions have been tested.
+  for (let depth = 1; depth < maxDepth && frontier.length > 0; depth++) {
+    if (Date.now() >= deadline || visitedNodes >= nodeLimit) { complete = false; break }
     const nextFrontier: SearchNode[] = []
     const tasks: Array<{ parent: SearchNode; action: EngineDecisionAction }> = []
-    for (const node of frontier) {
-      for (const action of node.snapshot.actions) {
-        tasks.push({ parent: node, action })
-      }
-    }
+    for (const node of frontier) for (const action of node.snapshot.actions) tasks.push({ parent: node, action })
 
     let offset = 0
-    while (offset < tasks.length && Date.now() < deadline && visitedNodes < maxNodes) {
-      const capacity = Math.max(1, pool.workerCount)
-      const batch = tasks.slice(offset, offset + capacity)
+    while (offset < tasks.length && Date.now() < deadline && visitedNodes < nodeLimit) {
+      const batch = tasks.slice(offset, offset + Math.max(1, pool.workerCount))
       offset += batch.length
-
-      const batchPromise = Promise.all(batch.map(async task => {
-        const prefix = [...task.parent.prefix, task.action.index]
-        const fingerprints = [...task.parent.fingerprints, task.action.fingerprint]
-        const request = makeRequest(liveRequest, 'branch', prefix, fingerprints)
-        const summary = await pool.run(request)
-        return { task, prefix, fingerprints, summary }
+      const requestBatch = Promise.all(batch.map(async task => {
+        try {
+          const summary = await pool.run(makeRequest(
+            liveRequest, 'branch', [...task.parent.prefix, task.action.index],
+            [...task.parent.fingerprints, task.action.fingerprint]
+          ))
+          return { task, summary: summary as SpireNetShadowSummary | null }
+        } catch { return { task, summary: null } }
       }))
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-      const remainingMs = Math.max(1, deadline - Date.now())
+      const remaining = Math.max(1, deadline - Date.now())
       const timed = await Promise.race([
-        batchPromise.then(results => ({ timedOut: false as const, results })),
+        requestBatch.then(results => ({ timedOut: false as const, results })),
         new Promise<{ timedOut: true; results: never[] }>(resolve => {
-          timeoutHandle = setTimeout(() => resolve({ timedOut: true, results: [] }), remainingMs)
+          timeoutHandle = setTimeout(() => resolve({ timedOut: true, results: [] }), remaining)
         })
       ])
       if (timeoutHandle) clearTimeout(timeoutHandle)
-      if (timed.timedOut) {
-        complete = false
-        break
+      if (timed.timedOut) { complete = false; break }
+      for (const result of timed.results) {
+        if (result.summary) evaluate(result.task, result.summary, nextFrontier)
+        else { visitedNodes++; branchFailures++ }
       }
-      const results = timed.results
-
-      for (const result of results) {
-        visitedNodes++
-        const rootAction = result.task.parent.rootAction ?? result.task.action
-        const actionSequence = [...result.task.parent.actions, result.task.action]
-        const summary = result.summary
-        let childScore: number
-        let childSnapshot: EngineDecisionSnapshot | null = summary.decision_snapshot as EngineDecisionSnapshot | null ?? null
-
-        const terminal = terminalScore(summary)
-        if (terminal !== null) {
-          childScore = terminal
-        } else if (summary.status === 'decision' && childSnapshot) {
-          childScore = scoreSnapshot(childSnapshot)
-          const signature = childSnapshot.state_signature
-          if (result.task.parent.seen.has(signature)) {
-            transpositionsPruned++
-            continue
-          }
-          const transpositionKey = rootAction.fingerprint + '|' + signature
-          const prior = transpositions.get(transpositionKey)
-          if (prior !== undefined && prior >= childScore) {
-            transpositionsPruned++
-            continue
-          }
-          transpositions.set(transpositionKey, childScore)
-          const seen = new Set(result.task.parent.seen)
-          seen.add(signature)
-          nextFrontier.push({
-            prefix: result.prefix,
-            fingerprints: result.fingerprints,
-            actions: actionSequence,
-            rootAction,
-            snapshot: childSnapshot,
-            score: childScore,
-            seen
-          })
-        } else {
-          // A worker mismatch, unsupported action, or incomplete transition is
-          // not scored as a plausible result.
-          continue
-        }
-
-        const rootKey = rootAction.fingerprint
-        const sequence = actionSequence.map(labelAction)
-        const existing = bestByRoot.get(rootKey)
-        if (!existing || childScore > existing.score) {
-          bestByRoot.set(rootKey, {
-            action: rootAction,
-            score: childScore,
-            sequence,
-            stateSignature: summary.decision_snapshot?.state_signature ?? ''
-          })
-        }
-      }
-
-      if (Date.now() >= deadline || visitedNodes >= maxNodes) {
-        complete = false
-        break
-      }
+      if (Date.now() >= deadline || visitedNodes >= nodeLimit) { complete = false; break }
     }
-
     depthReached = depth + 1
     nextFrontier.sort((a, b) => b.score - a.score)
     frontier = nextFrontier.slice(0, beamWidth)
   }
 
-  // Reaching the configured depth cap is truncation, not exhaustive completion.
-  if (frontier.length > 0 && depthReached >= maxDepth) {
-    complete = false
-  }
-
+  if (frontier.length > 0 && depthReached >= maxDepth) complete = false
+  if (branchFailures > 0) complete = false
   const evaluations = [...bestByRoot.values()].sort((a, b) => b.score - a.score)
-  if (evaluations.length === 0) {
-    return {
-      recommendation: null,
-      alternatives: [],
-      visitedNodes,
-      transpositionsPruned,
-      depthReached,
-      budgetMs,
-      elapsedMs: Date.now() - started,
-      complete: false,
-      confidence: 'uncertain',
-      reason: 'No branch produced a verified successor decision or terminal combat result.'
-    }
+  const suffix = branchFailures > 0 ? ' ' + branchFailures + ' branch(es) did not produce a verified successor.' : ''
+  if (evaluations.length === 0) return {
+    recommendation: null, alternatives: [], visitedNodes, transpositionsPruned, depthReached,
+    budgetMs, elapsedMs: Date.now() - started, complete: false, confidence: 'uncertain',
+    rootActionsEvaluated, rootActionsTotal,
+    reason: 'No legal opening action produced a verified successor decision or terminal combat result.' + suffix
   }
-
-  const best = evaluations[0]!
-  const alternatives = evaluations.slice(1, 4).map(recommendationFromEvaluation)
   return {
-    recommendation: recommendationFromEvaluation(best),
-    alternatives,
-    visitedNodes,
-    transpositionsPruned,
-    depthReached,
-    budgetMs,
-    elapsedMs: Date.now() - started,
-    complete,
-    confidence: 'approximate',
-    reason: complete
-      ? 'Bounded engine-backed beam search. All evaluated transitions used the pinned game assembly; this is not a proof of global optimality.'
-      : 'Search stopped at its node or time budget. Recommendations are approximate and limited to the explored branches.'
+    recommendation: recommendationFromEvaluation(evaluations[0]!),
+    alternatives: evaluations.slice(1, 4).map(recommendationFromEvaluation),
+    visitedNodes, transpositionsPruned, depthReached, budgetMs,
+    elapsedMs: Date.now() - started, complete, confidence: 'approximate',
+    rootActionsEvaluated, rootActionsTotal,
+    reason: (complete
+      ? 'Every legal opening action was evaluated, followed by bounded engine-backed beam search. All transitions used the pinned game assembly; this is not a proof of global optimality.'
+      : 'Every legal opening action was attempted; deeper search stopped at its node or time budget. Scores are approximate and limited to evaluated branches.')
+      + suffix
   }
 }

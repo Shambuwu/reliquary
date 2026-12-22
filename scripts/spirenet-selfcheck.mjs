@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.51', 'app version should show only engine-backed live sequences and visual card order');
+assert.equal(pkg.version, '0.10.52', 'app version should show typed SpireNet steps, targets, potions and root-action coverage');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -38,7 +38,7 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
-const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider] = await Promise.all([
+const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
   read('src/shared/types.ts'),
@@ -52,7 +52,9 @@ const [main, preload, shared, titleBar, app, page, manager, hostClient, builder,
   read('src/renderer/src/overlays/sts2/CombatAdvisor.tsx'),
   read('src/renderer/src/overlays/sts2/Sts2Overlay.tsx'),
   read('src/renderer/src/overlays/sts2/WatchlistPanel.tsx'),
-  read('src/main/scry/provider.ts')
+  read('src/main/scry/provider.ts'),
+  read('src/main/headless/CombatSearchPlanner.ts'),
+  read('headless/spirenet-patches/ShadowDecisionSnapshot.cs')
 ]);
 
 assert.ok(titleBar.includes("id: 'spirenet', label: 'SpireNet', to: '/spirenet'"));
@@ -63,6 +65,19 @@ assert.ok(page.includes('Combat verification'));
 assert.ok(page.includes('Choose game folder'));
 assert.ok(page.includes('Install SpireNet'));
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
+assert.ok(combatAdvisor.includes('rootActionsEvaluated'));
+assert.ok(combatAdvisor.includes('targetSide'));
+assert.ok(combatAdvisor.includes('DISCARD'));
+assert.ok(shared.includes('interface Sts2CombatAdvisorStep'));
+assert.ok(shared.includes('sequence: Sts2CombatAdvisorStep[]'));
+assert.ok(planner.includes('Every legal opening action was evaluated'));
+assert.ok(planner.includes("power.id.includes('WEAK')"));
+assert.ok(planner.includes("case 'use-potion'"));
+assert.ok(planner.includes("case 'discard-card'"));
+assert.ok(decisionSnapshot.includes('["target_name"] = target?.Name'));
+assert.ok(decisionSnapshot.includes('["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally"'));
+assert.ok(decisionSnapshot.includes('power.TypeForCurrentAmount.ToString()'));
+assert.ok(decisionSnapshot.includes('selectionContext?.Kind.ToString()'));
 assert.ok(combatAdvisor.includes('isStub && plan && plan.actions.length > 0'));
 assert.ok(combatAdvisor.includes('SequenceTile'));
 assert.ok(combatAdvisor.includes('getCardArtUrl'));

@@ -29,6 +29,7 @@ internal static class ShadowDecisionSnapshot
         Player player = ctx.LocalPlayer;
         var pcs = player.PlayerCombatState ?? throw new InvalidOperationException("PlayerCombatState is unavailable.");
         var combat = room.CombatState;
+        CardSelectContext? selectionContext = decision.Context as CardSelectContext;
 
         JsonArray actions = new JsonArray();
         for (int i = 0; i < decision.Actions.Count; i++)
@@ -37,17 +38,21 @@ internal static class ShadowDecisionSnapshot
             Creature? target = action.Target.IsNone ? null : action.Target.Creature;
             CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
             string fingerprint = Fingerprint(action, ctx);
-            string? sourceId = card?.Id.Entry;
-            if (sourceId == null && action.Source.Kind == RefKind.PotionSlot &&
-                action.Source.Index >= 0 && action.Source.Index < player.PotionSlots.Count)
-            {
-                sourceId = player.PotionSlots[action.Source.Index]?.Id.Entry;
-            }
+            var potion = action.Source.Kind == RefKind.PotionSlot &&
+                action.Source.Index >= 0 && action.Source.Index < player.PotionSlots.Count
+                ? player.PotionSlots[action.Source.Index]
+                : null;
+            string? sourceId = card?.Id.Entry ?? potion?.Id.Entry;
+            string? targetType = card?.TargetType.ToString() ?? potion?.TargetType.ToString();
             JsonObject item = new JsonObject
             {
                 ["index"] = i,
                 ["fingerprint"] = fingerprint,
                 ["verb"] = action.Verb.ToString(),
+                ["decision_kind"] = decision.Kind.ToString(),
+                ["selection_kind"] = selectionContext?.Kind.ToString(),
+                ["selection_prompt"] = string.IsNullOrWhiteSpace(selectionContext?.PromptKey) ? null : selectionContext.PromptKey,
+                ["selection_pile"] = selectionContext?.Pile?.ToString(),
                 ["source_kind"] = action.Source.Kind.ToString(),
                 ["source_index"] = action.Source.Index,
                 ["source_id"] = sourceId,
@@ -55,8 +60,13 @@ internal static class ShadowDecisionSnapshot
                 ["card_upgrade"] = card?.CurrentUpgradeLevel,
                 ["card_cost"] = card?.EnergyCost.Canonical,
                 ["card_costs_x"] = card?.EnergyCost.CostsX,
+                ["potion_id"] = potion?.Id.Entry,
                 ["target_id"] = target?.CombatId,
                 ["target_model_id"] = target?.ModelId.Entry,
+                ["target_name"] = target?.Name,
+                ["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally",
+                ["target_is_self"] = target != null && ReferenceEquals(target, player.Creature),
+                ["target_type"] = targetType,
                 ["target_hp"] = target?.CurrentHp,
                 ["target_block"] = target?.Block,
             };
@@ -73,6 +83,7 @@ internal static class ShadowDecisionSnapshot
                 {
                     ["id"] = power.Id.Entry,
                     ["amount"] = power.Amount,
+                    ["type"] = power.TypeForCurrentAmount.ToString(),
                     ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
                 });
             }
@@ -89,6 +100,32 @@ internal static class ShadowDecisionSnapshot
             });
         }
 
+        JsonArray allies = new JsonArray();
+        foreach (Creature ally in combat.Allies.Where(ally => !ReferenceEquals(ally, player.Creature)))
+        {
+            JsonArray powers = new JsonArray();
+            foreach (PowerModel power in ally.Powers)
+            {
+                powers.Add(new JsonObject
+                {
+                    ["id"] = power.Id.Entry,
+                    ["amount"] = power.Amount,
+                    ["type"] = power.TypeForCurrentAmount.ToString(),
+                    ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
+                });
+            }
+            allies.Add(new JsonObject
+            {
+                ["model_id"] = ally.ModelId.Entry,
+                ["name"] = ally.Name,
+                ["current_hp"] = ally.CurrentHp,
+                ["max_hp"] = ally.MaxHp,
+                ["block"] = ally.Block,
+                ["is_player"] = ally.IsPlayer,
+                ["powers"] = powers
+            });
+        }
+
         JsonArray hand = Cards(pcs.Hand.Cards);
         JsonArray draw = Cards(pcs.DrawPile.Cards);
         JsonArray discard = Cards(pcs.DiscardPile.Cards);
@@ -101,6 +138,7 @@ internal static class ShadowDecisionSnapshot
             {
                 ["id"] = power.Id.Entry,
                 ["amount"] = power.Amount,
+                ["type"] = power.TypeForCurrentAmount.ToString(),
                 ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
             });
         }
@@ -138,6 +176,7 @@ internal static class ShadowDecisionSnapshot
                 ["powers"] = playerPowers
             },
             ["enemies"] = enemies,
+            ["allies"] = allies,
             ["piles"] = new JsonObject
             {
                 ["hand"] = hand,

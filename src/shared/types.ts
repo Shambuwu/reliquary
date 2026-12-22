@@ -597,6 +597,34 @@ export interface SpireNetRuntimeState {
   error: string | null
 }
 
+export type Sts2CombatAdvisorStepKind =
+  | 'play-card' | 'use-potion' | 'discard-potion' | 'discard-card' | 'remove-card'
+  | 'upgrade-card' | 'transform-card' | 'enchant-card' | 'select-card'
+  | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
+
+/** One actual SpireNet legal action, including its target or card-selection context. */
+export interface Sts2CombatAdvisorStep {
+  kind: Sts2CombatAdvisorStepKind
+  label: string
+  verb: string
+  decisionKind: string
+  selectionKind: string | null
+  selectionPrompt: string | null
+  selectionPile: string | null
+  sourceKind: string
+  sourceIndex: number
+  sourceId: string | null
+  cardId: string | null
+  cardUpgrade: number | null
+  potionId: string | null
+  targetId: number | null
+  targetModelId: string | null
+  targetName: string | null
+  targetSide: 'ally' | 'enemy' | null
+  targetIsSelf: boolean
+  targetType: string | null
+}
+
 export interface Sts2HeadlessAdvisorState {
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
@@ -614,7 +642,7 @@ export interface Sts2HeadlessAdvisorState {
     cardId: string | null
     targetId: number | null
     score: number
-    sequence: string[]
+    sequence: Sts2CombatAdvisorStep[]
   } | null
   alternatives: Array<{
     label: string
@@ -622,9 +650,13 @@ export interface Sts2HeadlessAdvisorState {
     cardId: string | null
     targetId: number | null
     score: number
-    sequence: string[]
+    sequence: Sts2CombatAdvisorStep[]
   }>
   searchNodes: number
+  /** Legal first actions with a successfully evaluated successor. */
+  rootActionsEvaluated: number
+  /** Total legal first actions offered by SpireNet at this decision. */
+  rootActionsTotal: number
   searchDepth: number
   searchBudgetMs: number
   searchElapsedMs: number

@@ -516,3 +516,12 @@ Scry memory-access failures explicitly classified as transient are now logged as
 
 
 The limited rule-based fallback remains available only in the stub/demo mode. Live combat no longer presents that estimate as a substitute sequence when SpireNet is preparing, rejected, or has no engine-backed recommendation. In those states the card area stays empty and the engine's exact replay or state-match detail remains visible.
+
+
+## Complete legal actions, status-effect ranking and explicit targets (0.10.52)
+
+SpireNet's combat handler builds legal plays by iterating the live hand and asking the game's own card legality methods. The same decision list includes targeted card plays, usable potions, potion discards, end-turn actions and card-selection prompts. The engine executes those actions using the pinned Slay the Spire 2 assemblies; Reliquary does not maintain a separate whitelist of cards for this search path.
+
+The recommendation evaluator previously valued immediate damage, survival, block and retained potions, but did not value the resulting power/debuff stacks. This could undervalue zero-cost utility cards such as Neutralize even though they were legal and fully simulated. The search now scores effective enemy debuffs (including Weak), player/ally buffs and debuffs, and uses a much smaller potion-retention tie-breaker. It also evaluates every legal first action before spending its remaining bounded budget on deeper branches.
+
+Recommendation steps are structured records rather than parsed text labels. Each step retains its action kind, selected card or potion, target name and side, self-target information, and card-selection context (for example, hand discard, deck removal, transform, upgrade or enchant). The overlay renders those as PLAY / USE POTION / DISCARD / REMOVE / UPGRADE / TRANSFORM / ENCHANT steps and shows explicit ENEMY, ALLY, SELF or area targets. Potion artwork is not inferred from card artwork; potion steps use their actual potion identity.

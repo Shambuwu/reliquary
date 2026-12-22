@@ -1,7 +1,7 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 import { planCombat } from './combatPlanner'
@@ -208,6 +208,8 @@ export function CombatAdvisor({
               cardData={cardData}
               searchNodes={headlessState.searchNodes}
               searchDepth={headlessState.searchDepth}
+              rootActionsEvaluated={headlessState.rootActionsEvaluated}
+              rootActionsTotal={headlessState.rootActionsTotal}
               confidence={headlessState.confidence}
             />
           ) : isStub && plan && plan.actions.length > 0 ? (
@@ -281,124 +283,121 @@ type SequenceAlternative = Sts2HeadlessAdvisorState['alternatives'][number]
 
 interface SequenceStepView {
   key: string
-  label: string
-  cardId: string | null
+  action: Sts2CombatAdvisorStep
   name: string
   upgrade: number
-  target: string | null
   info: Sts2CardData[string] | undefined
   art: string | null
+  tag: string
+  target: string | null
+  selection: string | null
 }
 
-function sequenceStepView(
-  label: string,
-  index: number,
-  group: string,
-  cardData: Sts2CardData | null
-): SequenceStepView {
-  const [actionLabel, targetLabel] = label.split(' → ', 2)
-  const match = /^([A-Za-z0-9_]+?)(?:\+(\d+))?$/.exec(actionLabel.trim())
-  const candidateId = match ? match[1]!.toUpperCase() : null
-  const cardId = candidateId && (cardData?.[candidateId] || candidateId.includes('_'))
-    ? candidateId
-    : null
-  const upgrade = cardId && match?.[2] ? Number(match[2]) : 0
-  const info = cardId ? cardData?.[cardId] : undefined
-  const name = info?.name ?? (cardId ? cardId.replace(/_/g, ' ') : actionLabel)
+function humanizeId(id: string | null | undefined): string {
+  return (id ?? '').replace(/[_-]+/g, ' ').toLowerCase().replace(/\b\w/g, value => value.toUpperCase()).trim()
+}
+function actionTag(step: Sts2CombatAdvisorStep): string {
+  switch (step.kind) {
+    case 'play-card': return 'PLAY'
+    case 'use-potion': return 'USE POTION'
+    case 'discard-potion': return 'DISCARD POTION'
+    case 'discard-card': return 'DISCARD'
+    case 'remove-card': return 'REMOVE'
+    case 'upgrade-card': return 'UPGRADE'
+    case 'transform-card': return 'TRANSFORM'
+    case 'enchant-card': return 'ENCHANT'
+    case 'select-card': return 'SELECT'
+    case 'skip-selection': return 'SKIP'
+    case 'cancel-selection': return 'CANCEL'
+    case 'end-turn': return 'END TURN'
+    case 'undo-end-turn': return 'UNDO'
+    default: return humanizeId(step.verb)
+  }
+}
+function targetLabel(step: Sts2CombatAdvisorStep): string | null {
+  if (step.targetIsSelf || step.targetType === 'Self') return 'SELF'
+  if (step.targetName) {
+    const side = step.targetSide === 'ally' ? 'ALLY' : step.targetSide === 'enemy' ? 'ENEMY' : 'TARGET'
+    return side + ' · ' + step.targetName
+  }
+  switch (step.targetType) {
+    case 'AnyEnemy': return 'CHOOSE ENEMY'
+    case 'AllEnemies': return 'ALL ENEMIES'
+    case 'RandomEnemy': return 'RANDOM ENEMY'
+    case 'AnyAlly': return 'CHOOSE ALLY'
+    case 'AllAllies': return 'ALL ALLIES'
+    case 'AnyPlayer': return 'CHOOSE PLAYER'
+    case 'Osty': return 'OSTY'
+    case 'TargetedNoCreature': return 'CHOOSE TARGET'
+    default: return null
+  }
+}
+function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: string,cardData: Sts2CardData | null): SequenceStepView {
+  const info = action.cardId ? cardData?.[action.cardId] : undefined
+  const name = info?.name ?? (action.cardId ? humanizeId(action.cardId)
+    : action.potionId ? humanizeId(action.potionId) : action.label)
   return {
-    key: group + ':' + index + ':' + label,
-    label,
-    cardId,
-    name,
-    upgrade,
-    target: targetLabel ?? null,
-    info,
-    art: cardId ? getCardArtUrl(info?.color ?? 'colorless', cardId) : null
+    key: group + ':' + index + ':' + action.verb + ':' + (action.cardId ?? action.potionId ?? action.sourceIndex),
+    action, name, upgrade: action.cardUpgrade ?? 0, info,
+    art: action.cardId ? getCardArtUrl(info?.color ?? 'colorless', action.cardId) : null,
+    tag: actionTag(action), target: targetLabel(action),
+    selection: action.selectionKind
+      ? humanizeId(action.selectionKind) + (action.selectionPile ? ' · ' + humanizeId(action.selectionPile) : '')
+      : null
   }
 }
 
-/** Visual, hoverable SpireNet card order. No action sequence is left as prose. */
+/** Visual SpireNet action order, including targets, potions and card-selection choices. */
 function RecommendedSequence({
-  recommendation,
-  alternatives,
-  cardData,
-  searchNodes,
-  searchDepth,
-  confidence
+  recommendation, alternatives, cardData, searchNodes, searchDepth,
+  rootActionsEvaluated, rootActionsTotal, confidence
 }: {
   recommendation: Recommendation
   alternatives: SequenceAlternative[]
   cardData: Sts2CardData | null
   searchNodes: number
   searchDepth: number
+  rootActionsEvaluated: number
+  rootActionsTotal: number
   confidence: 'approximate' | 'uncertain' | null
 }): JSX.Element {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const mainSteps = recommendation.sequence.map((label, index) =>
-    sequenceStepView(label, index, 'recommended', cardData)
-  )
-  const alternativeSteps = alternatives.slice(0, 2).map((alternative, altIndex) => ({
+  const mainSteps = recommendation.sequence.map((action,index) => sequenceStepView(action,index,'recommended',cardData))
+  const alternativeSteps = alternatives.slice(0,2).map((alternative,altIndex) => ({
     alternative,
-    steps: alternative.sequence.map((label, index) =>
-      sequenceStepView(label, index, 'alternative-' + altIndex, cardData)
-    )
+    steps: alternative.sequence.map((action,index) => sequenceStepView(action,index,'alternative-'+altIndex,cardData))
   }))
-  const allSteps = [...mainSteps, ...alternativeSteps.flatMap(item => item.steps)]
+  const allSteps = [...mainSteps,...alternativeSteps.flatMap(item => item.steps)]
   const active = allSteps.find(step => step.key === hoveredKey) ?? null
-
+  const renderStep = (step: SequenceStepView,index: number,compact = false): JSX.Element => (
+    <SequenceTile
+      key={step.key} type="button" $active={hoveredKey === step.key}
+      $art={step.art} $compact={compact}
+      aria-label={'Step '+(index+1)+': '+step.action.label+(step.target?', '+step.target:'')}
+      title={step.action.label+(step.target?' · '+step.target:'')}
+      onMouseEnter={() => setHoveredKey(step.key)}
+      onFocus={() => setHoveredKey(step.key)}
+    >
+      <SequenceNumber>{String(index+1).padStart(2,'0')}</SequenceNumber>
+      <SequenceActionTag>{step.tag}</SequenceActionTag>
+      {!step.art && step.action.potionId ? <SequenceActionMark>POTION</SequenceActionMark> : null}
+      <SequenceTileName>{step.name}{step.upgrade?'+'+step.upgrade:''}</SequenceTileName>
+      {step.target ? <SequenceTarget>{step.target}</SequenceTarget> : null}
+    </SequenceTile>
+  )
   return (
-    <RecommendedPanel aria-label="SpireNet recommended card sequence">
-      <RecommendedHeader>
-        <span>RECOMMENDED PLAY ORDER</span>
-        <RecommendedConfidence>{confidence ?? 'UNCERTAIN'}</RecommendedConfidence>
-      </RecommendedHeader>
-      {mainSteps.length > 0 ? (
-        <SequenceStrip aria-label="Recommended sequence">
-          {mainSteps.map((step, index) => (
-            <SequenceTile
-              key={step.key}
-              type="button"
-              $active={hoveredKey === step.key}
-              $art={step.art}
-              aria-label={`Step ${index + 1}: ${step.name}`}
-              title={`${index + 1}. ${step.name}${step.upgrade ? ' +' + step.upgrade : ''}${step.target ? ' · Target: ' + step.target : ''}`}
-              onMouseEnter={() => setHoveredKey(step.key)}
-              onFocus={() => setHoveredKey(step.key)}
-            >
-              <SequenceNumber>{String(index + 1).padStart(2, '0')}</SequenceNumber>
-              {!step.cardId ? <SequenceActionMark>{step.label}</SequenceActionMark> : null}
-              <SequenceTileName>{step.name}{step.upgrade ? '+' + step.upgrade : ''}</SequenceTileName>
-              {step.target ? <SequenceTarget>{step.target.replace(/_/g, ' ')}</SequenceTarget> : null}
-            </SequenceTile>
-          ))}
-        </SequenceStrip>
-      ) : (
-        <SequenceEmpty>No card actions were included in this recommendation.</SequenceEmpty>
-      )}
-      {alternativeSteps.length > 0 ? (
+    <RecommendedPanel aria-label="SpireNet recommended action sequence">
+      <RecommendedHeader><span>RECOMMENDED ACTION ORDER</span><RecommendedConfidence>{confidence ?? 'UNCERTAIN'}</RecommendedConfidence></RecommendedHeader>
+      {mainSteps.length ? <SequenceStrip aria-label="Recommended action sequence">{mainSteps.map((step,index)=>renderStep(step,index))}</SequenceStrip>
+        : <SequenceEmpty>No actionable steps were returned by the engine search.</SequenceEmpty>}
+      {alternativeSteps.length ? (
         <AlternativeSection>
           <AlternativeLabel>ALTERNATIVE LINES</AlternativeLabel>
-          {alternativeSteps.map(({ alternative, steps }, altIndex) => (
+          {alternativeSteps.map(({alternative,steps},altIndex)=>(
             <AlternativeRow key={altIndex}>
-              <AlternativeRank>{String(altIndex + 1).padStart(2, '0')}</AlternativeRank>
-              <SequenceStrip $compact aria-label={`Alternative sequence ${altIndex + 1}`}>
-                {steps.map((step, index) => (
-                  <SequenceTile
-                    key={step.key}
-                    type="button"
-                    $compact
-                    $active={hoveredKey === step.key}
-                    $art={step.art}
-                    aria-label={`Alternative ${altIndex + 1}, step ${index + 1}: ${step.name}`}
-                    title={`${step.name}${step.upgrade ? ' +' + step.upgrade : ''}${step.target ? ' · Target: ' + step.target : ''}`}
-                    onMouseEnter={() => setHoveredKey(step.key)}
-                    onFocus={() => setHoveredKey(step.key)}
-                  >
-                    <SequenceNumber>{String(index + 1).padStart(2, '0')}</SequenceNumber>
-                    {!step.cardId ? <SequenceActionMark>{step.label}</SequenceActionMark> : null}
-                    <SequenceTileName>{step.name}{step.upgrade ? '+' + step.upgrade : ''}</SequenceTileName>
-                  </SequenceTile>
-                ))}
+              <AlternativeRank>{String(altIndex+1).padStart(2,'0')}</AlternativeRank>
+              <SequenceStrip $compact aria-label={'Alternative sequence '+(altIndex+1)}>
+                {steps.map((step,index)=>renderStep(step,index,true))}
               </SequenceStrip>
               <AlternativeScore>{Math.round(alternative.score).toString()}</AlternativeScore>
             </AlternativeRow>
@@ -407,30 +406,24 @@ function RecommendedSequence({
       ) : null}
       {active ? (
         <SequencePreview>
-          {active.art ? <SequencePreviewArt $art={active.art} /> : null}
+          {active.art ? <SequencePreviewArt $art={active.art}/> : null}
           <SequencePreviewText>
-            <SequencePreviewName>{active.name}{active.upgrade ? '+' + active.upgrade : ''}</SequencePreviewName>
+            <SequencePreviewName>{active.name}{active.upgrade?'+'+active.upgrade:''}</SequencePreviewName>
+            <SequencePreviewMeta>{active.tag} · {active.action.label}</SequencePreviewMeta>
+            {active.target ? <SequencePreviewMeta>Target: {active.target}</SequencePreviewMeta> : null}
+            {active.selection ? <SequencePreviewMeta>Choice: {active.selection}</SequencePreviewMeta> : null}
+            {active.action.selectionPrompt ? <SequencePreviewMeta>Prompt: {humanizeId(active.action.selectionPrompt.split('/').pop())}</SequencePreviewMeta> : null}
             <SequencePreviewMeta>
-              {[active.info?.type, active.info?.rarity, active.info?.cost != null ? active.info.cost + ' energy' : null]
-                .filter(Boolean).join(' · ') || (active.cardId ? 'Card details' : active.label)}
+              {active.info?.type && active.info?.rarity
+                ? active.info.type+' · '+active.info.rarity+(active.info.cost!=null?' · '+active.info.cost+' energy':'')
+                : active.action.targetType?'Target type: '+humanizeId(active.action.targetType):active.action.decisionKind}
             </SequencePreviewMeta>
-            {active.target ? <SequencePreviewMeta>Target: {active.target.replace(/_/g, ' ')}</SequencePreviewMeta> : null}
-            {active.info?.description ? (
-              <SequenceDescription>{active.info.description.replace(/\[\/?[a-z]+\]/gi, '')}</SequenceDescription>
-            ) : (
-              <SequencePreviewMeta>
-                {active.cardId ? 'Rules text is not available in the current card catalog.' : 'Engine action.'}
-              </SequencePreviewMeta>
-            )}
-            {active.info?.upgradeDescription ? (
-              <SequencePreviewMeta>Upgrade: {active.info.upgradeDescription.replace(/\[\/?[a-z]+\]/gi, '')}</SequencePreviewMeta>
-            ) : null}
+            {active.info?.description ? <SequenceDescription>{active.info.description.replace(/\[\/?[a-z]+\]/gi,'')}</SequenceDescription> : null}
+            {active.info?.upgradeDescription ? <SequencePreviewMeta>Upgrade: {active.info.upgradeDescription.replace(/\[\/?[a-z]+\]/gi,'')}</SequencePreviewMeta> : null}
           </SequencePreviewText>
         </SequencePreview>
-      ) : (
-        <SequenceHoverHint>Hover or focus a card to preview its rules and target.</SequenceHoverHint>
-      )}
-      <SequenceFooter>Score {Math.round(recommendation.score)} · {searchNodes} branches · depth {searchDepth}</SequenceFooter>
+      ) : <SequenceHoverHint>Hover or focus a step to inspect its target or card choice.</SequenceHoverHint>}
+      <SequenceFooter>First actions {rootActionsEvaluated}/{rootActionsTotal} scored · {searchNodes} branches · depth {searchDepth}</SequenceFooter>
     </RecommendedPanel>
   )
 }
@@ -765,7 +758,7 @@ const SequenceStrip = styled.div<{ $compact?: boolean }>`
 `
 const SequenceTile = styled.button<{ $active: boolean; $art: string | null; $compact?: boolean }>`
   position: relative; isolation: isolate; flex: 0 0 ${p => p.$compact ? '49px' : '61px'};
-  width: ${p => p.$compact ? '49px' : '61px'}; height: ${p => p.$compact ? '69px' : '86px'};
+  width: ${p => p.$compact ? '49px' : '61px'}; height: ${p => p.$compact ? '78px' : '98px'};
   padding: 0; overflow: hidden; color: #fff2d6; text-align: left; cursor: help;
   border: 1px solid ${p => p.$active ? 'rgba(242,207,135,0.95)' : 'rgba(220,200,166,0.25)'};
   border-left: 2px solid #78cf91; border-radius: 5px; background-color: #211a24;
@@ -788,13 +781,19 @@ const SequenceTileName = styled.span`
   -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 `
 const SequenceTarget = styled.span`
-  position: absolute; left: 3px; right: 3px; bottom: 25px; z-index: 1; overflow: hidden;
-  color: #e7c68b; font-size: 6px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap;
-  text-shadow: 0 1px 3px #000;
+  position: absolute; left: 3px; right: 3px; bottom: 24px; z-index: 1; overflow: hidden;
+  color: #f0d39a; font-size: 6px; font-weight: 900; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 1px 3px #000, 0 1px 4px rgba(0,0,0,0.9);
+`
+const SequenceActionTag = styled.span`
+  position: absolute; top: 3px; right: 3px; z-index: 1; max-width: calc(100% - 25px);
+  padding: 2px 3px; overflow: hidden; color: #f4e3c2; background: rgba(15,12,22,0.82);
+  border: 1px solid rgba(220,192,145,0.38); border-radius: 3px;
+  font-size: 5px; font-weight: 900; letter-spacing: 0.25px; text-overflow: ellipsis; white-space: nowrap;
 `
 const SequenceActionMark = styled.span`
-  position: absolute; inset: 20px 3px auto; z-index: 1; overflow: hidden; color: #e6d3ad;
-  text-align: center; font-size: 7px; font-weight: 900; line-height: 1.25; text-shadow: 0 1px 3px #000;
+  position: absolute; inset: 27px 3px auto; z-index: 1; overflow: hidden; color: #e6d3ad;
+  text-align: center; font-size: 8px; font-weight: 900; line-height: 1.25; text-shadow: 0 1px 3px #000;
 `
 const SequenceEmpty = styled.div`
   padding: 5px 2px; color: #bfb4a6; font-size: 8px;
