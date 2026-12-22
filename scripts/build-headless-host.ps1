@@ -176,26 +176,41 @@ if (-not (Test-Path $bundlePath)) { throw "The game localization bundle was not 
 $bundleHash = (Get-FileHash -Algorithm SHA256 -Path $bundlePath).Hash.ToLowerInvariant()
 $bootstrapsPath = Join-Path $hostRoot "SpireHost.Core\Boot\Bootstraps.cs"
 $bootstraps = Get-Content -Raw -Path $bootstrapsPath
-$acceptedBefore = @'
+if ($expectedVersion -eq "v0.115.0") {
+    $bundleBytes = [IO.File]::ReadAllBytes($bundlePath)
+    $noLfLength = $bundleBytes.Length
+    if ($noLfLength -gt 0 -and $bundleBytes[$noLfLength - 1] -eq 10) { $noLfLength-- }
+    $noLfBytes = New-Object byte[] $noLfLength
+    [Array]::Copy($bundleBytes, $noLfBytes, $noLfLength)
+    $shaProvider = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bundleHashNoLf = [BitConverter]::ToString($shaProvider.ComputeHash($noLfBytes)).Replace("-", "").ToLowerInvariant()
+    } finally { $shaProvider.Dispose() }
+    $bootstraps = Replace-ExactOnce $bootstraps '__BUNDLE_SHA256__' $bundleHash "v0.115.0 localization bundle SHA-256"
+    $bootstraps = Replace-ExactOnce $bootstraps '__BUNDLE_SHA256_NO_LF__' $bundleHashNoLf "v0.115.0 localization bundle SHA-256 without LF"
+} else {
+    $acceptedBefore = @'
 public static readonly IReadOnlyDictionary<string, string> AcceptedBundles = new Dictionary<string, string>
     {
         { "3c157b72e3f2f3a462b0caf854168a65ca165ddb1891ef6d425c39db41c9eae1", "v0.113.0" },
         { "7ed2a457ca4073b5f7b2b8abe497b53da428e63a02b838aefb6230106ccb669e", "v0.113.1" },
     };
 '@
-$acceptedAfter = @"
+    $acceptedAfter = @"
 public static readonly IReadOnlyDictionary<string, string> AcceptedBundles = new Dictionary<string, string>
     {
         { "$bundleHash", "$expectedVersion" },
     };
 "@
-$bootstraps = Replace-ExactOnce $bootstraps $acceptedBefore $acceptedAfter "game localization bundle profile"
+    $bootstraps = Replace-ExactOnce $bootstraps $acceptedBefore $acceptedAfter "game localization bundle profile"
+}
 Set-Content -Path $bootstrapsPath -Value $bootstraps -NoNewline -Encoding utf8
 
 # Publicize the exact game assembly copied to WorkDir, not the upstream v0.113.1 pin.
 $publicize = Join-Path $hostRoot "make-publicized.ps1"
 $publicizeSource = Get-Content -Raw -Path $publicize
-$publicizeSource = Replace-ExactOnce $publicizeSource '62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3' $expectedHash "publicizer assembly pin"
+$publicizerPinnedHash = if ($expectedVersion -eq "v0.115.0") { "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d" } else { "62ecbe91093e1fa862de4329aac865209dcb297804caf0f0520d92d8c0b4a9c3" }
+$publicizeSource = Replace-ExactOnce $publicizeSource $publicizerPinnedHash $expectedHash "publicizer assembly pin"
 Set-Content -Path $publicize -Value $publicizeSource -NoNewline -Encoding utf8
 Write-ProgressLine 69 "Generating the host's public game API references"
 & $publicize
@@ -296,7 +311,7 @@ if (-not (Test-Path $packagedExe) -or
 if ($LASTEXITCODE -ne 0) { throw "Installed SpireNet distribution verification failed." }
 
 $installProfile = [ordered]@{
-    engine = "SpireNet v1.1"
+    engine = $hostEngine
     gameVersion = $expectedVersion
     gameCommit = $expectedCommit
     sts2Sha256 = $actualHash
@@ -317,8 +332,38 @@ $installProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $profilePat
 & $packagedExe --verify-dist --game-dir (Join-Path $hostRoot "game")
 if ($LASTEXITCODE -ne 0) { throw "SpireNet distribution was modified by Reliquary install metadata." }
 
+
+if ($expectedVersion -eq "v0.115.0") {
+    # Install the upstream SpireAdvisor v1.9.0 inference server next to the
+    # already checksum-verified checkpoints. Its server reads the v2.2 host vocab.
+    $advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
+    $advisorRoot = Join-Path $downloadRoot "spire-advisor-v1.9.0"
+    $advisorArchive = Join-Path $downloadRoot "spire-advisor-v1.9.0.zip"
+    if (Test-Path $advisorRoot) { Remove-Item -Recurse -Force $advisorRoot }
+    New-Item -ItemType Directory -Force -Path $advisorRoot | Out-Null
+    $advisorUrl = "https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip"
+    Write-ProgressLine 96 "Installing the pinned SpireAdvisor v1.9.0 pretrained inference server"
+    Invoke-WebRequest -Uri $advisorUrl -OutFile $advisorArchive -UseBasicParsing
+    & tar.exe -xf $advisorArchive -C $advisorRoot
+    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
+    $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
+    if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+    $serverSource = Join-Path $advisorSource.FullName "server"
+    if (-not (Test-Path (Join-Path $serverSource "start_server.ps1")) -or
+        -not (Test-Path (Join-Path $serverSource "advisor_server.py"))) {
+        throw "The pinned SpireAdvisor v1.9.0 inference server files are incomplete."
+    }
+    if (Test-Path $PolicyDir) { Remove-Item -Recurse -Force $PolicyDir }
+    New-Item -ItemType Directory -Force -Path $PolicyDir | Out-Null
+    Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")
+    Copy-Item -Force (Join-Path $advisorSource.FullName "LICENSE") (Join-Path $PolicyDir "LICENSE")
+    if (-not (Test-Path (Join-Path $PolicyDir "server\requirements.txt"))) {
+        throw "The pinned SpireAdvisor Python requirements file was not installed."
+    }
+}
+
 Write-ProgressLine 98 "SpireNet host build and self-checks passed"
-Write-Output "SpireNet: YuuLuo/spirenet v1.1"
+Write-Output ("SpireNet: YuuLuo/spirenet " + $sourceTag)
 Write-Output "Game profile: $expectedVersion/$expectedCommit"
 Write-Output "STS2 SHA-256: $actualHash"
 Write-Output "Host executable: $packagedExe"
