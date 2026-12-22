@@ -35,7 +35,9 @@ export interface SpireAdvisorInference {
   model_character?: string | null
   model_is_dread?: boolean
   frame_character?: string | null
+  frame_is_dread?: boolean | null
   character_mismatch?: boolean
+  mode_mismatch?: boolean
   infer_ms?: number
   encode_ms?: number
   auto_switch_error?: string | null
@@ -46,6 +48,10 @@ interface SpireAdvisorHello {
   server?: string
   reset_flags?: number
   model?: { character?: string | null; ckpt_path?: string }
+  model_character?: string | null
+  model_file?: string
+  model_is_dread?: boolean
+  auto_switch_error?: string | null
   error?: string
 }
 
@@ -191,6 +197,46 @@ export class SpireAdvisorRuntime {
     throw new Error('SpireAdvisor inference server did not become ready: ' + lastError + '. ' + this.outputTail.slice(-2400))
   }
 
+  async selectCharacterModel(character: string): Promise<SpireAdvisorHello> {
+    const requested = character.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const supported = new Set(['IRONCLAD', 'SILENT', 'DEFECT', 'REGENT', 'NECROBINDER', 'FOOL'])
+    if (!supported.has(requested)) {
+      throw new Error('No released SpireNet v2.2 checkpoint is mapped for character "' + character + '".')
+    }
+
+    await this.ensureStarted()
+    const response = await this.exchange({
+      op: 'select_model',
+      model: 'auto',
+      character: requested,
+      game_mode: 'Standard'
+    }) as unknown as SpireAdvisorHello
+
+    const selected = (response.model_character ?? response.model?.character ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+    if (response.ok !== true) {
+      throw new Error('SpireAdvisor could not select the ' + requested + ' checkpoint: ' + String(response.error ?? 'unknown error'))
+    }
+    if (selected !== requested) {
+      throw new Error(
+        'SpireAdvisor did not select the requested ' + requested + ' checkpoint. ' +
+        'Selected: ' + (response.model_file ?? selected ?? 'unknown') + '. ' +
+        String(response.auto_switch_error ?? 'The matching pretrained model may be missing.')
+      )
+    }
+    if (response.model_is_dread === true) {
+      throw new Error('SpireNet v2.2 standard-mode checkpoints cannot advise on Dread runs.')
+    }
+    if (!Number.isInteger(response.reset_flags) || (response.reset_flags as number) <= 0) {
+      throw new Error('The selected ' + requested + ' checkpoint did not provide valid OBS reset flags.')
+    }
+
+    this.helloCache = response
+    return response
+  }
+
   async inferReplay(
     gameId: string,
     history: SpireAdvisorHistoryFrame[],
@@ -249,6 +295,14 @@ export class SpireAdvisorRuntime {
       }
       if (finalResponse.character_mismatch) {
         throw new Error('SpireAdvisor selected a checkpoint for a different character.')
+      }
+      if (finalResponse.mode_mismatch || finalResponse.frame_is_dread === true || finalResponse.model_is_dread === true) {
+        throw new Error('SpireNet v2.2 standard-mode checkpoints cannot advise on Dread combat.')
+      }
+      const selectedCharacter = (finalResponse.model_character ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const observedCharacter = (finalResponse.frame_character ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+      if (selectedCharacter && observedCharacter && selectedCharacter !== observedCharacter) {
+        throw new Error('The selected pretrained checkpoint does not match the character in the current OBS frame.')
       }
       return finalResponse
     } finally {
