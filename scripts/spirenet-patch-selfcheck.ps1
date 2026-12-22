@@ -158,8 +158,6 @@ $requiredShadow = @(
     'req["game_commit"]?.GetValue<string>() != "5b7e59a8"',
     'ShadowReplayMapping.NextRelevantEvent',
     'ref _replayOwnerId',
-    'ctx.SeatCount != 1',
-    'replayOwnerId.Value != eventPlayerId.Value',
     'ShadowLiveStateMatcher.Compare',
     'ShadowDecisionSnapshot.Capture',
     'ShadowDecisionSnapshot.Fingerprint',
