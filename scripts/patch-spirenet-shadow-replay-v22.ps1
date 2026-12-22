@@ -245,6 +245,18 @@ $selfTestAfter = @'
 '@
 $shadow = Replace-ExactOnce $shadow $selfTestBefore $selfTestAfter "shadow self-test constructor compatibility"
 
+$selfTestNonCombatBefore = @'
+                ShadowRolloutDriver ncDriver = new ShadowRolloutDriver(
+                    shadowEnc, ncIn, ncOut, 102, s.actions, s.obsHash, s.kind, s.nActions,
+                    resampleSeed: 1234567UL, forcedAction: 0, mode: "fight",
+'@
+$selfTestNonCombatAfter = @'
+                ShadowRolloutDriver ncDriver = new ShadowRolloutDriver(
+                    shadowEnc, ncIn, ncOut, 102, s.actions, null, null, null, s.obsHash, s.kind, s.nActions,
+                    resampleSeed: 1234567UL, forcedAction: 0, mode: "fight",
+'@
+$shadow = Replace-ExactOnce $shadow $selfTestNonCombatBefore $selfTestNonCombatAfter "non-combat self-test constructor compatibility"
+
 # Capture each exact replay OBS before its recorded action; this is the model's
 # recurrent public-action history, not a synthetic or heuristic feature vector.
 $decideBefore = @'
