@@ -354,8 +354,8 @@ $advisorSource = Get-ChildItem -Path $advisorWork -Directory | Select-Object -Fi
 if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
 $advisorHostSrc = Join-Path $advisorSource.FullName "mod\HostSrc"
 $syncHostSrc = Join-Path $repoRoot "scripts\sync-spireadvisor-hostsrc-v19.ps1"
-& $syncHostSrc -HostRoot $v22HostRoot -AdvisorHostSrc $advisorHostSrc
-if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor v1.9.0 HostSrc synchronization self-check failed." }
+$syncResult = & $syncHostSrc -HostRoot $v22HostRoot -AdvisorHostSrc $advisorHostSrc
+if ($LASTEXITCODE -ne 0 -or ($syncResult -join "`n") -notmatch "SPIREADVISOR_HOSTSRC_SYNCED:37") { throw "SpireAdvisor v1.9.0 HostSrc synchronization self-check failed: $syncResult" }
 
 $v22CompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat-v22.ps1"
 & $v22CompatPatch -HostRoot $v22HostRoot
