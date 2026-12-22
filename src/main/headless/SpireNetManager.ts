@@ -52,6 +52,7 @@ export class SpireNetManager {
   private readonly toolDirectory: string
   private readonly bundledHostDirectory: string
   private readonly modelLibrary: SpireNetModelLibrary
+  private readonly policyDirectory: string
   private config: SpireNetConfig = { gameDir: null }
   private installedProfile: InstalledProfile | null = null
   private buildProcess: ChildProcessByStdio<null, Readable, Readable> | null = null
@@ -84,6 +85,7 @@ export class SpireNetManager {
     this.hostDirectory = join(userData, 'spire-net', 'host')
     this.workDirectory = join(userData, 'spire-net', 'work')
     this.toolDirectory = join(userData, 'spire-net', 'toolchain')
+    this.policyDirectory = join(userData, 'spire-net', 'policy')
     this.bundledHostDirectory = packaged
       ? join(resourcesPath, 'resources', 'SpireNet')
       : join(appPath, 'resources', 'SpireNet')
@@ -109,6 +111,18 @@ export class SpireNetManager {
 
   get dotnetRoot(): string {
     return this.installedProfile?.dotnetRoot ?? join(this.toolDirectory, 'dotnet')
+  }
+
+  get modelDirectory(): string {
+    return join(this.userData, 'spire-net', 'models')
+  }
+
+  get policyServerScript(): string {
+    return join(this.policyDirectory, 'server', 'start_server.ps1')
+  }
+
+  get vocabularyDirectory(): string {
+    return join(this.hostDir, 'vocab')
   }
 
   snapshot(): SpireNetRuntimeState {
@@ -241,7 +255,9 @@ export class SpireNetManager {
       '-ToolDir',
       this.toolDirectory,
       '-SetupRoot',
-      this.setupRoot
+      this.setupRoot,
+      '-PolicyDir',
+      this.policyDirectory
     ]
 
     const child = spawn('powershell.exe', args, {
