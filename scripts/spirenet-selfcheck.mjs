@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.60', 'app version should include the full SpireNet installer smoke test and .NET 9 SDK pin');
+assert.equal(pkg.version, '0.10.61', 'app version should include the full SpireNet installer smoke test and .NET 9 SDK pin');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -229,6 +229,10 @@ assert.ok(builder.includes('$advisorCatalogData.game_version -ne "v0.114.0"'));
 assert.ok(builder.includes('Copy-Item -Force $advisorCatalogSource (Join-Path $hostRoot "vocab\\catalog.json")'));
 assert.ok(builder.includes('Copy-Item -Force $vocabFile (Join-Path $outputVocab "vocab.json")'));
 assert.ok(builder.includes('Copy-Item -Force (Join-Path $hostRoot "vocab\\catalog.json") (Join-Path $outputVocab "catalog.json")'));
+assert.ok(builder.includes('$advisorRemovalRatingsSource = Join-Path $advisorSource.FullName "vocab\\\\removal-ratings.json"'));
+assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $outputVocab "removal-ratings.json")'));
+assert.ok(builder.includes('$outputRemovalRatingsData.vocab_hash -ne $outputVocabData.vocab_hash'));
+assert.ok(builder.includes('checkpoint vocabulary/catalog/removal-ratings bundle is inconsistent'));
 assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
 
 assert.ok(builder.includes('SpireNet v2.2 checkpoint vocabulary/catalog contract changed'));

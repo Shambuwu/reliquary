@@ -324,13 +324,36 @@ if ($expectedVersion -eq "v0.115.0") {
     Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
     Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
 }
+if ($expectedVersion -eq "v0.115.0") {
+    # SpireAdvisor resolves removal ratings independently from vocab/catalog.
+    # The v2.2 checkpoints require the exact v0.114.0 table with vocab hash -2099757099.
+    $advisorRemovalRatingsSource = Join-Path $advisorSource.FullName "vocab\\removal-ratings.json"
+    if (-not (Test-Path $advisorRemovalRatingsSource)) {
+        throw "Pinned SpireAdvisor v1.9.0 removal-ratings.json is missing."
+    }
+    $advisorRemovalRatingsData = Get-Content -Raw -Path $advisorRemovalRatingsSource | ConvertFrom-Json
+    if ($advisorRemovalRatingsData.version -ne 1 -or
+        $advisorRemovalRatingsData.game_version -ne "v0.114.0" -or
+        $advisorRemovalRatingsData.vocab_hash -ne -2099757099) {
+        throw "SpireAdvisor v1.9.0 removal-ratings.json does not match the SpireNet v2.2 checkpoint vocabulary."
+    }
+    Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $outputVocab "removal-ratings.json")
+}
 $outputVocabData = Get-Content -Raw -Path (Join-Path $outputVocab "vocab.json") | ConvertFrom-Json
 $outputCatalogData = Get-Content -Raw -Path (Join-Path $outputVocab "catalog.json") | ConvertFrom-Json
 if ($expectedVersion -eq "v0.115.0") {
+    $outputRemovalRatingsPath = Join-Path $outputVocab "removal-ratings.json"
+    if (-not (Test-Path $outputRemovalRatingsPath)) {
+        throw "The SpireNet v2.2 removal-ratings.json was not copied beside the host executable."
+    }
+    $outputRemovalRatingsData = Get-Content -Raw -Path $outputRemovalRatingsPath | ConvertFrom-Json
     if ($outputVocabData.game_version -ne "v0.114.0" -or
         $outputVocabData.vocab_version -ne 4 -or
-        $outputCatalogData.vocab_hash -ne -2099757099) {
-        throw "The SpireNet v2.2 checkpoint vocabulary/catalog were not preserved beside the host executable."
+        $outputCatalogData.vocab_hash -ne -2099757099 -or
+        $outputRemovalRatingsData.version -ne 1 -or
+        $outputRemovalRatingsData.game_version -ne "v0.114.0" -or
+        $outputRemovalRatingsData.vocab_hash -ne $outputVocabData.vocab_hash) {
+        throw "The SpireNet v2.2 checkpoint vocabulary/catalog/removal-ratings bundle is inconsistent."
     }
 } elseif ($outputVocabData.sts2_sha256 -ne $actualHash -or
     $outputVocabData.game_version -ne $expectedVersion) {
