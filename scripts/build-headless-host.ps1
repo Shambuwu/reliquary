@@ -249,6 +249,40 @@ $catalog = Join-Path $vocabExport "catalog.json"
 if (-not (Test-Path $catalog)) { throw "SpireHost did not export catalog.json." }
 
 if ($expectedVersion -eq "v0.115.0") {
+    # The v2.2 source repository intentionally omits catalog.json. The matching
+    # v0.114.0 catalog is published with SpireAdvisor v1.9.0, pinned to this commit.
+    # Load it before host self-tests, and never substitute the v0.115.0 diagnostic export.
+    $advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
+    $advisorRoot = Join-Path $downloadRoot "spire-advisor-v1.9.0"
+    $advisorArchive = Join-Path $downloadRoot "spire-advisor-v1.9.0.zip"
+    if (Test-Path $advisorRoot) { Remove-Item -Recurse -Force $advisorRoot }
+    New-Item -ItemType Directory -Force -Path $advisorRoot | Out-Null
+    $advisorUrl = "https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip"
+    Write-ProgressLine 88 "Retrieving the checkpoint-matched SpireNet v2.2 catalog"
+    Invoke-WebRequest -Uri $advisorUrl -OutFile $advisorArchive -UseBasicParsing
+    & tar.exe -xf $advisorArchive -C $advisorRoot
+    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
+    $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
+    if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+    $advisorVocabSource = Join-Path $advisorSource.FullName "vocab\vocab.json"
+    $advisorCatalogSource = Join-Path $advisorSource.FullName "vocab\catalog.json"
+    if (-not (Test-Path $advisorVocabSource) -or -not (Test-Path $advisorCatalogSource)) {
+        throw "The pinned SpireAdvisor v1.9.0 checkpoint vocabulary/catalog files are incomplete."
+    }
+    $advisorVocabData = Get-Content -Raw -Path $advisorVocabSource | ConvertFrom-Json
+    $advisorCatalogData = Get-Content -Raw -Path $advisorCatalogSource | ConvertFrom-Json
+    if ($advisorVocabData.game_version -ne "v0.114.0" -or
+        $advisorVocabData.vocab_version -ne 4 -or
+        $advisorVocabData.sts2_sha256 -ne "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d" -or
+        $advisorCatalogData.game_version -ne "v0.114.0" -or
+        $advisorCatalogData.vocab_version -ne 4 -or
+        $advisorCatalogData.vocab_hash -ne -2099757099) {
+        throw "SpireAdvisor v1.9.0 does not contain the exact SpireNet v2.2 checkpoint vocabulary/catalog contract."
+    }
+    Copy-Item -Force $advisorCatalogSource (Join-Path $hostRoot "vocab\catalog.json")
+}
+
+if ($expectedVersion -eq "v0.115.0") {
     $policyVocabData = Get-Content -Raw -Path $vocabFile | ConvertFrom-Json
     $policyCatalogData = Get-Content -Raw -Path (Join-Path $hostRoot "vocab\catalog.json") | ConvertFrom-Json
     if ($policyVocabData.game_version -ne "v0.114.0" -or
@@ -357,20 +391,8 @@ if ($LASTEXITCODE -ne 0) { throw "SpireNet distribution was modified by Reliquar
 
 
 if ($expectedVersion -eq "v0.115.0") {
-    # Install the upstream SpireAdvisor v1.9.0 inference server next to the
-    # already checksum-verified checkpoints. Its server reads the v2.2 host vocab.
-    $advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"
-    $advisorRoot = Join-Path $downloadRoot "spire-advisor-v1.9.0"
-    $advisorArchive = Join-Path $downloadRoot "spire-advisor-v1.9.0.zip"
-    if (Test-Path $advisorRoot) { Remove-Item -Recurse -Force $advisorRoot }
-    New-Item -ItemType Directory -Force -Path $advisorRoot | Out-Null
-    $advisorUrl = "https://github.com/YuuLuo/spire-advisor/archive/" + $advisorCommit + ".zip"
-    Write-ProgressLine 96 "Installing the pinned SpireAdvisor v1.9.0 pretrained inference server"
-    Invoke-WebRequest -Uri $advisorUrl -OutFile $advisorArchive -UseBasicParsing
-    & tar.exe -xf $advisorArchive -C $advisorRoot
-    if ($LASTEXITCODE -ne 0) { throw "SpireAdvisor source archive extraction failed." }
-    $advisorSource = Get-ChildItem -Path $advisorRoot -Directory | Select-Object -First 1
-    if (-not $advisorSource) { throw "SpireAdvisor archive did not contain its pinned source directory." }
+    # Reuse the already downloaded, commit-pinned source used for its catalog.
+    # The sidecar and catalog therefore cannot silently drift between versions.
     $serverSource = Join-Path $advisorSource.FullName "server"
     if (-not (Test-Path (Join-Path $serverSource "start_server.ps1")) -or
         -not (Test-Path (Join-Path $serverSource "advisor_server.py"))) {
