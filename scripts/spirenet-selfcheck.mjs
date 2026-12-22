@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.58', 'app version should include the verified SpireAdvisor v1.9.0 HostSrc integration');
+assert.equal(pkg.version, '0.10.59', 'app version should include the full SpireNet installer smoke test and .NET 9 SDK pin');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -38,6 +38,7 @@ const shadowReplayV22 = await read('scripts/patch-spirenet-shadow-replay-v22.ps1
 const patchSelfcheck = await read('scripts/spirenet-patch-selfcheck.ps1');
 const advisorHostSync = await read('scripts/sync-spireadvisor-hostsrc-v19.ps1');
 const installBootstrapSmoke = await read('scripts/spirenet-install-bootstrap-smoke.ps1');
+const installFullSmoke = await read('scripts/spirenet-install-full-smoke.ps1');
 const buildWorkflow = await read('.github/workflows/build.yml');
 assert.ok(v115CompatV22.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
 assert.ok(v115CompatV22.includes('ExpectedBundleSha256 = "__BUNDLE_SHA256__"'));
@@ -184,6 +185,16 @@ assert.ok(buildWorkflow.includes('dotnet-version: 9.0.x'));
 assert.ok(buildWorkflow.includes('actions/setup-python@v5'));
 assert.ok(buildWorkflow.includes('python-version: 3.14.11'));
 assert.ok(buildWorkflow.includes('SpireNet Windows setup bootstrap smoke test'));
+assert.ok(bootstrap.includes("version = '9.0.100'"));
+assert.ok(bootstrap.includes("rollForward = 'latestFeature'"));
+assert.ok(installFullSmoke.includes('STS2_BETA_ARCHIVE_URL'));
+assert.ok(installFullSmoke.includes('STS2_BETA_ARCHIVE_SHA256'));
+assert.ok(installFullSmoke.includes('SpireHost.exe'));
+assert.ok(installFullSmoke.includes('obs-selftest.json'));
+assert.ok(installFullSmoke.includes('start_server.ps1'));
+assert.ok(buildWorkflow.includes('SpireNet full beta installation smoke test'));
+assert.ok(buildWorkflow.includes('secrets.STS2_BETA_ARCHIVE_URL'));
+assert.ok(buildWorkflow.includes('secrets.STS2_BETA_ARCHIVE_SHA256'));
 
 assert.ok(builder.includes('Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")'));
 assert.ok(builder.includes('Write-ProgressLine 45'));
