@@ -9,7 +9,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ToolDir,
     [Parameter(Mandatory = $true)]
-    [string]$SetupRoot
+    [string]$SetupRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$PolicyDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -103,6 +105,7 @@ $builderArgs = @{
     GameDir = $GameDir
     OutputDir = $OutputDir
     WorkDir = $WorkDir
+    PolicyDir = $PolicyDir
     PythonExe = $pythonExe
     DotnetExe = $dotnetExe
 }
