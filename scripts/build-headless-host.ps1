@@ -296,6 +296,10 @@ if ($expectedVersion -eq "v0.115.0") {
         $advisorCatalogData.vocab_hash -ne -2099757099) {
         throw "SpireAdvisor v1.9.0 does not contain the exact SpireNet v2.2 checkpoint vocabulary/catalog contract."
     }
+    # The upstream SpireNet v2.2 host archive may carry a vocab file for a
+    # different export. Explicitly replace BOTH files with the checkpoint-pinned
+    # SpireAdvisor pair before validating or packaging the host.
+    Copy-Item -Force $advisorVocabSource $vocabFile
     Copy-Item -Force $advisorCatalogSource (Join-Path $hostRoot "vocab\catalog.json")
 }
 
