@@ -45,6 +45,15 @@ if (!readerSource.includes('const enemyNodes = room.getEnemyNCreatures()') ||
   throw new Error('Scry enemy reader must match ordered creature models to live NCreature intent nodes.');
 }
 
+if (!readerSource.includes('modelId = entity.Monster!.Id.Entry') ||
+    readerSource.includes('modelId = entity.ModelId.Entry')) {
+  throw new Error('Enemy identity must be read from Creature.Monster.Id.Entry, not the computed Creature.ModelId getter.');
+}
+if (!readerSource.includes('Creature.Monster.Id.Entry is unreadable:') ||
+    !readerSource.includes('reportEnemyIdentityDiagnostic(identityKey, null)')) {
+  throw new Error('Enemy identity failures must have deduplicated diagnostics and clear after recovery.');
+}
+
 const playerModelStart = modelSource.indexOf('export class Player extends ScryObject');
 const playerModelEnd = modelSource.indexOf('export class MoveState', playerModelStart);
 const playerModelSource = playerModelStart >= 0 && playerModelEnd > playerModelStart

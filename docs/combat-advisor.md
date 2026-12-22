@@ -490,6 +490,10 @@ Power-list completeness is determined by the list version, exact count, and each
 The reader logs the exact player/enemy power slot and failed member when identity, amount, list access, or list stability fails, so a future real power-list problem has an actionable diagnostic.
 
 
+## v0.115 enemy identity correction
+
+Enemy identity must come from `Creature.Monster.Id.Entry`, not `Creature.ModelId.Entry`. In the v0.115 game model, `Creature.ModelId` is a computed getter that returns `Monster.Id` for enemies (or the character ID for players). The native Scry memory reader reads fields and auto-property backing members; it does not execute that computed getter. The reader now follows the stored `Monster` reference and reads the inherited `AbstractModel.Id` value directly. Failures are reported once per enemy instance and cleared when identity becomes readable.
+
 ## v0.115 reader and diagnostics follow-up
 
 The Scry power reader now reads PowerModel's `_amount` and `_skipNextDurationTick` backing fields because inherited getters are not reliably exposed on concrete subclasses such as RavenousPower. MonsterModel.NextMove falls back to its generated auto-property backing field when inherited property lookup fails. Power identity, amount, and complete-list checks remain strict.

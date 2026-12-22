@@ -27,6 +27,19 @@ function readErrorMessage(error: unknown): string {
 }
 
 const lastCombatPowerDiagnostics = new Map<string, string>()
+const lastEnemyIdentityDiagnostics = new Map<string, string>()
+
+function reportEnemyIdentityDiagnostic(key: string, message: string | null): void {
+  const previous = lastEnemyIdentityDiagnostics.get(key) ?? null
+  if (previous === message) return
+  if (message === null) {
+    lastEnemyIdentityDiagnostics.delete(key)
+    if (previous !== null) console.info('[reader] ' + key + ' identity read recovered')
+    return
+  }
+  lastEnemyIdentityDiagnostics.set(key, message)
+  console.warn('[reader] ' + message)
+}
 
 function reportCombatPowerDiagnostic(label: string, message: string | null): void {
   const previous = lastCombatPowerDiagnostics.get(label) ?? null
@@ -1251,10 +1264,18 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     if (currentHp !== null && currentHp <= 0) continue
     let name = 'Enemy ' + (index + 1)
     let modelId: string | null = null
+    const identityKey = 'Enemy ' + index + '@' + instanceAddress
     try {
-      modelId = entity.ModelId.Entry
-    } catch {
-      // New game versions may change the model id field.
+      // Creature.ModelId is a computed getter in the game. The native Scry
+      // member reader cannot invoke that getter. For enemies, the actual
+      // model identity is MonsterModel.Id (an AbstractModel auto-property).
+      modelId = entity.Monster!.Id.Entry
+      reportEnemyIdentityDiagnostic(identityKey, null)
+    } catch (error) {
+      reportEnemyIdentityDiagnostic(
+        identityKey,
+        'Enemy ' + index + ' Creature.Monster.Id.Entry is unreadable: ' + readErrorMessage(error)
+      )
     }
     try {
       name = entity.Name || modelId || name
