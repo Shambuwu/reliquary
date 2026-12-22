@@ -328,6 +328,7 @@ $v22SourceHost = Join-Path $v22SourceRoot.FullName "host"
 foreach ($relative in @(
     "SpireHost\SpireHost.csproj",
     "SpireHost.Driver\HostSession.cs",
+    "SpireHost.Driver\HookCache.Previews.cs",
     "SpireHost.Search\ShadowServe.cs",
     "SpireHost.Obs\Encoding\ObsEncoder.Combat.cs",
     "SpireHost.Core\Boot\VeteranProfile.cs",
@@ -343,6 +344,11 @@ Copy-Item -Recurse -Force $v22SourceHost $v22HostRoot
 $v22CompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat-v22.ps1"
 & $v22CompatPatch -HostRoot $v22HostRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet v2.2 STS2 v0.115.0 compatibility patch failed." }
+
+$v22DamagePreviews = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\HookCache.Previews.cs")
+if (-not $v22DamagePreviews.Contains('CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);')) {
+    throw "SpireNet v2.2 damage preview does not pass the v0.115.0 timing argument."
+}
 
 $v22Assembly = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Core\Boot\GameAssemblies.cs")
 if (-not $v22Assembly.Contains('PinnedSts2Sha256 = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"') -or
