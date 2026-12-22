@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.57', 'app version should include the SpireAdvisor v1.9.0 beta host parity fixes');
+assert.equal(pkg.version, '0.10.58', 'app version should include the verified SpireAdvisor v1.9.0 HostSrc integration');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -22,6 +22,7 @@ const requiredResources = [
   ['SpireNetSetup/scripts/patch-spirenet-v111-compat.ps1', 'scripts/patch-spirenet-v111-compat.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-v115-compat.ps1', 'scripts/patch-spirenet-v115-compat.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-v115-compat-v22.ps1', 'scripts/patch-spirenet-v115-compat-v22.ps1'],
+  ['SpireNetSetup/scripts/sync-spireadvisor-hostsrc-v19.ps1', 'scripts/sync-spireadvisor-hostsrc-v19.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-shadow-replay.ps1', 'scripts/patch-spirenet-shadow-replay.ps1'],
   ['SpireNetSetup/scripts/patch-spirenet-shadow-replay-v22.ps1', 'scripts/patch-spirenet-shadow-replay-v22.ps1'],
   ['SpireNetSetup/headless/spirenet-patches', 'headless/spirenet-patches']
@@ -35,6 +36,7 @@ const v115Compat = await read('scripts/patch-spirenet-v115-compat.ps1');
 const v115CompatV22 = await read('scripts/patch-spirenet-v115-compat-v22.ps1');
 const shadowReplayV22 = await read('scripts/patch-spirenet-shadow-replay-v22.ps1');
 const patchSelfcheck = await read('scripts/spirenet-patch-selfcheck.ps1');
+const advisorHostSync = await read('scripts/sync-spireadvisor-hostsrc-v19.ps1');
 assert.ok(v115CompatV22.includes('395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0'));
 assert.ok(v115CompatV22.includes('ExpectedBundleSha256 = "__BUNDLE_SHA256__"'));
 assert.ok(v115CompatV22.includes('GetProgressRunCount(p)'));
@@ -165,6 +167,13 @@ assert.ok(builder.includes('$archiveUrl = "https://github.com/YuuLuo/spirenet/ar
 assert.ok(builder.includes('$gameCompatPatchName = "patch-spirenet-v115-compat-v22.ps1"'));
 assert.ok(builder.includes('$shadowReplayPatchName = "patch-spirenet-shadow-replay-v22.ps1"'));
 assert.ok(builder.includes('$advisorCommit = "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"'));
+assert.ok(builder.includes('$advisorHostSrc = Join-Path $advisorSource.FullName "mod\\HostSrc"'));
+assert.ok(builder.includes('& $syncHostSrc -HostRoot $hostRoot -AdvisorHostSrc $advisorHostSrc'));
+assert.ok(builder.includes('Reuse the already downloaded, commit-pinned source used for HostSrc synchronization'));
+assert.ok(advisorHostSync.includes('SOURCES.sha256'));
+assert.ok(advisorHostSync.includes('Get-NormalizedSha256'));
+assert.ok(advisorHostSync.includes('SpireAdvisor HostSrc integrity check failed'));
+assert.ok(advisorHostSync.includes('SPIREADVISOR_HOSTSRC_SYNCED:'));
 assert.ok(builder.includes('Copy-Item -Recurse -Force $serverSource (Join-Path $PolicyDir "server")'));
 assert.ok(builder.includes('Write-ProgressLine 45'));
 assert.ok(bootstrap.includes('Write-ProgressLine 3'));
