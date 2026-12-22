@@ -260,8 +260,8 @@ $foolCalc = Replace-ExactOnce $foolCalc 'dmg0 == 39' 'dmg0 == 42' "v0.115.0 Twin
 $foolCalc = Replace-ExactOnce $foolCalc 'TWIN_SHOT with Thumbscrew (13*3): expected FOE.DMG_REACHABLE=39' 'TWIN_SHOT with Thumbscrew (14*3): expected FOE.DMG_REACHABLE=42' "v0.115.0 Twin Shot Thumbscrew assertion"
 Set-Content -Path $foolCalcPath -Value $foolCalc -NoNewline -Encoding utf8
 
-# v0.115.0 does not expose ConductorsBaton's old private usage flag.
-# Keep this optional public input conservative rather than compiling against it.
+# v0.115.0 no longer exposes the v0.114.0 ConductorsBaton state member at compile time.
+# Resolve its boolean triggered/used/activated state reflectively and fail closed if ambiguous.
 $publicV2Path = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs"
 $publicV2 = Get-Content -Raw -Path $publicV2Path
 $publicV2 = Replace-ExactOnce $publicV2 'using System.Collections.Generic;' ('using System.Collections.Generic;' + $newline + 'using System.Reflection;') "v0.115.0 relic-state reflection namespace"
@@ -273,8 +273,9 @@ $batonHelpers = @'
         string[] preferred =
         {
             "_triggeredThisTurn", "_triggeredThisCombat", "_usedThisTurn", "_usedThisCombat",
-            "_wasUsedThisTurn", "_wasUsedThisCombat", "TriggeredThisTurn", "TriggeredThisCombat",
-            "UsedThisTurn", "UsedThisCombat", "WasUsedThisTurn", "WasUsedThisCombat", "IsTriggered", "IsArmed", "Armed"
+            "_wasUsedThisTurn", "_wasUsedThisCombat", "_activatedThisTurn", "_activatedThisCombat",
+            "TriggeredThisTurn", "TriggeredThisCombat", "UsedThisTurn", "UsedThisCombat",
+            "WasUsedThisTurn", "WasUsedThisCombat", "ActivatedThisTurn", "ActivatedThisCombat", "IsTriggered"
         };
         for (Type? current = relic.GetType(); current != null; current = current.BaseType)
         {
@@ -319,7 +320,7 @@ $batonHelpers = @'
     private static bool IsBatonStateName(string name) =>
         name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0 ||
         name.IndexOf("used", StringComparison.OrdinalIgnoreCase) >= 0 ||
-        name.IndexOf("armed", StringComparison.OrdinalIgnoreCase) >= 0;
+        name.IndexOf("activat", StringComparison.OrdinalIgnoreCase) >= 0;
 
     private static int BatonStateRank(string name)
     {
@@ -340,10 +341,19 @@ $batonHelpers = @'
     {
         MemberInfo member = FindConductorsBatonStateMember(relic);
         if (member is FieldInfo field) { field.SetValue(relic, value); return; }
-        if (member is PropertyInfo property && property.GetSetMethod(true) is MethodInfo setter)
+        if (member is PropertyInfo property)
         {
-            setter.Invoke(relic, new object[] { value });
-            return;
+            if (property.GetSetMethod(true) is MethodInfo setter)
+            {
+                setter.Invoke(relic, new object[] { value });
+                return;
+            }
+            string backingName = "<" + property.Name + ">k__BackingField";
+            for (Type? current = relic.GetType(); current != null; current = current.BaseType)
+            {
+                FieldInfo? backing = current.GetField(backingName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (backing?.FieldType == typeof(bool)) { backing.SetValue(relic, value); return; }
+            }
         }
         throw new MissingMemberException("ConductorsBaton trigger state is readable but not writable for the public-input fixture: " + member.Name);
     }
