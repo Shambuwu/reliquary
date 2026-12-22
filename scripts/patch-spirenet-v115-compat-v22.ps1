@@ -245,7 +245,7 @@ Set-Content -Path $replayPath -Value $replay -NoNewline -Encoding utf8
 
 # The v2.2 source bundle is pinned to v0.114.0. At build time bind the host
 # to the user's exact v0.115.0 English localization extracted from their PCK.
-$bootstrapsPath = Join-Path $HostRoot "SpireHost.Core\\Boot\\Bootstraps.cs"
+$bootstrapsPath = Join-Path $HostRoot "SpireHost.Core\Boot\Bootstraps.cs"
 $bootstraps = Get-Content -Raw -Path $bootstrapsPath
 $bootstraps = Replace-ExactOnce $bootstraps 'ExpectedBundleSha256 = "930ad636b677c4088f68aa3490191884b474cc43877fa27d872951e9524fd6eb";' 'ExpectedBundleSha256 = "__BUNDLE_SHA256__";' "v0.115.0 English bundle hash"
 $bootstraps = Replace-ExactOnce $bootstraps 'ExpectedBundleSha256NoTrailingLf = "dae3f5c34f045ef580fe2ae7731383d3eae8831fa8363829cca35f47e63373b2";' 'ExpectedBundleSha256NoTrailingLf = "__BUNDLE_SHA256_NO_LF__";' "v0.115.0 English bundle hash without LF"
