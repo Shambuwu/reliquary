@@ -291,6 +291,10 @@ Set-Content -Path $publicV2Path -Value $publicV2 -NoNewline -Encoding utf8
 $publicTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs"
 $publicTest = Get-Content -Raw -Path $publicTestPath
 $publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' ('                        ConductorsBaton baton = ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First();' + $newline + '                        baton._triggeredCompletions.Add(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(ctx.LocalPlayer, null).Resets);') "v0.115.0 ConductorsBaton public-input fixture"
+# Preserve the actual scenario abort reason if this combat never reaches an
+# observation callback. This is diagnostic only; it does not weaken the test.
+$publicTest = Replace-ExactOnce $publicTest '                ScenarioRunner.Run(session, "relics-6-combat", async ctx =>' '                EpisodeResult relicRun = ScenarioRunner.Run(session, "relics-6-combat", async ctx =>' "v0.115.0 relic scenario result capture"
+$publicTest = Replace-ExactOnce $publicTest '                Check(done, "relics-6-combat did not capture");' '                Check(done && relicRun.Abort == null, $"relics-6-combat did not capture; abort={relicRun.Abort?.Message}");' "v0.115.0 relic scenario abort diagnostics"
 
 Set-Content -Path $publicTestPath -Value $publicTest -NoNewline -Encoding utf8
 
