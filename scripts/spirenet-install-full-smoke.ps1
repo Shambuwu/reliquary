@@ -98,10 +98,12 @@ if ($profile.gameVersion -ne "v0.115.0" -or $profile.gameCommit -ne "5b7e59a8") 
     throw "Installed Reliquary profile does not identify the expected STS2 beta build."
 }
 $runtimeCatalog = Get-Content -Raw -LiteralPath (Join-Path $outputDir "vocab\catalog.json") | ConvertFrom-Json
-$runtimeRemovalRatings = Get-Content -Raw -LiteralPath (Join-Path $outputDir "vocab\removal-ratings.json") | ConvertFrom-Json
+$policyCatalog = Get-Content -Raw -LiteralPath (Join-Path $policyDir "vocab\catalog.json") | ConvertFrom-Json
+$policyRemovalRatings = Get-Content -Raw -LiteralPath (Join-Path $policyDir "vocab\removal-ratings.json") | ConvertFrom-Json
 if ($runtimeCatalog.vocab_hash -ne -2099757099 -or
-    $runtimeRemovalRatings.vocab_hash -ne $runtimeCatalog.vocab_hash) {
-    throw "Installed runtime removal-ratings sidecar does not match the catalog passed to SpireAdvisor."
+    $policyCatalog.vocab_hash -ne $runtimeCatalog.vocab_hash -or
+    $policyRemovalRatings.vocab_hash -ne $policyCatalog.vocab_hash) {
+    throw "Installed SpireAdvisor policy vocabulary/removal-ratings sidecar does not match the host catalog."
 }
 $obs = Get-Content -Raw -LiteralPath (Join-Path $workDir "spirenet-v2.2\host\out\obs-selftest.json") | ConvertFrom-Json
 $failed = @($obs.cases | Where-Object { -not $_.Ok })
