@@ -300,7 +300,10 @@ if ($expectedVersion -eq "v0.115.0") {
 # build copied the upstream files; only the legacy v1.1 profile replaces them.
 $outputVocab = Join-Path (Split-Path -Parent $exe) "vocab"
 New-Item -ItemType Directory -Force -Path $outputVocab | Out-Null
-if ($expectedVersion -ne "v0.115.0") {
+if ($expectedVersion -eq "v0.115.0") {
+    Copy-Item -Force $vocabFile (Join-Path $outputVocab "vocab.json")
+    Copy-Item -Force (Join-Path $hostRoot "vocab\\catalog.json") (Join-Path $outputVocab "catalog.json")
+} else {
     Copy-Item -Force $exportedVocab (Join-Path $outputVocab "vocab.json")
     Copy-Item -Force $catalog (Join-Path $outputVocab "catalog.json")
 }
