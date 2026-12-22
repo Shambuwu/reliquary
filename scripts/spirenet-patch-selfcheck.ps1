@@ -345,6 +345,25 @@ $v22CompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat-v22.ps
 & $v22CompatPatch -HostRoot $v22HostRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet v2.2 STS2 v0.115.0 compatibility patch failed." }
 
+$v22Calc = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.Calc.cs")
+foreach ($needle in @(
+    'CreatureCmd.GetDamageResultsPreview(_run, _cs, target, num, ValueProp.Move, player.Creature, shivCard, DamagePreviewTiming.Immediate);',
+    'CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card, DamagePreviewTiming.Immediate);'
+)) {
+    if (-not $v22Calc.Contains($needle)) { throw "SpireNet v2.2 OBS calculations are missing timing compatibility: $needle" }
+}
+if ($v22Calc.Contains('MelodyCmd.PlayedChoThisTurn') -or $v22Calc.Contains('MelodyCmd.PlayedKiThisTurn')) {
+    throw "SpireNet v2.2 OBS calculations still use removed v0.115.0 MelodyCmd fields."
+}
+$v22Public = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs")
+if ($v22Public.Contains('ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn')) {
+    throw "SpireNet v2.2 OBS public inputs still use the removed ConductorsBaton state field."
+}
+$v22PublicTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs")
+if ($v22PublicTests.Contains('OfType<ConductorsBaton>().First()._triggeredThisTurn')) {
+    throw "SpireNet v2.2 OBS tests still use the removed ConductorsBaton state field."
+}
+
 $v22DamagePreviews = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\HookCache.Previews.cs")
 if (-not $v22DamagePreviews.Contains('CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);')) {
     throw "SpireNet v2.2 damage preview does not pass the v0.115.0 timing argument."
