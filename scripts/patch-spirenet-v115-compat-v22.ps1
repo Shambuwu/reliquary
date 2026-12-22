@@ -14,6 +14,11 @@ function Replace-ExactOnce {
     $Before = $Before.Replace($crlf, $newline)
     $After = $After.Replace($crlf, $newline)
     $count = ([regex]::Matches($Source, [regex]::Escape($Before))).Count
+    if ($count -eq 0) {
+        $alreadyApplied = ([regex]::Matches($Source, [regex]::Escape($After))).Count
+        if ($alreadyApplied -eq 1) { return $Source }
+        throw ($Label + ": expected one upstream match or one already-applied result, found before=" + $count + ", after=" + $alreadyApplied + ".")
+    }
     if ($count -ne 1) { throw ($Label + ": expected one upstream match, found " + $count + ".") }
     return $Source.Replace($Before, $After)
 }
