@@ -17,6 +17,11 @@ function tone(state: SpireNetRuntimeState | null): 'ok' | 'warn' | 'bad' | 'idle
   return 'idle'
 }
 
+function formatMiB(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MiB'
+}
+
+
 export function SpireNet(): JSX.Element {
   const advisor = useIpc('sts2.headlessAdvisor')
   const [runtime, setRuntime] = useState<SpireNetRuntimeState | null>(null)
@@ -41,6 +46,10 @@ export function SpireNet(): JSX.Element {
     runtime.hostAvailable === true &&
     runtime.hostGameVersion === runtime.gameVersion &&
     runtime.hostGameCommit === runtime.gameCommit
+  const models = runtime?.modelLibrary
+  const modelsBusy = models?.status === 'downloading'
+  const modelsCompatible = runtime?.gameVersion === 'v0.115.0' && runtime.gameCommit === '5b7e59a8'
+  const allModelsReady = models?.status === 'ready'
 
   const install = async (): Promise<void> => {
     const next = await window.spectra?.spireNetInstall()
@@ -48,6 +57,11 @@ export function SpireNet(): JSX.Element {
   }
   const chooseGame = async (): Promise<void> => {
     const next = await window.spectra?.spireNetChooseGameDirectory()
+    if (next) setRuntime(next)
+  }
+
+  const downloadModels = async (): Promise<void> => {
+    const next = await window.spectra?.spireNetDownloadModels()
     if (next) setRuntime(next)
   }
 
@@ -147,6 +161,78 @@ export function SpireNet(): JSX.Element {
         {!supported && runtime?.status !== 'checking' ? (
           <Hint>Select the folder containing <code>release_info.json</code>. Only the public and public-beta builds listed below can be prepared right now.</Hint>
         ) : null}
+      </Section>
+
+      <Section>
+        <SectionHead>
+          <SectionTitle>Policy model library</SectionTitle>
+          <SectionNote>Six Standard-mode character checkpoints · SpireNet {models?.release ?? 'v2.2'}</SectionNote>
+        </SectionHead>
+        <Card>
+          <Row>
+            <RowMain>
+              <RowLabel>All six character models</RowLabel>
+              <RowDesc>
+                Download once and keep the verified checkpoints on this PC. Reliquary stores them in
+                its user-data folder and can reuse them across game sessions.
+              </RowDesc>
+            </RowMain>
+            <RowAside>
+              <Pip $tone={allModelsReady ? 'ok' : modelsBusy ? 'warn' : models?.status === 'error' ? 'bad' : 'idle'}>
+                {allModelsReady ? 'All installed' : modelsBusy ? 'Downloading' : models?.status === 'partial' ? 'Partially installed' : models?.status === 'error' ? 'Needs repair' : 'Not installed'}
+              </Pip>
+            </RowAside>
+          </Row>
+          <Row>
+            <RowMain><RowLabel>Storage</RowLabel><RowDesc>{models?.directory ?? 'User-data model folder'}</RowDesc></RowMain>
+            <RowAside><Value>{models ? formatMiB(models.installedBytes) + ' / ' + formatMiB(models.totalBytes) : '496 MiB'}</Value></RowAside>
+          </Row>
+          {modelsBusy ? (
+            <Progress>
+              <div className="top">
+                <strong>Downloading model checkpoints</strong>
+                <strong className="percent">{models?.progressPercent ?? 0}%</strong>
+              </div>
+              <div className="step">
+                {formatMiB(models?.downloadedBytes ?? 0)} of {formatMiB(models?.totalBytes ?? 0)} received and verified
+              </div>
+              <div className="bar" role="progressbar" aria-label="SpireNet model download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={models?.progressPercent ?? 0}>
+                <span style={{ width: (models?.progressPercent ?? 0) + '%' }} />
+              </div>
+            </Progress>
+          ) : null}
+          <Panel>
+            {(models?.files ?? []).map((model) => (
+              <Row key={model.filename}>
+                <RowMain>
+                  <RowLabel>{model.character}</RowLabel>
+                  <RowDesc>{model.filename} · {formatMiB(model.sizeBytes)}</RowDesc>
+                </RowMain>
+                <RowAside>
+                  <Pip $tone={model.status === 'ready' ? 'ok' : model.status === 'downloading' ? 'warn' : model.status === 'error' ? 'bad' : 'idle'}>
+                    {model.status === 'ready' ? 'Verified' : model.status === 'downloading' ? formatMiB(model.downloadedBytes) : model.status === 'error' ? 'Repair' : 'Missing'}
+                  </Pip>
+                </RowAside>
+              </Row>
+            ))}
+          </Panel>
+          {models?.error ? <ErrorPanel><strong>Model download needs attention</strong><Mono className="err">{models.error}</Mono></ErrorPanel> : null}
+          <Actions>
+            <Button $primary disabled={!modelsCompatible || modelsBusy || allModelsReady || busy} onClick={() => void downloadModels()} aria-busy={modelsBusy}>
+              {modelsBusy ? <Spinner /> : null}
+              {modelsBusy ? 'Downloading models…' : models?.status === 'partial' || models?.status === 'error' ? 'Download missing models' : 'Download all models'}
+            </Button>
+          </Actions>
+          {!modelsCompatible ? (
+            <Hint>
+              The published v2.2 checkpoints are validated with Slay the Spire 2 v0.115.0. Model downloads are disabled for other game builds until a matching checkpoint set is available.
+            </Hint>
+          ) : (
+            <Hint>
+              These are the six Standard-mode checkpoints. They total about 496 MiB on disk; downloading them does not load all six into memory.
+            </Hint>
+          )}
+        </Card>
       </Section>
 
       <Section>
