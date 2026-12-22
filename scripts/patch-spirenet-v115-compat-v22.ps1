@@ -204,6 +204,33 @@ if ($profile.Contains('cs.TotalWins') -or $profile.Contains('cs.TotalLosses') -o
 }
 Set-Content -Path $profilePath -Value $profile -NoNewline -Encoding utf8
 
+# v0.115.0 OBS calculation source also calls GetDamageResultsPreview directly.
+# These two calls must use Immediate timing, just like the driver preview hook.
+$calcPath = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.Calc.cs"
+$calc = Get-Content -Raw -Path $calcPath
+$calc = Replace-ExactOnce $calc 'CreatureCmd.GetDamageResultsPreview(_run, _cs, target, num, ValueProp.Move, player.Creature, shivCard);' 'CreatureCmd.GetDamageResultsPreview(_run, _cs, target, num, ValueProp.Move, player.Creature, shivCard, DamagePreviewTiming.Immediate);' "v0.115.0 exact Shiv damage preview timing"
+$calc = Replace-ExactOnce $calc 'CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card);' 'CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card, DamagePreviewTiming.Immediate);' "v0.115.0 exact card damage preview timing"
+Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
+
+# MelodyCmd no longer exposes per-tag Played*ThisTurn helpers in v0.115.0.
+# The packed melody bits above already contain the Fool's Cho/Ki state.
+# Other characters have no Fool melody state, so the legacy fallback is false.
+$calc = Get-Content -Raw -Path $calcPath
+$calc = Replace-ExactOnce $calc '(MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player))' 'false' "v0.115.0 removed MelodyCmd per-tag helpers"
+Set-Content -Path $calcPath -Value $calc -NoNewline -Encoding utf8
+
+# v0.115.0 does not expose ConductorsBaton's old private usage flag.
+# Keep this optional public input conservative rather than compiling against it.
+$publicV2Path = Join-Path $HostRoot "SpireHost.Obs\Encoding\ObsEncoder.PublicV2.cs"
+$publicV2 = Get-Content -Raw -Path $publicV2Path
+$publicV2 = Replace-ExactOnce $publicV2 'ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,' 'ConductorsBaton cb => false,' "v0.115.0 ConductorsBaton relic usage flag"
+Set-Content -Path $publicV2Path -Value $publicV2 -NoNewline -Encoding utf8
+
+$publicTestPath = Join-Path $HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs"
+$publicTest = Get-Content -Raw -Path $publicTestPath
+$publicTest = Replace-ExactOnce $publicTest '                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;' '                        // ConductorsBaton usage state is not exposed by the v0.115.0 public test fixture.' "v0.115.0 ConductorsBaton public-input test"
+Set-Content -Path $publicTestPath -Value $publicTest -NoNewline -Encoding utf8
+
 # v0.115.0 added DamagePreviewTiming to CreatureCmd.GetDamageResultsPreview.
 # Card dynamic-variable previews represent damage applied immediately by the card.
 $previewPath = Join-Path $HostRoot "SpireHost.Driver\\HookCache.Previews.cs"
