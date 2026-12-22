@@ -234,11 +234,11 @@ assert.ok(builder.includes('Copy-Item -Force $vocabFile (Join-Path $outputVocab 
 assert.ok(builder.includes('Copy-Item -Force (Join-Path $hostRoot "vocab\\catalog.json") (Join-Path $outputVocab "catalog.json")'));
 assert.ok(builder.includes('$advisorRemovalRatingsSource = Join-Path $advisorSource.FullName "vocab\\\\removal-ratings.json"'));
 assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $outputVocab "removal-ratings.json")'));
-assert.ok(builder.includes('$outputRemovalRatingsData.vocab_hash -ne $outputVocabData.vocab_hash'));
+assert.ok(builder.includes('$outputRemovalRatingsData.vocab_hash -ne $outputCatalogData.vocab_hash'));
 assert.ok(builder.includes('checkpoint vocabulary/catalog/removal-ratings bundle is inconsistent'));
 assert.ok(builder.includes('# Reuse the already downloaded, commit-pinned source used for its catalog.'));
-assert.ok(builder.includes('$serverVocab = Join-Path $PolicyDir "server\\\\vocab"'));
-assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $serverVocab "removal-ratings.json")'));
+assert.ok(builder.includes('$policyVocab = Join-Path $PolicyDir "vocab"'));
+assert.ok(builder.includes('Copy-Item -Force $advisorRemovalRatingsSource (Join-Path $policyVocab "removal-ratings.json")'));
 assert.ok(builder.includes('$serverRemovalRatings.vocab_hash -ne -2099757099'));
 assert.ok(builder.includes('The SpireAdvisor server removal-ratings sidecar does not match'));
 
