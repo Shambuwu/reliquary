@@ -41,7 +41,7 @@ foreach ($line in $manifestEntries) {
     }
     if ([string]::IsNullOrWhiteSpace($relative) -or
         [IO.Path]::IsPathRooted($relative) -or
-        $relative.Split([char[]]@('/', '\\')) -contains '..') {
+        $relative.Split([char[]]@('/', [char]92)) -contains '..') {
         throw "Unsafe path in SpireAdvisor HostSrc manifest: $relative"
     }
     if ($seen.ContainsKey($relative)) {
