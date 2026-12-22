@@ -82,6 +82,8 @@ $required = @(
     (Join-Path $outputDir "SpireHost.exe"),
     (Join-Path $outputDir "dist.json"),
     (Join-Path $outputDir "vocab\vocab.json"),
+    (Join-Path $outputDir "vocab\catalog.json"),
+    (Join-Path $outputDir "vocab\removal-ratings.json"),
     (Join-Path $tempRoot "reliquary-profile.json"),
     (Join-Path $policyDir "server\start_server.ps1"),
     (Join-Path $policyDir "server\advisor_server.py"),
@@ -94,6 +96,12 @@ foreach ($path in $required) {
 $profile = Get-Content -Raw -LiteralPath (Join-Path $tempRoot "reliquary-profile.json") | ConvertFrom-Json
 if ($profile.gameVersion -ne "v0.115.0" -or $profile.gameCommit -ne "5b7e59a8") {
     throw "Installed Reliquary profile does not identify the expected STS2 beta build."
+}
+$runtimeCatalog = Get-Content -Raw -LiteralPath (Join-Path $outputDir "vocab\catalog.json") | ConvertFrom-Json
+$runtimeRemovalRatings = Get-Content -Raw -LiteralPath (Join-Path $outputDir "vocab\removal-ratings.json") | ConvertFrom-Json
+if ($runtimeCatalog.vocab_hash -ne -2099757099 -or
+    $runtimeRemovalRatings.vocab_hash -ne $runtimeCatalog.vocab_hash) {
+    throw "Installed runtime removal-ratings sidecar does not match the catalog passed to SpireAdvisor."
 }
 $obs = Get-Content -Raw -LiteralPath (Join-Path $workDir "spirenet-v2.2\host\out\obs-selftest.json") | ConvertFrom-Json
 $failed = @($obs.cases | Where-Object { -not $_.Ok })

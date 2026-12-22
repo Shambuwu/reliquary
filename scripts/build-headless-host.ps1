@@ -405,6 +405,26 @@ if ($LASTEXITCODE -ne 0) { throw "SpireHost distribution verification failed." }
 if (Test-Path $OutputDir) { Remove-Item -Recurse -Force $OutputDir }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 Copy-Item -Recurse -Force (Join-Path $dist.FullName "*") $OutputDir
+# SpireAdvisorRuntime passes OutputDir\vocab as --vocab-dir. The server-side
+# PolicyDir\vocab copy above is not the directory used by inference. Ensure
+# the sidecar is present in the exact installed runtime directory after dist
+# staging, then validate it against the catalog shipped beside SpireHost.exe.
+if ($expectedVersion -eq "v0.115.0") {
+    $runtimeVocab = Join-Path $OutputDir "vocab"
+    $runtimeCatalogPath = Join-Path $runtimeVocab "catalog.json"
+    $runtimeRemovalRatingsPath = Join-Path $runtimeVocab "removal-ratings.json"
+    if (-not (Test-Path -LiteralPath $runtimeCatalogPath) -or
+        -not (Test-Path -LiteralPath (Join-Path $runtimeVocab "vocab.json"))) {
+        throw "The installed SpireAdvisor runtime vocabulary directory is incomplete."
+    }
+    Copy-Item -Force $advisorRemovalRatingsSource $runtimeRemovalRatingsPath
+    $runtimeCatalogData = Get-Content -Raw -Path $runtimeCatalogPath | ConvertFrom-Json
+    $runtimeRemovalRatingsData = Get-Content -Raw -Path $runtimeRemovalRatingsPath | ConvertFrom-Json
+    if ($runtimeCatalogData.vocab_hash -ne -2099757099 -or
+        $runtimeRemovalRatingsData.vocab_hash -ne $runtimeCatalogData.vocab_hash) {
+        throw "The installed SpireAdvisor runtime removal-ratings sidecar does not match its catalog."
+    }
+}
 $packagedExe = Join-Path $OutputDir "SpireHost.exe"
 if (-not (Test-Path $packagedExe) -or
     -not (Test-Path (Join-Path $OutputDir "vocab\vocab.json")) -or
