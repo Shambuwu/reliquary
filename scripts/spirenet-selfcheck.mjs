@@ -38,7 +38,7 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
-const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
+const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
   read('src/shared/types.ts'),
@@ -46,6 +46,7 @@ const [main, preload, shared, titleBar, app, page, manager, hostClient, builder,
   read('src/renderer/src/App.tsx'),
   read('src/renderer/src/dashboard/SpireNet.tsx'),
   read('src/main/headless/SpireNetManager.ts'),
+  read('src/main/headless/SpireNetModelLibrary.ts'),
   read('src/main/headless/SpireNetHostClient.ts'),
   read('scripts/build-headless-host.ps1'),
   read('scripts/setup-spirenet.ps1'),
@@ -64,6 +65,29 @@ assert.ok(page.includes('Installation and connection'));
 assert.ok(page.includes('Combat verification'));
 assert.ok(page.includes('Choose game folder'));
 assert.ok(page.includes('Install SpireNet'));
+assert.ok(page.includes('Policy model library'));
+assert.ok(page.includes('Download all models'));
+assert.ok(page.includes('modelsCompatible'));
+assert.ok(shared.includes('interface SpireNetModelLibraryState'));
+assert.ok(shared.includes('SpireNetDownloadModels'));
+assert.ok(shared.includes('spireNetDownloadModels(): Promise<SpireNetRuntimeState>'));
+assert.ok(main.includes('IPC.SpireNetDownloadModels'));
+assert.ok(preload.includes('IPC.SpireNetDownloadModels'));
+assert.ok(manager.includes('new SpireNetModelLibrary('));
+assert.ok(manager.includes('this.modelLibrary.downloadAll()'));
+assert.ok(modelLibrary.includes("const RELEASE = 'v2.2'"));
+assert.ok(modelLibrary.includes('SHA-256'));
+assert.ok(modelLibrary.includes('createWriteStream(temporary'));
+assert.ok(modelLibrary.includes('rename(temporary, destination)'));
+assert.ok(modelLibrary.includes('Math.floor((downloadedBytes / TOTAL_BYTES) * 100)'));
+for (const filename of [
+  'DEFECT-s48d12-h15-v104813-ema.pt',
+  'FOOL-s44fr4-h15-v255133-ema.pt',
+  'IRONCLAD-s49r4-h18-v97070-ema.pt',
+  'NECROBINDER-s50r4-h12-v107696-ema.pt',
+  'REGENT-s58r4-h15-v64618-ema.pt',
+  'SILENT-s59r4-h18-v244774-ema.pt'
+]) assert.ok(modelLibrary.includes(filename), 'model library must include ' + filename);
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
 assert.ok(combatAdvisor.includes('rootActionsEvaluated'));
 assert.ok(combatAdvisor.includes('targetSide'));
