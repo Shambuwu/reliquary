@@ -170,11 +170,12 @@ export class PlayerCombatState extends ScryObject {
 
 /** Live combat power instance. The id and stack amount are observations only. */
 export class CombatPowerModel extends AbstractModel {
+  /** PowerModel getters are inherited and not surfaced on concrete Scry subclasses. */
   get Amount(): number {
-    return this.number('Amount') as number
+    return this.number('_amount') as number
   }
   get SkipNextDurationTick(): boolean {
-    return this.boolean('SkipNextDurationTick') as boolean
+    return this.boolean('_skipNextDurationTick') as boolean
   }
 }
 
@@ -266,7 +267,12 @@ export class MoveState extends ScryObject {
 
 export class MonsterModel extends AbstractModel {
   get NextMove(): MoveState {
-    return new MoveState(this.object('NextMove'))
+    try {
+      return new MoveState(this.object('NextMove'))
+    } catch {
+      // NextMove is declared on MonsterModel; read its generated backing field if inherited lookup fails.
+      return new MoveState(this.object('<NextMove>k__BackingField'))
+    }
   }
 }
 
@@ -1460,11 +1466,18 @@ export class ReleaseInfoManager extends ScryObject {
 export function findLocalPlayer(context: GodotContext, run: NRun): Player | null {
   const state = run._state
   if (!state) return null
+  const players = state._players
   const localNetId = LocalContext.NetId(context)
-  for (const player of state._players) {
-    if (player && player.NetId === localNetId) return player
+  let onlyPlayer: Player | null = null
+  let playerCount = 0
+  for (const player of players) {
+    if (!player) continue
+    onlyPlayer = player
+    playerCount++
+    if (localNetId !== null && player.NetId === localNetId) return player
   }
-  return null
+  // The only member in a one-player run is unambiguous. Never guess in multiplayer.
+  return playerCount === 1 ? onlyPlayer : null
 }
 
 /** Everything one walk of `RunState._players` can answer. */
@@ -1508,11 +1521,10 @@ export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null
   if (!state) return null
   const players = state._players
   const localNetId = LocalContext.NetId(context)
-  // A null local NetId (the game is between sessions, or the field moved) means
-  // we cannot tell our seat from anyone else's. Report the count — which is
-  // still true — and claim nothing about who is who, rather than listing the
-  // local player as a stranger.
-  if (localNetId === null) return { count: players.length, local: null, otherCharacterIds: [] }
+  // Missing LocalContext.NetId is recoverable only for a one-player run.
+  if (localNetId === null) {
+    return { count: players.length, local: players.length === 1 ? players.at(0) ?? null : null, otherCharacterIds: [] }
+  }
 
   let local: Player | null = null
   const otherCharacterIds: string[] = []
@@ -1525,6 +1537,7 @@ export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null
     const id = safeRead(() => player.getCharacterId(), null)
     if (id) otherCharacterIds.push(id)
   }
+  if (!local && players.length === 1) local = players.at(0) ?? null
   return { count: players.length, local, otherCharacterIds }
 }
 

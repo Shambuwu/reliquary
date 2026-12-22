@@ -142,5 +142,15 @@ export function runHeadlessStateTests(): void {
   const unknownEnemy = snapshot()
   unknownEnemy.enemies!.enemies[0]!.nextMoveId = null
   const rejectedMove = buildHeadlessLiveState(unknownEnemy)
-  assert(!rejectedMove.ok && rejectedMove.reason.includes('move'), 'Unknown enemy move must be rejected.')
+  assert(!rejectedMove.ok && rejectedMove.reason === 'Enemy 0 is missing move.', 'Unknown enemy move must have a specific diagnostic.')
+
+  const missingIdentity = snapshot()
+  missingIdentity.enemies!.enemies[0]!.modelId = null
+  const rejectedIdentity = buildHeadlessLiveState(missingIdentity)
+  assert(!rejectedIdentity.ok && rejectedIdentity.reason === 'Enemy 0 is missing identity.', 'Missing enemy identity must have a specific diagnostic.')
+
+  const missingHp = snapshot()
+  missingHp.enemies!.enemies[0]!.currentHp = null
+  const rejectedHp = buildHeadlessLiveState(missingHp)
+  assert(!rejectedHp.ok && rejectedHp.reason === 'Enemy 0 is missing current HP.', 'Missing enemy HP must have a specific diagnostic.')
 }

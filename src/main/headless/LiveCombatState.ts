@@ -176,14 +176,14 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
   const enemies: HeadlessLiveState['enemies'] = []
   for (let i = 0; i < combat.enemies.length; i++) {
     const enemy = combat.enemies[i]!
-    if (
-      !enemy.modelId ||
-      !enemy.nextMoveId ||
-      enemy.currentHp === null ||
-      enemy.maxHp === null ||
-      enemy.block === null
-    ) {
-      return { ok: false, reason: 'Enemy ' + i + ' is missing identity, move, HP or Block data.' }
+    const missingEnemyFields: string[] = []
+    if (!enemy.modelId) missingEnemyFields.push('identity')
+    if (!enemy.nextMoveId) missingEnemyFields.push('move')
+    if (enemy.currentHp === null) missingEnemyFields.push('current HP')
+    if (enemy.maxHp === null) missingEnemyFields.push('max HP')
+    if (enemy.block === null) missingEnemyFields.push('Block')
+    if (missingEnemyFields.length > 0) {
+      return { ok: false, reason: 'Enemy ' + i + ' is missing ' + missingEnemyFields.join(', ') + '.' }
     }
     const powers = completePowers(enemy.powers, enemy.powersComplete, 'Enemy ' + i)
     if (!powers.ok) return powers

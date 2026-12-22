@@ -26,6 +26,20 @@ function readErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const lastCombatPowerDiagnostics = new Map<string, string>()
+
+function reportCombatPowerDiagnostic(label: string, message: string | null): void {
+  const previous = lastCombatPowerDiagnostics.get(label) ?? null
+  if (previous === message) return
+  if (message === null) {
+    lastCombatPowerDiagnostics.delete(label)
+    if (previous !== null) console.info(label + ' power list read recovered')
+    return
+  }
+  lastCombatPowerDiagnostics.set(label, message)
+  console.warn(message)
+}
+
 /** Log the first actionable cause, but do not flood the reader log every poll. */
 function reportCombatInventoryDiagnostic(relics: string | null, potions: string | null): void {
   const parts = [relics, potions].filter((value): value is string => value !== null)
@@ -1145,7 +1159,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       const versionBefore = list.version
       const count = list.number('_size')
       if (count === null || !Number.isInteger(count) || count < 0) {
-        console.warn('[reader] ' + label + ' power list has invalid size')
+        reportCombatPowerDiagnostic(label, label + ' power list has invalid size')
         return { powers: null, complete: false }
       }
       const items = list.items
@@ -1154,42 +1168,42 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         try {
           const power = items.at(index)
           if (!power) {
-            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' of ' + count + ' was null')
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' of ' + count + ' was null')
             return { powers, complete: false }
           }
           let id: string
           let amount: number
           try { id = power.Id.Entry } catch (error) {
-            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' Id.Entry: ' + readErrorMessage(error))
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' Id.Entry: ' + readErrorMessage(error))
             return { powers, complete: false }
           }
           try { amount = power.Amount } catch (error) {
-            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' Amount: ' + readErrorMessage(error))
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' Amount: ' + readErrorMessage(error))
             return { powers, complete: false }
           }
           if (!id || !Number.isFinite(amount)) {
-            console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ' had invalid identity or amount')
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' had invalid identity or amount')
             return { powers, complete: false }
           }
           powers.push({
             id,
             amount,
-            // Lifecycle timing is diagnostic. A missing getter does not make the
-            // power identity/stack incomplete; mechanics still require a verified rule.
+            // Lifecycle remains optional; the wrapper reads the PowerModel backing field.
             skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
           })
         } catch (error) {
-          console.warn('[reader] ' + label + ' power list incomplete: slot ' + index + ': ' + readErrorMessage(error))
+          reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ': ' + readErrorMessage(error))
           return { powers, complete: false }
         }
       }
       if (list.version !== versionBefore) {
-        console.warn('[reader] ' + label + ' power list changed while being read')
+        reportCombatPowerDiagnostic(label, label + ' power list changed while being read')
         return { powers: null, complete: false }
       }
+      reportCombatPowerDiagnostic(label, null)
       return { powers, complete: true }
     } catch (error) {
-      console.warn('[reader] ' + label + ' power list access failed: ' + readErrorMessage(error))
+      reportCombatPowerDiagnostic(label, label + ' power list access failed: ' + readErrorMessage(error))
       return { powers: null, complete: false }
     }
   }

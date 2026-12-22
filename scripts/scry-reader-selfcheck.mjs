@@ -74,11 +74,27 @@ if (!/get IsWax\(\): boolean \{\r?\n\s*return this\.boolean\('_isWax'\) as boole
   throw new Error('Scry RelicModel wax and melted readers must use _isWax and _isMelted backing fields.');
 }
 
-if (!readerSource.includes("power list incomplete: slot ") ||
-    !readerSource.includes("power list changed while being read") ||
-    !readerSource.includes("skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)") ||
-    !readerSource.includes("const powers = readPowers(creature, 'Player')")) {
-  throw new Error('Scry power reader must diagnose exact slot failures and keep lifecycle observations optional.');
+const powerModelStart = modelSource.indexOf('export class CombatPowerModel extends AbstractModel')
+const powerModelEnd = modelSource.indexOf('export class RelicModel', powerModelStart)
+const powerModelSource = powerModelStart >= 0 && powerModelEnd > powerModelStart ? modelSource.slice(powerModelStart, powerModelEnd) : ''
+if (!/get Amount\\(\\): number \\{\\r?\\n\\s*return this\\.number\\('_amount'\\) as number/.test(powerModelSource) ||
+    !/get SkipNextDurationTick\\(\\): boolean \\{\\r?\\n\\s*return this\\.boolean\\('_skipNextDurationTick'\\) as boolean/.test(powerModelSource)) {
+  throw new Error('PowerModel wrapper must read its concrete backing fields.')
+}
+const monsterModelStart = modelSource.indexOf('export class MonsterModel extends AbstractModel')
+const monsterModelEnd = modelSource.indexOf('export class Creature', monsterModelStart)
+const monsterModelSource = monsterModelStart >= 0 && monsterModelEnd > monsterModelStart ? modelSource.slice(monsterModelStart, monsterModelEnd) : ''
+if (!monsterModelSource.includes(\"this.object('NextMove')\") || !monsterModelSource.includes(\"this.object('<NextMove>k__BackingField')\")) {
+  throw new Error('MonsterModel.NextMove must fall back to its generated auto-property backing field.')
+}
+const localPlayerStart = modelSource.indexOf('export function findLocalPlayer')
+const localPlayerEnd = modelSource.indexOf('export interface RunPlayers', localPlayerStart)
+const localPlayerSource = localPlayerStart >= 0 && localPlayerEnd > localPlayerStart ? modelSource.slice(localPlayerStart, localPlayerEnd) : ''
+if (!localPlayerSource.includes('playerCount === 1') || !localPlayerSource.includes('localNetId !== null')) {
+  throw new Error('Local player fallback must be restricted to a single-player run.')
+}
+if (!readerSource.includes(\"power list incomplete: slot \" ) || !readerSource.includes(\"power list changed while being read\") || !readerSource.includes(\"reportCombatPowerDiagnostic(label, null)\") || !readerSource.includes(\"skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)\") || !readerSource.includes(\"const powers = readPowers(creature, 'Player')\")) {
+  throw new Error('Scry power reader must deduplicate repeated diagnostics and preserve strict list completeness.')
 }
 
 if (!readerSource.includes('combat inventory incomplete:') ||

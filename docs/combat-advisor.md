@@ -488,3 +488,10 @@ State availability must remain separate from mechanical support. No mechanic bec
 Power-list completeness is determined by the list version, exact count, and each power's identity and amount. `SkipNextDurationTick` is an optional lifecycle observation: if Scry cannot read it for an individual power, the snapshot preserves `null` and does not misclassify the entire player power list as incomplete. The headless comparison checks that flag only when Scry observed a boolean. Unknown power IDs still remain unsupported by the simulator's verified mechanics registry; this change does not invent power behavior or weaken list completeness.
 
 The reader logs the exact player/enemy power slot and failed member when identity, amount, list access, or list stability fails, so a future real power-list problem has an actionable diagnostic.
+
+
+## v0.115 reader and diagnostics follow-up
+
+The Scry power reader now reads PowerModel's `_amount` and `_skipNextDurationTick` backing fields because inherited getters are not reliably exposed on concrete subclasses such as RavenousPower. MonsterModel.NextMove falls back to its generated auto-property backing field when inherited property lookup fails. Power identity, amount, and complete-list checks remain strict.
+
+Identical power-reader failures are logged once and emitted again only if the failure changes or the read recovers. Enemy-state rejection identifies the exact missing field. Local-player resolution falls back to the sole player only when exactly one player is present; multiplayer seat identity is never guessed.
