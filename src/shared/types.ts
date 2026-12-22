@@ -578,6 +578,28 @@ export interface Sts2CombatReplayState {
   diag: string | null
 }
 
+export interface SpireNetModelFileState {
+  character: string
+  filename: string
+  sizeBytes: number
+  downloadedBytes: number
+  status: 'missing' | 'downloading' | 'ready' | 'error'
+  error: string | null
+}
+
+export interface SpireNetModelLibraryState {
+  release: string
+  directory: string
+  status: 'checking' | 'missing' | 'partial' | 'downloading' | 'ready' | 'error'
+  files: SpireNetModelFileState[]
+  totalBytes: number
+  installedBytes: number
+  downloadedBytes: number
+  progressPercent: number
+  updatedAt: number
+  error: string | null
+}
+
 /** Runtime, installation and setup health for the isolated SpireNet host. */
 export interface SpireNetRuntimeState {
   status: 'checking' | 'unsupported' | 'not-installed' | 'installing' | 'ready' | 'error'
@@ -593,6 +615,8 @@ export interface SpireNetRuntimeState {
   hostAvailable: boolean
   hostRunningWorkers: number
   hostWorkerCount: number
+  /** Persistent, checksum-verified local Standard-mode model checkpoints. */
+  modelLibrary?: SpireNetModelLibraryState
   updatedAt: number
   error: string | null
 }
@@ -793,6 +817,8 @@ export const IPC = {
   SpireNetInstall: 'spectra:spirenet-install',
   /** renderer -> main: ask the user to select the Slay the Spire 2 install directory. */
   SpireNetChooseGameDir: 'spectra:spirenet-choose-game-dir',
+  /** renderer -> main: download and verify any missing Standard-mode policy checkpoints. */
+  SpireNetDownloadModels: 'spectra:spirenet-download-models',
   /** main -> renderer: captured log line(s) for the Logs tab (array; 1 live, N on replay) */
   Log: 'spectra:log',
   /** renderer -> main: perform a window control action on the dashboard window */
@@ -914,6 +940,7 @@ export interface SpectraApi {
   spireNetStatus(): Promise<SpireNetRuntimeState>
   spireNetInstall(): Promise<SpireNetRuntimeState>
   spireNetChooseGameDirectory(): Promise<SpireNetRuntimeState>
+  spireNetDownloadModels(): Promise<SpireNetRuntimeState>
   onUpdate(cb: (state: UpdateState) => void): () => void
   updateAction(command: UpdateCommand): void
   onData(cb: (snapshot: KeyedSnapshot) => void): () => void
