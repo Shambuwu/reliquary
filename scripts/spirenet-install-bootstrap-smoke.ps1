@@ -37,9 +37,13 @@ $arguments = @(
     "-PolicyDir", $policyDir
 )
 
-$output = & powershell.exe @arguments 2>&1
-$exitCode = $LASTEXITCODE
-$outputText = $output | Out-String
+$stdoutPath = Join-Path $tempRoot "setup.stdout.log"
+$stderrPath = Join-Path $tempRoot "setup.stderr.log"
+$child = Start-Process -FilePath "powershell.exe" -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+$exitCode = $child.ExitCode
+$outputText = ""
+if (Test-Path -LiteralPath $stdoutPath) { $outputText += Get-Content -Raw -LiteralPath $stdoutPath }
+if (Test-Path -LiteralPath $stderrPath) { $outputText += Get-Content -Raw -LiteralPath $stderrPath }
 $outputText | Set-Content -LiteralPath $logPath -Encoding utf8
 Write-Output $outputText
 
