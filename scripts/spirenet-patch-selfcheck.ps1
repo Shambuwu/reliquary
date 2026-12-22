@@ -218,6 +218,7 @@ foreach ($needle in @(
     'CheckBool(item, "skip_next_duration_tick"',
     'CheckInt(item, "enchantment_status"',
     'CheckInt(item, "current_cost"',
+    'Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.None))',
     'CheckInt(item, "default_cost"'
     'enemy.Monster?.NextMove?.StateId'
 )) {
