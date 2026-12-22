@@ -506,3 +506,10 @@ Identical power-reader failures are logged once and emitted again only if the fa
 The live Combat Advisor embeds the Run Intelligence "Cards to look for" rankings below its empty combat-sequence state, reusing the same card-art rows, synergy/top-card grouping, scores, and hover/focus card preview. These remain deck recommendations, not claims that a card is currently playable.
 
 SpireNet verification/search is keyed to the current ordered replay prefix and normalized live combat state. If a card play, draw, turn transition, or enemy update arrives while a branch search is running, the previous result is suppressed, the latest snapshot is queued, and a fresh isolated replay/search starts when the current request finishes. Card-play replay decode failures identify the specific unavailable network-action field. A nullable target ID remains valid for non-target card plays.
+
+
+## Visual SpireNet sequences and transient reader messages (0.10.50)
+
+When SpireNet has a verified recommendation, the former empty-sequence area now shows the full recommended order as card-art tiles, with numbered steps, upgrades, targets, alternatives and a hover/focus details preview. The text-only action/sequence/alternative labels are removed from the engine status header. The embedded Run Intelligence mini-panel and its Combat Advisor data props have been removed; the standalone Run Intelligence panel remains unchanged.
+
+Scry memory-access failures explicitly classified as transient are now logged as informational retry messages rather than ordinary warnings. The native reader already retries these reads, preserves the most recent good core snapshot briefly, and resets its consecutive-error streak on a successful poll. Non-transient read failures remain warnings and continue to be recorded in telemetry.

@@ -414,7 +414,11 @@ export class Sts2ScryProvider {
           errorStreak: msg.errorStreak,
           transient: msg.transient
         })
-        console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
+        if (msg.transient) {
+          console.info(`[reader] transient memory read miss (${msg.fields.join(', ') || 'unknown fields'}); retrying on the next poll: ${msg.message}`)
+        } else {
+          console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
+        }
         telemetry.issue(
           msg.transient ? 'poll_read_transient' : 'poll_read_failed',
           msg.transient ? 'warn' : 'error',

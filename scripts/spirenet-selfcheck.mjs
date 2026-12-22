@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.49', 'app version should include embedded Run Intelligence and live replay refresh');
+assert.equal(pkg.version, '0.10.50', 'app version should use visual SpireNet action sequences and current-state replay refresh');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -38,7 +38,7 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
-const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay] = await Promise.all([
+const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
   read('src/shared/types.ts'),
@@ -50,7 +50,9 @@ const [main, preload, shared, titleBar, app, page, manager, hostClient, builder,
   read('scripts/build-headless-host.ps1'),
   read('scripts/setup-spirenet.ps1'),
   read('src/renderer/src/overlays/sts2/CombatAdvisor.tsx'),
-  read('src/renderer/src/overlays/sts2/Sts2Overlay.tsx')
+  read('src/renderer/src/overlays/sts2/Sts2Overlay.tsx'),
+  read('src/renderer/src/overlays/sts2/WatchlistPanel.tsx'),
+  read('src/main/scry/provider.ts')
 ]);
 
 assert.ok(titleBar.includes("id: 'spirenet', label: 'SpireNet', to: '/spirenet'"));
@@ -60,9 +62,13 @@ assert.ok(page.includes('Installation and connection'));
 assert.ok(page.includes('Combat verification'));
 assert.ok(page.includes('Choose game folder'));
 assert.ok(page.includes('Install SpireNet'));
-assert.ok(combatAdvisor.includes('CombatAdvisorWatchlist'));
-assert.ok(combatAdvisor.includes('watchlistItems'));
-assert.ok(sts2Overlay.includes('watchlistItems={layout?.watchlist?.items ?? []}'));
+assert.ok(combatAdvisor.includes('RecommendedSequence'));
+assert.ok(combatAdvisor.includes('SequenceTile'));
+assert.ok(combatAdvisor.includes('getCardArtUrl'));
+assert.ok(!combatAdvisor.includes('CombatAdvisorWatchlist'));
+assert.ok(!sts2Overlay.includes('watchlistItems={layout?.watchlist?.items ?? []}'));
+assert.ok(!watchlistPanel.includes('export function CombatAdvisorWatchlist'));
+assert.ok(scryProvider.includes('transient memory read miss'));
 assert.ok(main.includes('currentHeadlessRevisionKey'));
 assert.ok(main.includes('pendingHeadlessAttemptKey'));
 assert.ok(page.includes('role="progressbar"'));

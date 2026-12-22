@@ -117,8 +117,6 @@ export function Sts2Overlay(): JSX.Element {
             currentSide={enemiesState.currentSide ?? undefined}
             mode={diagnostics?.mode ?? 'live'}
             headlessState={headlessAdvisor}
-            watchlistItems={layout?.watchlist?.items ?? []}
-            watchlistPending={layout?.watchlist?.pending ?? false}
           />
         </ErrorBoundary>
       ) : null}

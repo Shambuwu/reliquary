@@ -1,8 +1,8 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState, Sts2WatchlistItem } from '@shared/types'
-import { CombatAdvisorWatchlist } from './WatchlistPanel'
+import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
+import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 import { planCombat } from './combatPlanner'
 import {
@@ -35,9 +35,7 @@ export function CombatAdvisor({
   enemiesState,
   currentSide,
   mode,
-  headlessState,
-  watchlistItems,
-  watchlistPending
+  headlessState
 }: {
   hand: Sts2Card[]
   drawPileCount: number
@@ -46,8 +44,6 @@ export function CombatAdvisor({
   currentSide?: number
   mode: 'live' | 'stub'
   headlessState: Sts2HeadlessAdvisorState | null
-  watchlistItems: Sts2WatchlistItem[]
-  watchlistPending: boolean
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const isStub = mode === 'stub'
@@ -173,24 +169,9 @@ export function CombatAdvisor({
                 </EngineStatusDetail>
               ) : null}
               {headlessState?.recommendation ? (
-                <>
-                  <EngineStatusDetail>
-                    <strong>Recommended next action:</strong> {headlessState.recommendation.label}
-                  </EngineStatusDetail>
-                  {headlessState.recommendation.sequence.length > 1 ? (
-                    <EngineStatusDetail>
-                      Sequence: {headlessState.recommendation.sequence.join(' → ')}
-                    </EngineStatusDetail>
-                  ) : null}
-                  {headlessState.alternatives.length > 0 ? (
-                    <EngineStatusDetail>
-                      Alternatives: {headlessState.alternatives.map(item => item.label).join(' · ')}
-                    </EngineStatusDetail>
-                  ) : null}
-                  <EngineStatusDetail>
-                    Explored {headlessState.searchNodes} branches to depth {headlessState.searchDepth} in {headlessState.searchElapsedMs} ms. {headlessState.searchComplete ? 'Configured search budget completed.' : 'Search stopped at its configured budget.'} Recommendation quality: {headlessState.confidence ?? 'uncertain'}.
-                  </EngineStatusDetail>
-                </>
+                <EngineStatusDetail>
+                  Explored {headlessState.searchNodes} branches to depth {headlessState.searchDepth} in {headlessState.searchElapsedMs} ms. {headlessState.searchComplete ? 'Configured search budget completed.' : 'Search stopped at its configured budget.'} Recommendation quality: {headlessState.confidence ?? 'uncertain'}.
+                </EngineStatusDetail>
               ) : headlessState?.liveStateMatch === true ? (
                 <EngineStatusDetail>
                   Live state was reconstructed, but no engine-backed action sequence is currently available.
@@ -224,7 +205,16 @@ export function CombatAdvisor({
             </StateValue>
           </StateGrid>
 
-          {plan && plan.actions.length > 0 && !headlessState?.recommendation ? (
+          {headlessState?.recommendation ? (
+            <RecommendedSequence
+              recommendation={headlessState.recommendation}
+              alternatives={headlessState.alternatives}
+              cardData={cardData}
+              searchNodes={headlessState.searchNodes}
+              searchDepth={headlessState.searchDepth}
+              confidence={headlessState.confidence}
+            />
+          ) : plan && plan.actions.length > 0 ? (
             <>
               <SectionHeading>
                 <span>LIMITED RULE-BASED ESTIMATE</span>
@@ -244,57 +234,28 @@ export function CombatAdvisor({
                 </Action>
               ))}
               <Outcome>
-                <OutcomeRow>
-                  <span>Enemy HP damage</span>
-                  <strong>{plan.damageToEnemies}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Block gained</span>
-                  <strong>{plan.blockGained}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Incoming damage after plays</span>
-                  <strong>{plan.expectedDamageToPlayer}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Expected Thorns / Flame Barrier damage</span>
-                  <strong>{plan.expectedRetaliationDamage}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Max HP gained</span>
-                  <strong>{plan.maxHpGained}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Cards drawn</span>
-                  <strong>{plan.cardsDrawn}</strong>
-                </OutcomeRow>
-                <OutcomeRow>
-                  <span>Energy remaining</span>
-                  <strong>{plan.energyRemaining}</strong>
-                </OutcomeRow>
+                <OutcomeRow><span>Enemy HP damage</span><strong>{plan.damageToEnemies}</strong></OutcomeRow>
+                <OutcomeRow><span>Block gained</span><strong>{plan.blockGained}</strong></OutcomeRow>
+                <OutcomeRow><span>Incoming damage after plays</span><strong>{plan.expectedDamageToPlayer}</strong></OutcomeRow>
+                <OutcomeRow><span>Expected Thorns / Flame Barrier damage</span><strong>{plan.expectedRetaliationDamage}</strong></OutcomeRow>
+                <OutcomeRow><span>Max HP gained</span><strong>{plan.maxHpGained}</strong></OutcomeRow>
+                <OutcomeRow><span>Cards drawn</span><strong>{plan.cardsDrawn}</strong></OutcomeRow>
+                <OutcomeRow><span>Energy remaining</span><strong>{plan.energyRemaining}</strong></OutcomeRow>
                 {plan.killedEnemyIds.length > 0 ? (
-                  <OutcomeRow>
-                    <span>Enemies defeated</span>
-                    <strong>{plan.killedEnemyIds.length}</strong>
-                  </OutcomeRow>
+                  <OutcomeRow><span>Enemies defeated</span><strong>{plan.killedEnemyIds.length}</strong></OutcomeRow>
                 ) : null}
               </Outcome>
               {plan.coverageWarnings.length > 0 ? (
                 <Warnings>
                   <WarningTitle>Model limitations</WarningTitle>
-                  {plan.coverageWarnings.slice(0, 5).map((warning) => (
-                    <Warning key={warning}>{warning}</Warning>
-                  ))}
-                  {plan.coverageWarnings.length > 5 ? (
-                    <Warning>And {plan.coverageWarnings.length - 5} more limitation(s).</Warning>
-                  ) : null}
+                  {plan.coverageWarnings.slice(0, 5).map((warning) => <Warning key={warning}>{warning}</Warning>)}
+                  {plan.coverageWarnings.length > 5 ? <Warning>And {plan.coverageWarnings.length - 5} more limitation(s).</Warning> : null}
                 </Warnings>
               ) : null}
             </>
           ) : (
-            <>
-              <EmptyState>
-                <EmptyTitle>{reason}</EmptyTitle>
+            <EmptyState>
+              <EmptyTitle>{reason}</EmptyTitle>
               {isStub ? (
                 <EmptyNote>
                   Stub values and example card effects are illustrative only. They are not sourced
@@ -302,27 +263,179 @@ export function CombatAdvisor({
                 </EmptyNote>
               ) : (
                 <EmptyNote>
-                  Combat advice is rebuilt from the current hand, piles, enemy state and replay.
-                  Run Intelligence below lists deck recommendations, not guaranteed combat actions.
+                  A SpireNet sequence appears here as card images when the saved replay can be
+                  reconstructed and matched against the current combat state.
                 </EmptyNote>
               )}
             </EmptyState>
-            {!isStub ? (
-              <CombatAdvisorWatchlist
-                items={watchlistItems}
-                pending={watchlistPending}
-                cardData={cardData}
-              />
-              ) : null}
-            </>
           )}
 
-          <Footer>
-            Recommendations are estimates, not game actions. Card plays, draws, turn changes and enemy-state changes queue a fresh SpireNet replay and search.
+                    <Footer>
+            Card images show the recommended play order. Hover a card for its details. Nothing is played automatically; new combat state triggers a fresh replay and search.
           </Footer>
         </Body>
       ) : null}
     </Panel>
+  )
+}
+
+
+type Recommendation = NonNullable<Sts2HeadlessAdvisorState['recommendation']>
+type SequenceAlternative = Sts2HeadlessAdvisorState['alternatives'][number]
+
+interface SequenceStepView {
+  key: string
+  label: string
+  cardId: string | null
+  name: string
+  upgrade: number
+  target: string | null
+  info: Sts2CardData[string] | undefined
+  art: string | null
+}
+
+function sequenceStepView(
+  label: string,
+  index: number,
+  group: string,
+  cardData: Sts2CardData | null
+): SequenceStepView {
+  const [actionLabel, targetLabel] = label.split(' → ', 2)
+  const match = /^([A-Za-z0-9_]+?)(?:\+(\d+))?$/.exec(actionLabel.trim())
+  const candidateId = match ? match[1]!.toUpperCase() : null
+  const cardId = candidateId && (cardData?.[candidateId] || candidateId.includes('_'))
+    ? candidateId
+    : null
+  const upgrade = cardId && match?.[2] ? Number(match[2]) : 0
+  const info = cardId ? cardData?.[cardId] : undefined
+  const name = info?.name ?? (cardId ? cardId.replace(/_/g, ' ') : actionLabel)
+  return {
+    key: group + ':' + index + ':' + label,
+    label,
+    cardId,
+    name,
+    upgrade,
+    target: targetLabel ?? null,
+    info,
+    art: cardId ? getCardArtUrl(info?.color ?? 'colorless', cardId) : null
+  }
+}
+
+/** Visual, hoverable SpireNet card order. No action sequence is left as prose. */
+function RecommendedSequence({
+  recommendation,
+  alternatives,
+  cardData,
+  searchNodes,
+  searchDepth,
+  confidence
+}: {
+  recommendation: Recommendation
+  alternatives: SequenceAlternative[]
+  cardData: Sts2CardData | null
+  searchNodes: number
+  searchDepth: number
+  confidence: 'approximate' | 'uncertain' | null
+}): JSX.Element {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const mainSteps = recommendation.sequence.map((label, index) =>
+    sequenceStepView(label, index, 'recommended', cardData)
+  )
+  const alternativeSteps = alternatives.slice(0, 2).map((alternative, altIndex) => ({
+    alternative,
+    steps: alternative.sequence.map((label, index) =>
+      sequenceStepView(label, index, 'alternative-' + altIndex, cardData)
+    )
+  }))
+  const allSteps = [...mainSteps, ...alternativeSteps.flatMap(item => item.steps)]
+  const active = allSteps.find(step => step.key === hoveredKey) ?? null
+
+  return (
+    <RecommendedPanel aria-label="SpireNet recommended card sequence">
+      <RecommendedHeader>
+        <span>RECOMMENDED PLAY ORDER</span>
+        <RecommendedConfidence>{confidence ?? 'UNCERTAIN'}</RecommendedConfidence>
+      </RecommendedHeader>
+      {mainSteps.length > 0 ? (
+        <SequenceStrip aria-label="Recommended sequence">
+          {mainSteps.map((step, index) => (
+            <SequenceTile
+              key={step.key}
+              type="button"
+              $active={hoveredKey === step.key}
+              $art={step.art}
+              aria-label={`Step ${index + 1}: ${step.name}`}
+              title={`${index + 1}. ${step.name}${step.upgrade ? ' +' + step.upgrade : ''}${step.target ? ' · Target: ' + step.target : ''}`}
+              onMouseEnter={() => setHoveredKey(step.key)}
+              onFocus={() => setHoveredKey(step.key)}
+            >
+              <SequenceNumber>{String(index + 1).padStart(2, '0')}</SequenceNumber>
+              {!step.cardId ? <SequenceActionMark>{step.label}</SequenceActionMark> : null}
+              <SequenceTileName>{step.name}{step.upgrade ? '+' + step.upgrade : ''}</SequenceTileName>
+              {step.target ? <SequenceTarget>{step.target.replace(/_/g, ' ')}</SequenceTarget> : null}
+            </SequenceTile>
+          ))}
+        </SequenceStrip>
+      ) : (
+        <SequenceEmpty>No card actions were included in this recommendation.</SequenceEmpty>
+      )}
+      {alternativeSteps.length > 0 ? (
+        <AlternativeSection>
+          <AlternativeLabel>ALTERNATIVE LINES</AlternativeLabel>
+          {alternativeSteps.map(({ alternative, steps }, altIndex) => (
+            <AlternativeRow key={altIndex}>
+              <AlternativeRank>{String(altIndex + 1).padStart(2, '0')}</AlternativeRank>
+              <SequenceStrip $compact aria-label={`Alternative sequence ${altIndex + 1}`}>
+                {steps.map((step, index) => (
+                  <SequenceTile
+                    key={step.key}
+                    type="button"
+                    $compact
+                    $active={hoveredKey === step.key}
+                    $art={step.art}
+                    aria-label={`Alternative ${altIndex + 1}, step ${index + 1}: ${step.name}`}
+                    title={`${step.name}${step.upgrade ? ' +' + step.upgrade : ''}${step.target ? ' · Target: ' + step.target : ''}`}
+                    onMouseEnter={() => setHoveredKey(step.key)}
+                    onFocus={() => setHoveredKey(step.key)}
+                  >
+                    <SequenceNumber>{String(index + 1).padStart(2, '0')}</SequenceNumber>
+                    {!step.cardId ? <SequenceActionMark>{step.label}</SequenceActionMark> : null}
+                    <SequenceTileName>{step.name}{step.upgrade ? '+' + step.upgrade : ''}</SequenceTileName>
+                  </SequenceTile>
+                ))}
+              </SequenceStrip>
+              <AlternativeScore>{Math.round(alternative.score).toString()}</AlternativeScore>
+            </AlternativeRow>
+          ))}
+        </AlternativeSection>
+      ) : null}
+      {active ? (
+        <SequencePreview>
+          {active.art ? <SequencePreviewArt $art={active.art} /> : null}
+          <SequencePreviewText>
+            <SequencePreviewName>{active.name}{active.upgrade ? '+' + active.upgrade : ''}</SequencePreviewName>
+            <SequencePreviewMeta>
+              {[active.info?.type, active.info?.rarity, active.info?.cost != null ? active.info.cost + ' energy' : null]
+                .filter(Boolean).join(' · ') || (active.cardId ? 'Card details' : active.label)}
+            </SequencePreviewMeta>
+            {active.target ? <SequencePreviewMeta>Target: {active.target.replace(/_/g, ' ')}</SequencePreviewMeta> : null}
+            {active.info?.description ? (
+              <SequenceDescription>{active.info.description.replace(/\[\/?[a-z]+\]/gi, '')}</SequenceDescription>
+            ) : (
+              <SequencePreviewMeta>
+                {active.cardId ? 'Rules text is not available in the current card catalog.' : 'Engine action.'}
+              </SequencePreviewMeta>
+            )}
+            {active.info?.upgradeDescription ? (
+              <SequencePreviewMeta>Upgrade: {active.info.upgradeDescription.replace(/\[\/?[a-z]+\]/gi, '')}</SequencePreviewMeta>
+            ) : null}
+          </SequencePreviewText>
+        </SequencePreview>
+      ) : (
+        <SequenceHoverHint>Hover or focus a card to preview its rules and target.</SequenceHoverHint>
+      )}
+      <SequenceFooter>Score {Math.round(recommendation.score)} · {searchNodes} branches · depth {searchDepth}</SequenceFooter>
+    </RecommendedPanel>
   )
 }
 
@@ -633,4 +746,103 @@ const Footer = styled.div`
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   font-size: 7px;
   line-height: 1.45;
+`
+
+
+const RecommendedPanel = styled.section`
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 7px;
+  background: linear-gradient(155deg, rgba(30, 24, 43, 0.98), rgba(15, 13, 25, 0.98));
+  border: 1px solid rgba(208, 174, 116, 0.36); border-radius: 6px;
+  box-shadow: inset 0 1px rgba(255,255,255,0.05);
+`
+const RecommendedHeader = styled.div`
+  display: flex; align-items: center; justify-content: space-between; gap: 7px;
+  color: #e9c987; font-size: 8px; font-weight: 900; letter-spacing: 0.8px;
+`
+const RecommendedConfidence = styled.span`
+  color: #a9d8b7; font-size: 7px; letter-spacing: 0.35px;
+`
+const SequenceStrip = styled.div<{ $compact?: boolean }>`
+  display: flex; gap: 5px; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+  padding: 3px 2px 7px; scrollbar-width: thin;
+  scrollbar-color: rgba(190,154,102,0.55) rgba(255,255,255,0.05);
+`
+const SequenceTile = styled.button<{ $active: boolean; $art: string | null; $compact?: boolean }>`
+  position: relative; isolation: isolate; flex: 0 0 ${p => p.$compact ? '49px' : '61px'};
+  width: ${p => p.$compact ? '49px' : '61px'}; height: ${p => p.$compact ? '69px' : '86px'};
+  padding: 0; overflow: hidden; color: #fff2d6; text-align: left; cursor: help;
+  border: 1px solid ${p => p.$active ? 'rgba(242,207,135,0.95)' : 'rgba(220,200,166,0.25)'};
+  border-left: 2px solid #78cf91; border-radius: 5px; background-color: #211a24;
+  background-image: ${p => p.$art
+    ? `linear-gradient(180deg, rgba(8,8,12,0.04) 20%, rgba(8,8,12,0.88) 100%), url(${p.$art})`
+    : 'linear-gradient(155deg, rgba(66,51,74,0.96), rgba(21,17,29,0.98))'};
+  background-size: cover; background-position: center 24%;
+  box-shadow: ${p => p.$active ? '0 0 0 1px rgba(242,207,135,0.26), 0 2px 5px rgba(0,0,0,0.5)' : '0 2px 4px rgba(0,0,0,0.38)'};
+  &:hover, &:focus-visible { outline: none; border-color: rgba(242,207,135,0.92); filter: brightness(1.12); }
+`
+const SequenceNumber = styled.span`
+  position: absolute; top: 3px; left: 3px; z-index: 1; min-width: 15px; padding: 2px 3px;
+  color: #241a24; text-align: center; background: linear-gradient(180deg,#f3d9a1,#c59c5e);
+  border-radius: 3px; box-shadow: 0 1px 3px rgba(0,0,0,0.55); font-size: 7px; font-weight: 900;
+`
+const SequenceTileName = styled.span`
+  position: absolute; left: 3px; right: 3px; bottom: 4px; z-index: 1; display: -webkit-box;
+  overflow: hidden; color: #fff3dc; font-size: 8px; font-weight: 900; line-height: 1.15;
+  text-shadow: 0 1px 3px #000, 0 1px 5px rgba(0,0,0,0.95);
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+`
+const SequenceTarget = styled.span`
+  position: absolute; left: 3px; right: 3px; bottom: 25px; z-index: 1; overflow: hidden;
+  color: #e7c68b; font-size: 6px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+`
+const SequenceActionMark = styled.span`
+  position: absolute; inset: 20px 3px auto; z-index: 1; overflow: hidden; color: #e6d3ad;
+  text-align: center; font-size: 7px; font-weight: 900; line-height: 1.25; text-shadow: 0 1px 3px #000;
+`
+const SequenceEmpty = styled.div`
+  padding: 5px 2px; color: #bfb4a6; font-size: 8px;
+`
+const AlternativeSection = styled.div`
+  display: flex; flex-direction: column; gap: 5px; padding-top: 6px;
+  border-top: 1px solid rgba(218,187,131,0.16);
+`
+const AlternativeLabel = styled.div`
+  color: #bba67e; font-size: 7px; font-weight: 900; letter-spacing: 0.7px;
+`
+const AlternativeRow = styled.div`
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+`
+const AlternativeRank = styled.span`
+  flex: 0 0 13px; color: #d3bb90; font: 8px 'Cascadia Code', monospace;
+`
+const AlternativeScore = styled.span`
+  flex: 0 0 18px; color: #a9d8b7; text-align: right; font: 700 8px 'Cascadia Code', monospace;
+`
+const SequencePreview = styled.div`
+  display: flex; gap: 8px; min-width: 0; padding: 7px;
+  background: rgba(255,255,255,0.035); border: 1px solid rgba(218,187,131,0.18); border-radius: 5px;
+`
+const SequencePreviewArt = styled.div<{ $art: string }>`
+  flex: 0 0 48px; width: 48px; height: 66px; border-radius: 4px;
+  background: #211a24 url(${p => p.$art}) center 24% / cover no-repeat;
+  border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+`
+const SequencePreviewText = styled.div`
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+`
+const SequencePreviewName = styled.strong`
+  color: #fff1d2; font-size: 10px;
+`
+const SequencePreviewMeta = styled.span`
+  color: #c3b4a0; font-size: 7px; line-height: 1.35;
+`
+const SequenceDescription = styled.p`
+  margin: 1px 0 0; color: #f0e2c7; font-size: 8px; line-height: 1.35;
+`
+const SequenceHoverHint = styled.div`
+  color: #9c9184; font-size: 7px;
+`
+const SequenceFooter = styled.div`
+  padding-top: 5px; color: #958a7d; border-top: 1px solid rgba(218,187,131,0.12); font-size: 7px;
 `
