@@ -51,7 +51,7 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
-const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
+const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostClient, policyRuntime, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
   read('src/shared/types.ts'),
@@ -201,7 +201,6 @@ assert.ok(!bootstrap.includes('3.13.17/python-3.14.11'));
 assert.ok(bootstrap.includes('52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'));
 assert.ok(bootstrap.includes('dotnet-install.ps1'));
 
-const policyRuntime = await read('src/main/headless/SpireAdvisorRuntime.ts');
 assert.ok(policyRuntime.includes("'-ModelsDir', this.modelsDirectory"));
 assert.ok(policyRuntime.includes("'-VocabDir', this.vocabDirectory"));
 assert.ok(policyRuntime.includes("'-NoUxGuard'"));
