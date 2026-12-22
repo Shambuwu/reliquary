@@ -41,6 +41,17 @@ jobs:
         shell: powershell
         run: ./scripts/spirenet-install-bootstrap-smoke.ps1
 
+      # Configure these repository secrets to enable the full game-backed test:
+      # STS2_BETA_ARCHIVE_URL, STS2_BETA_ARCHIVE_SHA256, and optionally
+      # STS2_BETA_ARCHIVE_TOKEN for a private HTTPS download.
+      - name: SpireNet full beta installation smoke test
+        shell: powershell
+        env:
+          STS2_BETA_ARCHIVE_URL: ${{ secrets.STS2_BETA_ARCHIVE_URL }}
+          STS2_BETA_ARCHIVE_SHA256: ${{ secrets.STS2_BETA_ARCHIVE_SHA256 }}
+          STS2_BETA_ARCHIVE_TOKEN: ${{ secrets.STS2_BETA_ARCHIVE_TOKEN }}
+        run: ./scripts/spirenet-install-full-smoke.ps1
+
       - name: Combat model self-check
         run: npm run combat:selfcheck
 
