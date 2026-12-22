@@ -380,6 +380,8 @@ if (-not $v22Public.Contains('ConductorsBaton cb => _inCombat && cb.Owner != nul
 }
 $v22PublicTests = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Tests\PublicInputsV2Tests.cs")
 if (-not $v22PublicTests.Contains('baton._triggeredCompletions.Add(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(ctx.LocalPlayer, null).Resets)') -or
+    -not $v22PublicTests.Contains('EpisodeResult relicRun = ScenarioRunner.Run(session, "relics-6-combat"') -or
+    -not $v22PublicTests.Contains('abort={relicRun.Abort?.Message}') -or
     $v22PublicTests.Contains('OfType<ConductorsBaton>().First()._triggeredThisTurn')) {
     throw "SpireNet v2.2 OBS tests do not use the v0.115.0 ConductorsBaton reset fixture."
 }
