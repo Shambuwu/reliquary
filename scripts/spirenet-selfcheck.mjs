@@ -75,6 +75,7 @@ assert.ok(planner.includes("power.id.includes('WEAK')"));
 assert.ok(planner.includes("case 'use-potion'"));
 assert.ok(planner.includes("case 'discard-card'"));
 assert.ok(decisionSnapshot.includes('["target_name"] = target?.Name'));
+assert.ok(decisionSnapshot.includes('action.Verb == Verb.PlayCard ? card?.TargetType.ToString()'));
 assert.ok(decisionSnapshot.includes('["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally"'));
 assert.ok(decisionSnapshot.includes('power.TypeForCurrentAmount.ToString()'));
 assert.ok(decisionSnapshot.includes('selectionContext?.Kind.ToString()'));

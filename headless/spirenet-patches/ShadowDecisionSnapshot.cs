@@ -43,7 +43,9 @@ internal static class ShadowDecisionSnapshot
                 ? player.PotionSlots[action.Source.Index]
                 : null;
             string? sourceId = card?.Id.Entry ?? potion?.Id.Entry;
-            string? targetType = card?.TargetType.ToString() ?? potion?.TargetType.ToString();
+            string? targetType = action.Verb == Verb.PlayCard ? card?.TargetType.ToString()
+                : action.Verb == Verb.UsePotion ? potion?.TargetType.ToString()
+                : null;
             JsonObject item = new JsonObject
             {
                 ["index"] = i,
