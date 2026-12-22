@@ -45,6 +45,8 @@ assert.ok(v115CompatV22.includes('l.CatalogHash == -1799481386'));
 assert.ok(v115CompatV22.includes('MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player)'));
 assert.ok(v115CompatV22.includes('var_name/TunePower'));
 assert.ok(v115CompatV22.includes('unexpectedUnknownNames.Count == 0'));
+assert.ok(v115CompatV22.includes('ValueProp.IsAoe'));
+assert.ok(v115CompatV22.includes('effectiveTarget != null'));
 assert.ok(v115CompatV22.includes('TWIN_SHOT (14x2): expected FOE.DMG_REACHABLE=28'));
 assert.ok(shadowReplayV22.includes('mode is not ("fight" or "verify_only" or "decision")'));
 assert.ok(shadowReplayV22.includes('["policy_history"] = driver.PolicyHistory'));
