@@ -151,7 +151,7 @@ assert.ok(main.includes('currentHeadlessRevisionKey'));
 const combatReplayCallback = main.match(/onCombatReplay: \(replay, save\) => \{([\s\S]*?)\n    \},\n    \/\/ The journal's real input/);
 assert.ok(combatReplayCallback, 'combat replay callback must remain present');
 assert.ok(!combatReplayCallback[1].includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
-assert.ok(main.includes('latestRawCombatSnapshot = raw;\n      recorder?.observe(raw, ctx);\n      tryVerifyLatestCombat(ctx.seq)'), 'live verification must run only after the current raw poll is installed');
+assert.ok(main.includes('latestRawCombatSnapshot = raw\n      recorder?.observe(raw, ctx)\n      tryVerifyLatestCombat(ctx.seq)'), 'live verification must run only after the current raw poll is installed');
 assert.ok(main.includes('new RecommendationRefreshGate()'), 'recommendations must be cached while following the predicted sequence');
 assert.ok(main.includes('headlessStabilityCandidatePolls < 2'), 'policy inference must wait for two stable raw polls');
 assert.ok(main.includes('recommendationRefreshGate.observe(liveState.state)'), 'card draws and deviations must invalidate the cached recommendation');
