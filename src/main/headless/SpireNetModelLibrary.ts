@@ -90,7 +90,7 @@ function summarize(
     totalBytes: TOTAL_BYTES,
     installedBytes,
     downloadedBytes,
-    progressPercent: Math.floor((installedBytes / TOTAL_BYTES) * 100),
+    progressPercent: Math.floor((downloadedBytes / TOTAL_BYTES) * 100),
     updatedAt: Date.now(),
     error
   }
@@ -264,11 +264,15 @@ export class SpireNetModelLibrary {
 
     const hash = createHash('sha256')
     let downloadedBytes = 0
+    let lastReportedBytes = 0
     const meter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         hash.update(chunk)
         downloadedBytes += chunk.length
-        onProgress(downloadedBytes)
+        if (downloadedBytes - lastReportedBytes >= 1024 * 1024 || downloadedBytes === asset.sizeBytes) {
+          lastReportedBytes = downloadedBytes
+          onProgress(downloadedBytes)
+        }
         callback(null, chunk)
       }
     })
