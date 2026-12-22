@@ -150,6 +150,8 @@ let lastCheckpointTelemetryToken: string | null = null
 let spireNetHostPool: SpireNetHostPool | null = null
 let spireNetManager: SpireNetManager | null = null
 let headlessVerificationInFlight = false
+let activeHeadlessAttemptKey: string | null = null
+let pendingHeadlessAttemptKey: string | null = null
 let lastHeadlessAttemptKey: string | null = null
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   status: 'idle',
@@ -343,6 +345,49 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
+
+function headlessRevisionHash(value: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/** Identifies the newest replay prefix and live combat state, including in-progress updates. */
+function currentHeadlessRevisionKey(): string | null {
+  const checkpoint = latestLiveCombatCheckpoint
+  const raw = latestRawCombatSnapshot
+  if (!checkpoint || !raw) return null
+
+  const replay = checkpoint.replay
+  const rawReplay = raw.combatReplay
+  const liveState = buildHeadlessLiveState(raw)
+  const signature = JSON.stringify({
+    replayToken: replay.replayToken,
+    replayVersion: replay.version,
+    replayCommit: replay.gitCommit,
+    replayModelIdHash: replay.modelIdHash,
+    replayEventCount: replay.eventCount,
+    replayEvents: replay.events,
+    replayHeader: {
+      nextActionId: replay.nextActionId,
+      nextChecksumId: replay.nextChecksumId,
+      nextHookId: replay.nextHookId,
+      choiceIds: replay.choiceIds,
+      rewardIds: replay.rewardIds
+    },
+    rawReplay: rawReplay ? {
+      replayToken: rawReplay.replayToken,
+      eventCount: rawReplay.eventCount,
+      deltaComplete: rawReplay.deltaComplete
+    } : null,
+    liveState: liveState.ok ? liveState.state : { invalid: liveState.reason }
+  })
+  return replay.replayToken + ':' + replay.eventCount + ':' + headlessRevisionHash(signature)
+}
+
 function unavailableSpireNetState(): SpireNetRuntimeState {
   return {
     status: 'error',
@@ -384,6 +429,46 @@ function createSpireNetHostPool(): SpireNetHostPool | null {
 function tryVerifyLatestCombat(): void {
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
+
+  if (headlessVerificationInFlight) {
+    if (!checkpoint || checkpoint.replay.status === 'inactive' || checkpoint.replay.replayToken === null) {
+      if (pendingHeadlessAttemptKey !== 'inactive') {
+        pendingHeadlessAttemptKey = 'inactive'
+        publishHeadlessAdvisor({
+          status: 'idle',
+          detail: 'No active combat replay is available.',
+          replayEvents: 0,
+          comparedFields: 0,
+          liveStateMatch: null,
+          gameVersion: null,
+          gameCommit: null,
+          rngValidation: null
+        })
+      }
+    } else {
+      const currentKey = currentHeadlessRevisionKey()
+      if (currentKey !== activeHeadlessAttemptKey) {
+        const queuedKey = currentKey ?? 'waiting-for-live-snapshot'
+        if (pendingHeadlessAttemptKey !== queuedKey) {
+          pendingHeadlessAttemptKey = queuedKey
+          publishHeadlessAdvisor({
+            status: 'preparing',
+            detail: 'A newer hand, replay or combat state was detected. SpireNet will rebuild the recommendation from the latest snapshot after the current search finishes.',
+            replayEvents: checkpoint.replay.eventCount,
+            comparedFields: 0,
+            liveStateMatch: null,
+            gameVersion: checkpoint.replay.version,
+            gameCommit: checkpoint.replay.gitCommit,
+            rngValidation: null
+          })
+        }
+      } else {
+        pendingHeadlessAttemptKey = null
+      }
+    }
+    return
+  }
+
   if (!usingScry || !checkpoint || !raw) return
 
   const replay = checkpoint.replay
@@ -392,6 +477,8 @@ function tryVerifyLatestCombat(): void {
 
   if (replay.status === 'inactive' || replay.replayToken === null) {
     lastHeadlessAttemptKey = null
+    activeHeadlessAttemptKey = null
+    pendingHeadlessAttemptKey = null
     publishHeadlessAdvisor({
       status: 'idle',
       detail: 'No active combat replay is available.',
@@ -519,8 +606,8 @@ function tryVerifyLatestCombat(): void {
     return
   }
 
-  const attemptKey = replay.replayToken + ':' + replay.eventCount + ':' + JSON.stringify(liveState.state)
-  if (attemptKey === lastHeadlessAttemptKey || headlessVerificationInFlight) return
+  const attemptKey = currentHeadlessRevisionKey()
+  if (!attemptKey || attemptKey === lastHeadlessAttemptKey) return
 
   if (!spireNetHostPool) spireNetHostPool = createSpireNetHostPool()
   if (!spireNetHostPool) {
@@ -567,6 +654,8 @@ function tryVerifyLatestCombat(): void {
   }
 
   lastHeadlessAttemptKey = attemptKey
+  activeHeadlessAttemptKey = attemptKey
+  pendingHeadlessAttemptKey = null
   headlessVerificationInFlight = true
   publishHeadlessAdvisor({
     status: 'verifying',
@@ -588,6 +677,7 @@ function tryVerifyLatestCombat(): void {
   })
 
   void spireNetHostPool.run(request).then(async summary => {
+    if (currentHeadlessRevisionKey() !== attemptKey) return
     const verified = summary.ok === true &&
       summary.status === 'decision' &&
       summary.live_state_match === true &&
@@ -624,6 +714,7 @@ function tryVerifyLatestCombat(): void {
       request,
       summary.decision_snapshot as unknown as EngineDecisionSnapshot
     )
+    if (currentHeadlessRevisionKey() !== attemptKey) return
     publishHeadlessAdvisor({
       status: search.recommendation ? 'recommended' : 'verified',
       detail: search.recommendation
@@ -654,6 +745,7 @@ function tryVerifyLatestCombat(): void {
       recommendation: search.recommendation?.label ?? null
     })
   }).catch(error => {
+    if (currentHeadlessRevisionKey() !== attemptKey) return
     publishHeadlessAdvisor({
       status: 'error',
       detail: error instanceof Error ? error.message : String(error),
@@ -666,6 +758,8 @@ function tryVerifyLatestCombat(): void {
     })
   }).finally(() => {
     headlessVerificationInFlight = false
+    activeHeadlessAttemptKey = null
+    pendingHeadlessAttemptKey = null
     tryVerifyLatestCombat()
   })
 }

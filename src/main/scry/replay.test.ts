@@ -72,8 +72,8 @@ function netAction(type: string, fields: Record<string, unknown>): FakeObject {
   return new FakeObject({}, fields, type);
 }
 
-function gameActionEvent(action: FakeObject): FakeObject {
-  return new FakeObject({}, { eventType: 1, playerId: 123, action }, 'CombatReplayEvent');
+function gameActionEvent(action: FakeObject, playerId = 123): FakeObject {
+  return new FakeObject({}, { eventType: 1, playerId, action }, 'CombatReplayEvent');
 }
 
 function hookEvent(hookId: number, gameActionType: number): FakeObject {
@@ -196,6 +196,37 @@ export function runCombatReplayTests(): void {
   assert.equal(appended.events.length, 1);
   assert.equal(appended.events[0].index, 4);
   assert.equal(appended.events[0].combatRound, 2);
+
+  // A later card play is appended as a new ordered event, including nullable
+  // target IDs for non-target cards. Player ID 0 is valid, not an absent owner.
+  events.append(gameActionEvent(netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+    modelId: modelId('DEFEND'),
+    card: netCard(21),
+    targetId: null
+  }), 0));
+  const laterPlay = readCombatReplay(contextWithReplay(replay));
+  assert.equal(laterPlay.deltaComplete, true);
+  assert.equal(laterPlay.eventsFrom, 5);
+  assert.equal(laterPlay.eventCount, 6);
+  assert.equal(laterPlay.events.length, 1);
+  assert.equal(laterPlay.events[0].actionType, 'NetPlayCardAction');
+  assert.equal(laterPlay.events[0].modelId, 'DEFEND');
+  assert.equal(laterPlay.events[0].cardIndex, 21);
+  assert.equal(laterPlay.events[0].targetId, null);
+  assert.equal(laterPlay.events[0].playerId, '0');
+  assert.equal(laterPlay.events[0].diagnostic, null);
+
+  // A non-null but malformed target ID must not be silently treated as a valid null target.
+  const malformedPlayReplay = makeReplay('replay-malformed-play', new FakeList([
+    gameActionEvent(netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+      modelId: modelId('DEFEND'),
+      card: netCard(22),
+      targetId: 'invalid'
+    }))
+  ]));
+  const malformedPlay = readCombatReplay(contextWithReplay(malformedPlayReplay));
+  assert.equal(malformedPlay.deltaComplete, false);
+  assert.match(malformedPlay.diag ?? '', /targetId/);
 
   // The undo variant shares the same v0.115 INetAction field name.
   const undoReplay = makeReplay('replay-undo-end-turn', new FakeList([

@@ -1,7 +1,8 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
-import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2EnemiesState, Sts2HeadlessAdvisorState, Sts2WatchlistItem } from '@shared/types'
+import { CombatAdvisorWatchlist } from './WatchlistPanel'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
 import { planCombat } from './combatPlanner'
 import {
@@ -34,7 +35,9 @@ export function CombatAdvisor({
   enemiesState,
   currentSide,
   mode,
-  headlessState
+  headlessState,
+  watchlistItems,
+  watchlistPending
 }: {
   hand: Sts2Card[]
   drawPileCount: number
@@ -43,6 +46,8 @@ export function CombatAdvisor({
   currentSide?: number
   mode: 'live' | 'stub'
   headlessState: Sts2HeadlessAdvisorState | null
+  watchlistItems: Sts2WatchlistItem[]
+  watchlistPending: boolean
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const isStub = mode === 'stub'
@@ -219,7 +224,7 @@ export function CombatAdvisor({
             </StateValue>
           </StateGrid>
 
-          {plan && !headlessState?.recommendation ? (
+          {plan && plan.actions.length > 0 && !headlessState?.recommendation ? (
             <>
               <SectionHeading>
                 <span>LIMITED RULE-BASED ESTIMATE</span>
@@ -296,15 +301,22 @@ export function CombatAdvisor({
                 </EmptyNote>
               ) : (
                 <EmptyNote>
-                  The advisor will withhold recommendations rather than guess at unverified card
-                  effects or missing combat state.
+                  Combat advice is rebuilt from the current hand, piles, enemy state and replay.
+                  Run Intelligence below lists deck recommendations, not guaranteed combat actions.
                 </EmptyNote>
               )}
             </EmptyState>
+            {!isStub ? (
+              <CombatAdvisorWatchlist
+                items={watchlistItems}
+                pending={watchlistPending}
+                cardData={cardData}
+              />
+            ) : null}
           )}
 
           <Footer>
-            Recommendations are estimates, not game actions. New draws trigger a fresh calculation.
+            Recommendations are estimates, not game actions. Card plays, draws, turn changes and enemy-state changes queue a fresh SpireNet replay and search.
           </Footer>
         </Body>
       ) : null}

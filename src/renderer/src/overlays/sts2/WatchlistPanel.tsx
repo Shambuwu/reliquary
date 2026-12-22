@@ -440,6 +440,138 @@ export function WatchlistPanel({
   )
 }
 
+
+/** Compact Run Intelligence view embedded below the Combat Advisor's empty state. */
+export function CombatAdvisorWatchlist({
+  items,
+  pending,
+  cardData
+}: {
+  items: Sts2WatchlistItem[]
+  pending: boolean
+  cardData: Sts2CardData | null
+}): JSX.Element | null {
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const safeItems = (Array.isArray(items) ? items : []).filter((item) =>
+    !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
+    Number.isFinite(item.score) && Number.isFinite(item.baseScore) &&
+    Number.isFinite(item.synergyLift) && Number.isFinite(item.ownedCopies)
+  )
+  const sortedItems = [...safeItems].sort((a, b) =>
+    b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  )
+  const synergies = sortedItems.filter((item) => item.scoreType === 'synergy')
+  const topCards = sortedItems.filter((item) => item.scoreType === 'support' && item.ownedCopies === 0)
+  const visibleItems = [...synergies, ...topCards]
+  const active = visibleItems.find((item) => item.id === hoveredId) ?? null
+  const activeInfo = active ? cardData?.[active.id] : undefined
+
+  if (!pending && visibleItems.length === 0) return null
+
+  return (
+    <EmbeddedPanel
+      className="interactive"
+      aria-label="Run Intelligence card recommendations"
+      onMouseEnter={activateOverlayInput}
+      onMouseLeave={() => {
+        setHoveredId(null)
+        releaseOverlayInput()
+      }}
+    >
+      <EmbeddedHeader>
+        <div>
+          <EmbeddedOverline>RUN INTELLIGENCE</EmbeddedOverline>
+          <EmbeddedTitle>Cards to look for</EmbeddedTitle>
+        </div>
+        <EmbeddedCount>{pending ? '…' : visibleItems.length}</EmbeddedCount>
+      </EmbeddedHeader>
+      <EmbeddedSubhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</EmbeddedSubhead>
+      <Category>
+        <CategoryHeading>
+          <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
+          <CategoryNote>Measured positive card/relic interactions</CategoryNote>
+        </CategoryHeading>
+        {synergies.length > 0 ? (
+          <List>
+            {synergies.map((item, index) => (
+              <RecommendationRow
+                key={item.id} item={item} rank={index + 1} info={cardData?.[item.id]}
+                active={hoveredId === item.id} register={() => undefined}
+                onHover={() => setHoveredId(item.id)}
+              />
+            ))}
+          </List>
+        ) : (
+          <EmptyState>{pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
+        )}
+      </Category>
+      <Category>
+        <CategoryHeading>
+          <CategoryTitle>TOP CARDS</CategoryTitle>
+          <CategoryNote>Card quality adjusted by pairwise lift and archetype fit</CategoryNote>
+        </CategoryHeading>
+        {topCards.length > 0 ? (
+          <List>
+            {topCards.map((item, index) => (
+              <RecommendationRow
+                key={item.id} item={item} rank={index + 1} info={cardData?.[item.id]}
+                active={hoveredId === item.id} register={() => undefined}
+                onHover={() => setHoveredId(item.id)}
+              />
+            ))}
+          </List>
+        ) : (
+          <EmptyState>{pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
+        )}
+      </Category>
+      {active ? (
+        <EmbeddedPreview>
+          <DetailHeader>
+            <DetailArt $color={activeInfo?.color ?? 'colorless'} $id={active.id} />
+            <DetailIdentity>
+              <DetailName>{active.name}</DetailName>
+              <DetailScore $score={active.score}>
+                {active.scoreType === 'synergy' ? `${active.score} SYNERGY SCORE` : `${active.score} CARD SCORE`}
+              </DetailScore>
+              <ScoreBreakdown>
+                Base {active.baseScore} · Pairwise lift {active.synergyLift.toFixed(2)}×
+                {active.coachScore == null ? '' : ` · Archetype fit ${Math.round(active.coachScore)}/100`}
+                {active.winnerSupport == null ? '' : ` · Winner support ${Math.round(active.winnerSupport)}%`}
+              </ScoreBreakdown>
+              <Meta>
+                {[activeInfo?.type, activeInfo?.rarity, activeInfo?.cost != null ? `${activeInfo.cost} energy` : null]
+                  .filter(Boolean).join(' · ') || 'Card details'}
+              </Meta>
+            </DetailIdentity>
+          </DetailHeader>
+          {activeInfo?.description ? (
+            <CardDescription>{plainCardText(activeInfo.description)}</CardDescription>
+          ) : (
+            <MutedText>Card rules text is not available in the current catalog.</MutedText>
+          )}
+          {activeInfo?.upgradeDescription ? (
+            <UpgradeText>Upgrade: {plainCardText(activeInfo.upgradeDescription)}</UpgradeText>
+          ) : null}
+          {active.reason ? <EmbeddedReason>{active.reason}</EmbeddedReason> : null}
+          {active.contributions && active.contributions.length > 0 ? (
+            <EmbeddedContributions>
+              <ContributionHeading>Measured card / relic interactions</ContributionHeading>
+              {active.contributions.slice(0, 4).map((source) => (
+                <EmbeddedContribution key={source.sourceType + ':' + source.id}>
+                  <span>{source.name}</span>
+                  <strong>{source.lift == null ? '—' : source.lift.toFixed(2) + '×'}</strong>
+                </EmbeddedContribution>
+              ))}
+            </EmbeddedContributions>
+          ) : null}
+        </EmbeddedPreview>
+      ) : (
+        <EmbeddedHint>Hover or focus a card to preview its art, rules text and measured synergies.</EmbeddedHint>
+      )}
+    </EmbeddedPanel>
+  )
+}
+
 function SmithRecommendationRow({ item, rank }: { item: Sts2SmithingRecommendation; rank: number }): JSX.Element {
   return (
     <SmithRow title={`${item.name}: Upgrade Elo ${item.elo == null ? 'unavailable' : item.elo.toFixed(0)}`}>
@@ -884,3 +1016,49 @@ const SourceStats = styled.div`
   color: var(--sts-color-green); font: 9px 'Cascadia Code', monospace;
 `
 
+
+
+const EmbeddedPanel = styled.section`
+  display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 8px 5px 7px;
+  color: #fff2d6;
+  background: linear-gradient(155deg, oklch(0.18 0.025 300 / 96%), oklch(0.10 0.018 295 / 98%));
+  border: 1px solid oklch(0.78 0.09 78 / 30%); border-radius: 7px;
+  box-shadow: inset 0 1px oklch(1 0 0 / 6%);
+`
+const EmbeddedHeader = styled.div`
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 4px 5px; border-bottom: 1px solid oklch(0.78 0.09 78 / 20%);
+`
+const EmbeddedOverline = styled.div`
+  color: var(--brand-soft); font: 700 7px/1.2 'Montserrat', sans-serif; letter-spacing: 0.14em;
+`
+const EmbeddedTitle = styled.div`
+  margin-top: 2px; color: #fff3d4; font: 400 14px/1.1 'Kreon', Georgia, serif;
+`
+const EmbeddedCount = styled.span`
+  color: var(--sts-color-gold); font: 700 10px 'Cascadia Code', monospace;
+`
+const EmbeddedSubhead = styled.div`
+  padding: 2px 4px 4px; color: oklch(0.78 0.025 80); font: 500 8px 'Montserrat', sans-serif;
+`
+const EmbeddedPreview = styled.div`
+  width: 100%; padding: 8px;
+  background: linear-gradient(155deg, oklch(0.16 0.025 300 / 96%), oklch(0.09 0.018 295 / 98%));
+  border: 1px solid oklch(0.78 0.09 78 / 30%); border-radius: 6px;
+  box-shadow: inset 0 1px oklch(1 0 0 / 5%);
+`
+const EmbeddedReason = styled.div`
+  margin-top: 7px; color: oklch(0.72 0.025 80); font: 8px/1.4 'Montserrat', sans-serif;
+`
+const EmbeddedContributions = styled.div`
+  display: flex; flex-direction: column; gap: 3px; margin-top: 8px; padding-top: 7px;
+  border-top: 1px solid oklch(1 0 0 / 10%);
+`
+const EmbeddedContribution = styled.div`
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  color: #f0dfc0; font: 8px/1.35 'Montserrat', sans-serif;
+  strong { color: var(--sts-color-green); font: 600 8px 'Cascadia Code', monospace; }
+`
+const EmbeddedHint = styled.div`
+  padding: 2px 5px 1px; color: oklch(0.65 0.02 80); font: 7px/1.35 'Montserrat', sans-serif;
+`

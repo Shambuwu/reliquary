@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.48', 'app version should keep SpireNet metadata outside the immutable host dist');
+assert.equal(pkg.version, '0.10.49', 'app version should include embedded Run Intelligence and live replay refresh');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
@@ -38,7 +38,7 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
-const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap] = await Promise.all([
+const [main, preload, shared, titleBar, app, page, manager, hostClient, builder, bootstrap, combatAdvisor, sts2Overlay] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
   read('src/shared/types.ts'),
@@ -48,7 +48,9 @@ const [main, preload, shared, titleBar, app, page, manager, hostClient, builder,
   read('src/main/headless/SpireNetManager.ts'),
   read('src/main/headless/SpireNetHostClient.ts'),
   read('scripts/build-headless-host.ps1'),
-  read('scripts/setup-spirenet.ps1')
+  read('scripts/setup-spirenet.ps1'),
+  read('src/renderer/src/overlays/sts2/CombatAdvisor.tsx'),
+  read('src/renderer/src/overlays/sts2/Sts2Overlay.tsx')
 ]);
 
 assert.ok(titleBar.includes("id: 'spirenet', label: 'SpireNet', to: '/spirenet'"));
@@ -58,6 +60,11 @@ assert.ok(page.includes('Installation and connection'));
 assert.ok(page.includes('Combat verification'));
 assert.ok(page.includes('Choose game folder'));
 assert.ok(page.includes('Install SpireNet'));
+assert.ok(combatAdvisor.includes('CombatAdvisorWatchlist'));
+assert.ok(combatAdvisor.includes('watchlistItems'));
+assert.ok(sts2Overlay.includes('watchlistItems={layout?.watchlist?.items ?? []}'));
+assert.ok(main.includes('currentHeadlessRevisionKey'));
+assert.ok(main.includes('pendingHeadlessAttemptKey'));
 assert.ok(page.includes('role="progressbar"'));
 assert.ok(page.includes('runtime?.progressPercent'));
 assert.ok(!page.includes('animation: progress'), 'setup progress must be determinate');

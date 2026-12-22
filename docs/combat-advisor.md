@@ -499,3 +499,10 @@ Enemy identity must come from `Creature.Monster.Id.Entry`, not `Creature.ModelId
 The Scry power reader now reads PowerModel's `_amount` and `_skipNextDurationTick` backing fields because inherited getters are not reliably exposed on concrete subclasses such as RavenousPower. MonsterModel.NextMove falls back to its generated auto-property backing field when inherited property lookup fails. Power identity, amount, and complete-list checks remain strict.
 
 Identical power-reader failures are logged once and emitted again only if the failure changes or the read recovers. Enemy-state rejection identifies the exact missing field. Local-player resolution falls back to the sole player only when exactly one player is present; multiplayer seat identity is never guessed.
+
+
+## Embedded Run Intelligence and current-state replay refresh (0.10.49)
+
+The live Combat Advisor embeds the Run Intelligence "Cards to look for" rankings below its empty combat-sequence state, reusing the same card-art rows, synergy/top-card grouping, scores, and hover/focus card preview. These remain deck recommendations, not claims that a card is currently playable.
+
+SpireNet verification/search is keyed to the current ordered replay prefix and normalized live combat state. If a card play, draw, turn transition, or enemy update arrives while a branch search is running, the previous result is suppressed, the latest snapshot is queued, and a fresh isolated replay/search starts when the current request finishes. Card-play replay decode failures identify the specific unavailable network-action field. A nullable target ID remains valid for non-target card plays.

@@ -676,6 +676,7 @@ export interface RawCombatReplayEvent {
   choiceDeckCardIndexes: number[] | null
   choiceCanonicalCardIds: string[] | null
   complete: boolean
+  diagnostic?: string | null
 }
 
 /** Read-only, bounded delta from the game's CombatReplayWriter._replay. */
@@ -789,7 +790,8 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
     choiceCombatCardIndexes: null,
     choiceDeckCardIndexes: null,
     choiceCanonicalCardIds: null,
-    complete: false
+    complete: false,
+    diagnostic: null
   };
 
   try {
@@ -800,28 +802,50 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
         if (!action) return base;
         const actionType = action.className.split(".").pop() ?? action.className;
         const common = { ...base, kind: "game-action" as const, actionType, playerId };
-        if (!playerId) return common;
+        if (playerId === null || playerId.length === 0) {
+          return { ...common, diagnostic: "GameAction replay event has no playerId." };
+        }
 
         if (actionType === "NetPlayCardAction") {
           const cardRead = replayObjectField(action, "card");
           const modelRead = replayObjectField(action, "modelId");
           const targetRead = replayNumberField(action, "targetId");
-          const cardIndex = cardRead.ok && cardRead.value
-            ? safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null)
+          const missing: string[] = [];
+          let cardIndex: number | null = null;
+          let modelId: string | null = null;
+
+          if (cardRead.ok && cardRead.value) {
+            cardIndex = safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null);
+            if (!Number.isInteger(cardIndex)) {
+              cardIndex = null;
+              missing.push("card.CombatCardIndex");
+            }
+          } else {
+            missing.push("card");
+          }
+
+          if (modelRead.ok && modelRead.value) {
+            modelId = safeReplay(() => modelRead.value!.string("Entry", true), null);
+            if (typeof modelId !== "string" || modelId.length === 0) {
+              modelId = null;
+              missing.push("modelId.Entry");
+            }
+          } else {
+            missing.push("modelId");
+          }
+
+          if (!targetRead.ok) missing.push("targetId");
+          const diagnostic = missing.length > 0
+            ? "NetPlayCardAction unreadable fields: " + missing.join(", ")
             : null;
-          const modelId = modelRead.ok && modelRead.value
-            ? safeReplay(() => modelRead.value!.string("Entry", true), null)
-            : null;
+
           return {
             ...common,
             modelId,
             cardIndex,
             targetId: targetRead.value,
-            complete: cardRead.ok && !!cardRead.value &&
-              modelRead.ok && !!modelRead.value &&
-              targetRead.ok &&
-              Number.isInteger(cardIndex) && cardIndex !== null &&
-              typeof modelId === "string" && modelId.length > 0
+            diagnostic,
+            complete: missing.length === 0
           };
         }
 
@@ -1092,7 +1116,8 @@ export function readCombatReplay(context: GodotContext): RawCombatReplay {
             actionType ? `action=${actionType}` : null
           ].filter((value): value is string => value !== null)
           readComplete = false
-          readDiagnostic = `replay event ${index} (${details.join(', ')}) is incomplete or unsupported`
+          readDiagnostic = `replay event ${index} (${details.join(', ')}) is incomplete or unsupported` +
+            (item.diagnostic ? `: ${item.diagnostic}` : '')
           break
         }
         decoded.push(item)
