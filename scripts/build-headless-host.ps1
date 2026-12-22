@@ -3,6 +3,7 @@ param(
     [string]$GameDir = $env:STS2_GAME_DIR,
     [string]$OutputDir,
     [string]$WorkDir,
+    [string]$PolicyDir,
     [string]$PythonExe = "python",
     [string]$DotnetExe = "dotnet"
 )
@@ -28,8 +29,12 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 if ([string]::IsNullOrWhiteSpace($WorkDir)) {
     $WorkDir = Join-Path $repoRoot ".cache\headless"
 }
+if ([string]::IsNullOrWhiteSpace($PolicyDir)) {
+    $PolicyDir = Join-Path $WorkDir "spire-advisor-policy"
+}
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
 $WorkDir = [IO.Path]::GetFullPath($WorkDir)
+$PolicyDir = [IO.Path]::GetFullPath($PolicyDir)
 $gameRoot = (Resolve-Path $GameDir).Path
 $releaseInfoPath = Join-Path $gameRoot "release_info.json"
 if (-not (Test-Path $releaseInfoPath)) {
@@ -45,11 +50,19 @@ switch ($expectedVersion) {
         $expectedCommit = "cc1f9462"
         $expectedHash = "3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5"
         $gameCompatPatchName = "patch-spirenet-v111-compat.ps1"
+        $sourceTag = "v1.1"
+        $cacheName = "spirenet-v1.1"
+        $shadowReplayPatchName = "patch-spirenet-shadow-replay.ps1"
+        $hostEngine = "SpireNet v1.1"
     }
     "v0.115.0" {
         $expectedCommit = "5b7e59a8"
         $expectedHash = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
-        $gameCompatPatchName = "patch-spirenet-v115-compat.ps1"
+        $gameCompatPatchName = "patch-spirenet-v115-compat-v22.ps1"
+        $sourceTag = "v2.2"
+        $cacheName = "spirenet-v2.2"
+        $shadowReplayPatchName = "patch-spirenet-shadow-replay-v22.ps1"
+        $hostEngine = "SpireNet v2.2"
     }
     default {
         throw "Unsupported STS2 host profile '$expectedVersion'. Supported profiles: v0.111.1/cc1f9462 and v0.115.0/5b7e59a8."
@@ -86,9 +99,9 @@ if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch "Python 3\.") {
 
 # Build artifacts are deliberately outside the installed application directory.
 # The prepared game assemblies remain in WorkDir and are never copied into the app.
-$cacheRoot = Join-Path $WorkDir "spirenet-v1.1"
+$cacheRoot = Join-Path $WorkDir $cacheName
 $downloadRoot = Join-Path $cacheRoot "download"
-$archivePath = Join-Path $downloadRoot "spirenet-v1.1.zip"
+$archivePath = Join-Path $downloadRoot ("spirenet-" + $sourceTag + ".zip")
 $extractRoot = Join-Path $downloadRoot "source"
 $hostRoot = Join-Path $cacheRoot "host"
 New-Item -ItemType Directory -Force -Path $downloadRoot | Out-Null
@@ -96,8 +109,8 @@ if (Test-Path $extractRoot) { Remove-Item -Recurse -Force $extractRoot }
 if (Test-Path $hostRoot) { Remove-Item -Recurse -Force $hostRoot }
 New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
 
-$archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/v1.1.zip"
-Write-ProgressLine 45 "Downloading the pinned SpireNet v1.1 source"
+$archiveUrl = "https://github.com/YuuLuo/spirenet/archive/refs/tags/" + $sourceTag + ".zip"
+Write-ProgressLine 45 ("Downloading the pinned SpireNet " + $sourceTag + " source")
 Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
 & tar.exe -xf $archivePath -C $extractRoot
 if ($LASTEXITCODE -ne 0) { throw "SpireNet source archive extraction failed." }
@@ -128,7 +141,7 @@ $gameCompatPatch = Join-Path $repoRoot ("scripts\" + $gameCompatPatchName)
 if ($LASTEXITCODE -ne 0) { throw "SpireNet game API compatibility patch failed for $expectedVersion/$expectedCommit." }
 
 $patchRoot = Join-Path $repoRoot "headless\spirenet-patches"
-$shadowReplayPatch = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay.ps1"
+$shadowReplayPatch = Join-Path $repoRoot ("scripts\" + $shadowReplayPatchName)
 if (-not (Test-Path $shadowReplayPatch)) {
     throw "Reliquary SpireNet replay patch script is missing."
 }
