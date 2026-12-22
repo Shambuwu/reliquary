@@ -309,5 +309,130 @@ foreach ($needle in @(
     }
 }
 
-Write-Host "OK: SpireNet v1.1 source adapters and exact-replay patches passed for STS2 public v0.111.1 and public-beta v0.115.0."
+# Exercise the pretrained-policy host path against its exact upstream source tag.
+$v22WorkRoot = Join-Path $workRoot "v2.2"
+$v22DownloadRoot = Join-Path $v22WorkRoot "download"
+$v22ExtractRoot = Join-Path $v22DownloadRoot "source"
+$v22HostRoot = Join-Path $v22WorkRoot "host"
+$v22Archive = Join-Path $v22DownloadRoot "spirenet-v2.2.zip"
+New-Item -ItemType Directory -Force -Path $v22DownloadRoot | Out-Null
+Write-Host "Downloading pinned SpireNet v2.2 source for pretrained-policy host compatibility check."
+Invoke-WebRequest -Uri "https://github.com/YuuLuo/spirenet/archive/refs/tags/v2.2.zip" -OutFile $v22Archive
+New-Item -ItemType Directory -Force -Path $v22ExtractRoot | Out-Null
+& tar.exe -xf $v22Archive -C $v22ExtractRoot
+if ($LASTEXITCODE -ne 0) { throw "Could not extract pinned SpireNet v2.2 source archive." }
+
+$v22SourceRoot = Get-ChildItem -Path $v22ExtractRoot -Directory | Select-Object -First 1
+if (-not $v22SourceRoot) { throw "SpireNet v2.2 archive did not contain a source directory." }
+$v22SourceHost = Join-Path $v22SourceRoot.FullName "host"
+foreach ($relative in @(
+    "SpireHost\SpireHost.csproj",
+    "SpireHost.Driver\HostSession.cs",
+    "SpireHost.Search\ShadowServe.cs",
+    "SpireHost.Obs\Encoding\ObsEncoder.Combat.cs",
+    "SpireHost.Core\Boot\VeteranProfile.cs",
+    "SpireHost.Core\Boot\Bootstraps.cs",
+    "SpireHost.Replay\McrReplayer.cs"
+)) {
+    if (-not (Test-Path (Join-Path $v22SourceHost $relative))) {
+        throw "Pinned SpireNet v2.2 source is missing $relative."
+    }
+}
+Copy-Item -Recurse -Force $v22SourceHost $v22HostRoot
+
+$v22CompatPatch = Join-Path $repoRoot "scripts\patch-spirenet-v115-compat-v22.ps1"
+& $v22CompatPatch -HostRoot $v22HostRoot
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v2.2 STS2 v0.115.0 compatibility patch failed." }
+
+$v22Assembly = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Core\Boot\GameAssemblies.cs")
+if (-not $v22Assembly.Contains('PinnedSts2Sha256 = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"') -or
+    -not $v22Assembly.Contains('PinnedVersion = "v0.115.0"') -or
+    -not $v22Assembly.Contains('PinnedCommit = "5b7e59a8"')) {
+    throw "SpireNet v2.2 GameAssemblies does not pin the expected STS2 v0.115.0 binary."
+}
+$v22Melody = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Obs\Encoding\ObsEncoder.Combat.cs")
+if ($v22Melody.Contains("MelodyCmd.PlayedThisTurn") -or
+    -not $v22Melody.Contains("MelodyCmd.Walk(p, null).Held")) {
+    throw "SpireNet v2.2 still uses the removed v0.115.0 MelodyCmd API."
+}
+$v22Profile = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Core\Boot\VeteranProfile.cs")
+foreach ($needle in @(
+    'SetStandardModeStat(cs, "TotalWins", 1);',
+    'SetStandardModeStat(cs, "TotalLosses", 1);',
+    'GetProgressRunCount(p)',
+    'GetCharacterRunCount(cs)',
+    'StandardStats',
+    'GetStatsForMode',
+    'GetTotalNumberOfRuns',
+    'GetTotalNumberOfWins',
+    'GetTotalNumberOfLosses'
+)) {
+    if (-not $v22Profile.Contains($needle)) {
+        throw "SpireNet v2.2 VeteranProfile is missing the v0.115.0 mode-stat adapter: $needle"
+    }
+}
+if ($v22Profile.Contains('cs.TotalWins') -or
+    $v22Profile.Contains('cs.TotalLosses') -or
+    $v22Profile.Contains('p.NumberOfRuns')) {
+    throw "SpireNet v2.2 VeteranProfile still compiles against removed flat statistics members."
+}
+$v22Bootstraps = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Core\Boot\Bootstraps.cs")
+if (-not $v22Bootstraps.Contains('ExpectedBundleSha256 = "__BUNDLE_SHA256__";') -or
+    -not $v22Bootstraps.Contains('ExpectedBundleSha256NoTrailingLf = "__BUNDLE_SHA256_NO_LF__";') -or
+    -not $v22Bootstraps.Contains('GetProperty("version").GetString() != "v0.115.0"')) {
+    throw "SpireNet v2.2 localization bootstrap is not parameterized for the local v0.115.0 game bundle."
+}
+$v22Ledger = Get-Content -Raw -Path (Join-Path $v22HostRoot "FIDELITY.md")
+if (-not $v22Ledger.Contains("LocManager.Instance is populated from the selected game's locally extracted English bundle")) {
+    throw "SpireNet v2.2 fidelity ledger was not updated for local v0.115.0 localization."
+}
+$v22Replayer = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Replay\McrReplayer.cs")
+if (-not $v22Replayer.Contains('r.version != "v0.115.0" || r.gitCommit != "5b7e59a8"') -or
+    -not $v22Replayer.Contains('host is v0.115.0/5b7e59a8')) {
+    throw "SpireNet v2.2 replay preflight is not pinned to STS2 v0.115.0."
+}
+
+$v22ReplayPatch = Join-Path $repoRoot "scripts\patch-spirenet-shadow-replay-v22.ps1"
+& $v22ReplayPatch -HostRoot $v22HostRoot -PatchRoot $patchRoot -GameVersion "v0.115.0" -GameCommit "5b7e59a8"
+if ($LASTEXITCODE -ne 0) { throw "SpireNet v2.2 exact replay and policy-history patch failed." }
+
+$v22Bootstrap = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\ShadowReplayBootstrap.cs")
+if (-not $v22Bootstrap.Contains('using System.Linq;') -or
+    -not $v22Bootstrap.Contains('header.RewardIds.Select(id => checked((int)id)).ToList()')) {
+    throw "SpireNet v2.2 replay bootstrap does not adapt reward IDs to the v0.115.0 List<int> API."
+}
+$v22Session = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Driver\HostSession.cs")
+if (-not $v22Session.Contains('Registry.SetLifecycle(new ShadowReplayBootstrapLifecycle());')) {
+    throw "SpireNet v2.2 HostSession is missing the typed MCR replay lifecycle."
+}
+$v22Shadow = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Search\ShadowServe.cs")
+foreach ($needle in @(
+    'using MegaCrit.Sts2.Core.Multiplayer.Serialization;',
+    'bool exactReplay = ReadBool(req, "exact_replay", false);',
+    'mode is not ("fight" or "verify_only" or "decision")',
+    'ShadowReplayMapping.NextRelevantEvent',
+    'ShadowLiveStateMatcher.Compare',
+    'ShadowDecisionSnapshot.Capture',
+    '["policy_history"] = driver.PolicyHistory',
+    '["decision_snapshot"] = driver.DecisionSnapshot',
+    'or "decision";'
+)) {
+    if (-not $v22Shadow.Contains($needle)) {
+        throw "SpireNet v2.2 ShadowServe is missing typed policy replay integration: $needle"
+    }
+}
+foreach ($relative in @(
+    "SpireHost.Driver\ShadowReplayBootstrap.cs",
+    "SpireHost.Search\ShadowReplayMapping.cs",
+    "SpireHost.Search\ShadowLiveStateMatcher.cs",
+    "SpireHost.Search\ShadowDecisionSnapshot.cs"
+)) {
+    if (-not (Test-Path (Join-Path $v22HostRoot $relative))) {
+        throw "Patched SpireNet v2.2 host is missing $relative."
+    }
+}
+
+Write-Host "OK: SpireNet v2.2 compatibility and exact policy-history patches passed against STS2 v0.115.0 source."
+
+Write-Host "OK: SpireNet v1.1 legacy and v2.2 pretrained-policy source adapters passed for STS2 public v0.111.1 and public-beta v0.115.0."
 
