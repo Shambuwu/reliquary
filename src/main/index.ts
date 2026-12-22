@@ -1212,8 +1212,12 @@ function wireScry(): void {
   scryProvider = new Sts2ScryProvider({
     emit: emitSnapshot,
     onCombatReplay: (replay, save) => {
+      // Replay publication happens before the raw snapshot callback for the
+      // same reader poll. Never verify here: doing so can pair this replay
+      // prefix with the previous poll's combat state when the event count has
+      // not changed. onRaw installs the matching raw snapshot and is the only
+      // entry point allowed to start live-state verification.
       latestLiveCombatCheckpoint = { replay, save }
-      tryVerifyLatestCombat()
       if (
         save?.status === 'matched' &&
         replay.replayToken !== null &&
