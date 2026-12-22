@@ -40,7 +40,6 @@ const advisorHostSync = await read('scripts/sync-spireadvisor-hostsrc-v19.ps1');
 const headlessHostBuild = await read('scripts/build-headless-host.ps1');
 assert.ok(headlessHostBuild.includes('$policyVocab = Join-Path $PolicyDir "vocab"'), 'SpireAdvisor runtime vocab must be installed at PolicyDir/vocab');
 assert.ok(headlessHostBuild.includes('$serverRemovalRatings.vocab_hash -ne $serverPolicyCatalog.vocab_hash'), 'policy removal-ratings hash must be checked against the policy catalog hash');
-assert.ok(manager.includes("return join(this.policyDirectory, 'vocab')"), 'SpireAdvisor must receive the policy vocabulary directory outside the immutable host dist');
 assert.ok(!headlessHostBuild.includes('$runtimeRemovalRatingsPath'), 'builder must not add sidecars to the immutable SpireNet host dist');
 const installBootstrapSmoke = await read('scripts/spirenet-install-bootstrap-smoke.ps1');
 const installFullSmoke = await read('scripts/spirenet-install-full-smoke.ps1');
@@ -111,6 +110,7 @@ assert.ok(shared.includes('spireNetDownloadModels(): Promise<SpireNetRuntimeStat
 assert.ok(main.includes('IPC.SpireNetDownloadModels'));
 assert.ok(preload.includes('IPC.SpireNetDownloadModels'));
 assert.ok(manager.includes('new SpireNetModelLibrary('));
+assert.ok(manager.includes("return join(this.policyDirectory, 'vocab')"), 'SpireAdvisor must receive the policy vocabulary directory outside the immutable host dist');
 assert.ok(manager.includes('this.modelLibrary.downloadAll()'));
 assert.ok(modelLibrary.includes("const RELEASE = 'v2.2'"));
 assert.ok(modelLibrary.includes('SHA-256'));
