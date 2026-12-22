@@ -13,7 +13,7 @@ const read = (path) => readFile(join(root, path), 'utf8');
 const exists = async (path) => access(join(root, path));
 
 const pkg = JSON.parse(await read('package.json'));
-assert.equal(pkg.version, '0.10.61', 'app version should include the full SpireNet installer smoke test and .NET 9 SDK pin');
+assert.equal(pkg.version, '0.10.62', 'app version should include the SpireNet removal-ratings sidecar deployment fix');
 const extraResources = pkg.build.extraResources ?? [];
 const packaged = new Map(extraResources.map((item) => [item.to, item.from]));
 const requiredResources = [
