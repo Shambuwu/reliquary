@@ -142,22 +142,24 @@ export function CombatAdvisor({
                 <span>SPIRENET ENGINE</span>
                 <EngineStatusValue>
                   {headlessState?.status === 'recommended'
-                    ? 'ACTION SEQUENCE READY'
-                    : headlessState?.status === 'searching'
-                      ? 'SEARCHING BRANCHES'
-                      : headlessState?.status === 'verified'
-                        ? 'STATE VERIFIED'
-                        : headlessState?.status === 'verifying'
-                          ? 'REPLAYING'
-                          : headlessState?.status === 'preparing'
-                            ? 'PREPARING'
-                            : headlessState?.status === 'unavailable'
-                              ? 'NOT INSTALLED'
-                              : headlessState?.status === 'rejected'
-                                ? 'STATE REJECTED'
-                                : headlessState?.status === 'error'
-                                  ? 'ENGINE ERROR'
-                                  : 'NOT VERIFIED'}
+                    ? 'PRETRAINED POLICY READY'
+                    : headlessState?.status === 'inferring'
+                      ? 'RUNNING PRETRAINED POLICY'
+                      : headlessState?.status === 'searching'
+                        ? 'EVALUATING POLICY OUTPUT'
+                        : headlessState?.status === 'verified'
+                          ? 'STATE VERIFIED'
+                          : headlessState?.status === 'verifying'
+                            ? 'REPLAYING'
+                            : headlessState?.status === 'preparing'
+                              ? 'PREPARING'
+                              : headlessState?.status === 'unavailable'
+                                ? 'NOT INSTALLED'
+                                : headlessState?.status === 'rejected'
+                                  ? 'STATE REJECTED'
+                                  : headlessState?.status === 'error'
+                                    ? 'POLICY ERROR'
+                                    : 'NOT VERIFIED'}
                 </EngineStatusValue>
               </EngineStatusTop>
               <EngineStatusDetail>
@@ -168,13 +170,21 @@ export function CombatAdvisor({
                   Matched {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
                 </EngineStatusDetail>
               ) : null}
-              {headlessState?.recommendation ? (
+              {headlessState?.policyModelFile ? (
                 <EngineStatusDetail>
-                  Explored {headlessState.searchNodes} branches to depth {headlessState.searchDepth} in {headlessState.searchElapsedMs} ms. {headlessState.searchComplete ? 'Configured search budget completed.' : 'Search stopped at its configured budget.'} Recommendation quality: {headlessState.confidence ?? 'uncertain'}.
+                  Checkpoint: {headlessState.policyModelFile}
+                  {headlessState.policyInferenceMs != null ? ' · ' + headlessState.policyInferenceMs.toFixed(1) + ' ms inference' : ''}
                 </EngineStatusDetail>
-              ) : headlessState?.liveStateMatch === true ? (
+              ) : null}
+              {headlessState?.policyWinProbability != null || headlessState?.policyValue != null ? (
                 <EngineStatusDetail>
-                  Live state was reconstructed, but no engine-backed action sequence is currently available.
+                  {headlessState.policyWinProbability != null ? 'Predicted P(win): ' + (headlessState.policyWinProbability * 100).toFixed(1) + '%' : ''}
+                  {headlessState.policyValue != null ? (headlessState.policyWinProbability != null ? ' · ' : '') + 'Policy value: ' + headlessState.policyValue.toFixed(3) : ''}
+                  {headlessState.policyEntropy != null ? ' · Entropy: ' + headlessState.policyEntropy.toFixed(3) : ''}
+                </EngineStatusDetail>
+              ) : headlessState?.liveStateMatch === true && !headlessState.recommendation ? (
+                <EngineStatusDetail>
+                  Live state was reconstructed, but no pretrained policy suggestion is currently available.
                 </EngineStatusDetail>
               ) : null}
             </EngineStatus>
@@ -359,7 +369,7 @@ function RecommendedSequence({
   searchDepth: number
   rootActionsEvaluated: number
   rootActionsTotal: number
-  confidence: 'approximate' | 'uncertain' | null
+  confidence: 'policy' | 'approximate' | 'uncertain' | null
 }): JSX.Element {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
   const mainSteps = recommendation.sequence.map((action,index) => sequenceStepView(action,index,'recommended',cardData))
@@ -390,7 +400,11 @@ function RecommendedSequence({
   )
   return (
     <RecommendedPanel aria-label="SpireNet recommended action sequence">
-      <RecommendedHeader><span>RECOMMENDED ACTION ORDER</span><RecommendedConfidence>{confidence ?? 'UNCERTAIN'}</RecommendedConfidence></RecommendedHeader>
+      <RecommendedHeader><span>PRETRAINED POLICY RANKING</span><RecommendedConfidence>
+        {recommendation.probability != null
+          ? (recommendation.probability * 100).toFixed(1) + '% PROBABILITY'
+          : confidence ?? 'UNCERTAIN'}
+      </RecommendedConfidence></RecommendedHeader>
       {mainSteps.length ? <SequenceStrip aria-label="Recommended action sequence">{mainSteps.map((step,index)=>renderStep(step,index))}</SequenceStrip>
         : <SequenceEmpty>No actionable steps were returned by the engine search.</SequenceEmpty>}
       {alternativeSteps.length ? (
@@ -402,7 +416,7 @@ function RecommendedSequence({
               <SequenceStrip $compact aria-label={'Alternative sequence '+(altIndex+1)}>
                 {steps.map((step,index)=>renderStep(step,index,true))}
               </SequenceStrip>
-              <AlternativeScore>{Math.round(alternative.score).toString()}</AlternativeScore>
+              <AlternativeScore>{alternative.probability != null ? (alternative.probability * 100).toFixed(1) + '%' : '—'}</AlternativeScore>
             </AlternativeRow>
           ))}
         </AlternativeSection>
@@ -429,7 +443,7 @@ function RecommendedSequence({
           </SequencePreviewText>
         </SequencePreview>
       ) : <SequenceHoverHint>Hover or focus a step to inspect its target or card choice.</SequenceHoverHint>}
-      <SequenceFooter>First actions {rootActionsEvaluated}/{rootActionsTotal} scored · {searchNodes} branches · depth {searchDepth}</SequenceFooter>
+      <SequenceFooter>Ranked {rootActionsEvaluated}/{rootActionsTotal} game legal actions by the pretrained checkpoint policy.</SequenceFooter>
     </RecommendedPanel>
   )
 }
