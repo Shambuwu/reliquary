@@ -1,6 +1,6 @@
 
 import { useMemo, useState } from 'react'
-import styled from 'styled-components'
+import styled, { keyframes } from 'styled-components'
 import { createPortal } from 'react-dom'
 import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
@@ -160,6 +160,7 @@ export function CombatAdvisor({
 
           {headlessState?.recommendation ? (
             <RecommendedSequence
+              key={headlessState.replayEvents}
               recommendation={headlessState.recommendation}
               alternatives={headlessState.alternatives}
               cardData={cardData}
@@ -365,7 +366,7 @@ function RecommendedSequence({
       right: Math.min(window.innerWidth - 258, window.innerWidth - edge + 8) })
   }
   const lines = [recommendation, ...alternatives].map((line, row) =>
-    line.sequence.map((step, index) => sequenceStepView(step, index, String(row), cardData)))
+    line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData)))
   const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
   const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
@@ -754,21 +755,36 @@ const RecommendedHeader = styled.div`
 const RecommendedConfidence = styled.span`
   color: #addcc7; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
 `
+// Translate a tile by exactly one column plus the gap. The strip stays
+// stationary, clipping the incoming third card without a scrollable track.
+const advanceCard = keyframes`
+  from { transform: translate3d(calc(100% + var(--gap)), var(--lift), 0); opacity: var(--previous-opacity); }
+  to { transform: translate3d(0, 0, 0); opacity: var(--rest-opacity); }
+`
+const revealCard = keyframes`
+  from { transform: translate3d(12px, 0, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: var(--rest-opacity); }
+`
 const SequenceStrip = styled.div<{ $from?: number }>`
-  display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 10px) / 3);
-  align-items: stretch; gap: 5px; padding: 2px 0 4px; overflow-x: auto;
-  scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: #786143 transparent;
-  > :nth-child(2) { opacity: .84; }
-  > :nth-child(n+3) { opacity: .58; }
+  --gap: 5px;
+  --lift: ${p => p.$from != null && p.$from > 0 ? '32px' : '0px'};
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch; gap: var(--gap); padding: 2px 0 4px; overflow: clip;
+  > button { --rest-opacity: 1; --previous-opacity: .84; opacity: var(--rest-opacity); }
+  > :nth-child(2) { --rest-opacity: .84; --previous-opacity: .58; }
+  > :nth-child(3) { --rest-opacity: .58; --previous-opacity: 0; }
   > :hover, > :focus-visible { opacity: 1; }
-  @keyframes advancePlay { from { transform: translateX(30%); opacity: .45; } }
-  @keyframes promotePlay { from { transform: translateY(74px); opacity: .45; } }
   @media (prefers-reduced-motion: no-preference) {
-    animation: ${p => p.$from == null ? 'none' : p.$from > 0 ? 'promotePlay' : 'advancePlay'} 240ms ease-out;
+    > button {
+      animation-name: ${p => p.$from == null ? revealCard : advanceCard};
+      animation-duration: ${p => p.$from == null ? '190ms' : '360ms'};
+      animation-timing-function: cubic-bezier(.22, .75, .22, 1);
+      transition: opacity 140ms ease;
+    }
   }
 `
 const SequenceTile = styled.button<{ $active: boolean; $compact: boolean }>`
-  scroll-snap-align: start; display: flex; flex-direction: column; text-align: left;
+  display: flex; flex-direction: column; text-align: left;
   min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; cursor: help;
   font: inherit; color: #fff1d2;
   --art-height: ${p => p.$compact ? '32px' : '76px'};

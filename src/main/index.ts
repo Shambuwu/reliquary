@@ -990,23 +990,23 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       replayVerified = true
 
       const snapshot = summary.decision_snapshot!
+      turnMemory.begin(JSON.stringify([replay.replayToken, characterId, selectedModel.model_file,
+        request.reset_flags, liveState.state.round_number, liveState.state.current_side]))
+      const rootKey = turnMemory.key(summary)
+      const advancedFrom = turnMemory.origin(rootKey)
       const forced = onlyEndTurn(snapshot)
       if (forced) {
         const step = policyStep(forced, energyOf(snapshot))
         publishHeadlessAdvisor({
           status: 'recommended', detail: 'End turn is the only legal action. No model evaluation needed.',
           liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
-          rngValidation: 'replayed-not-directly-compared', turnNote: 'End turn', advancedFrom: undefined,
+          rngValidation: 'replayed-not-directly-compared', turnNote: 'End turn', advancedFrom,
           recommendation: { label: step.label, verb: step.verb, cardId: null, targetId: null, score: 0, sequence: [step] },
           alternatives: [], searchDepth: 1, searchComplete: true, rootActionsTotal: 1
         })
         return
       }
 
-      turnMemory.begin(JSON.stringify([replay.replayToken, characterId, selectedModel.model_file,
-        request.reset_flags, liveState.state.round_number, liveState.state.current_side]))
-      const rootKey = turnMemory.key(summary)
-      const advancedFrom = turnMemory.origin(rootKey)
       let evaluations = 0
       const infer = (next: SpireNetShadowSummary): Promise<SpireAdvisorInference> => {
         evaluations++
