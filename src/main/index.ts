@@ -1242,7 +1242,12 @@ function wireScry(): void {
     },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
-    onRaw: (raw: RawSnapshot, ctx: RawTapContext) => {
+    onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint) => {
+      // The provider supplies the replay accumulator and matched save paired
+      // with this exact reader message. Never use the independently published
+      // onCombatReplay value here: its async save callback can advance between
+      // raw polls and create a replay/live-state pair from different moments.
+      latestLiveCombatCheckpoint = replayCheckpoint
       latestRawCombatSnapshot = raw
       recorder?.observe(raw, ctx)
       tryVerifyLatestCombat(ctx.seq)
