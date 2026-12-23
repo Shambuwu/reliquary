@@ -22,6 +22,28 @@ function resetCombatReplayCursor(): void {
   lastCombatReplayEventCount = 0
 }
 
+/** Reset the incremental cursor when the live state changed during a poll. */
+export function resetCombatReplayReadCursor(): void {
+  resetCombatReplayCursor()
+}
+
+/** Stable identity/count fence used to bracket all raw combat readers. */
+export interface CombatReplayFence {
+  token: string
+  eventCount: number
+}
+
+export function readCombatReplayFence(context: GodotContext): CombatReplayFence | null {
+  const manager = RunManager.getInstance(context)
+  const replay = manager?.CombatReplayWriter?.Replay ?? null
+  if (!replay) return null
+  const eventCount = replay.Events.length
+  if (!Number.isSafeInteger(eventCount) || eventCount < 0) {
+    throw new Error('Combat replay event count was invalid while fencing the raw snapshot.')
+  }
+  return { token: String(replay.baseAddress), eventCount }
+}
+
 function readErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
