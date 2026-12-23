@@ -72,7 +72,8 @@ export async function runRecommendationTests(): Promise<void> {
   assert.equal(list.find((r: any) => r.id === 'A').score, 93)
   const skip = await c.skipRecommendation('IRONCLAD', ['STRIKE', 'STRIKE'], ['RELIC'], ['A', 'B'], advice)
   assert.equal(skip.bestCardScore, 93)
-  assert.equal(skip.skipScore, 7)
+  assert.equal(skip.skipScore, null)
+  assert.equal(skip.decision, 'UNAVAILABLE')
   assert.equal(await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'D'], advice), null, 'unknown alternative blocks Skip')
 
   // Exercise the production provider entry point, not a parallel rendering formula.

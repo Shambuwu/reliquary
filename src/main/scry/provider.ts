@@ -1071,7 +1071,7 @@ export class Sts2ScryProvider {
       this.lastLayout = ''
       if (result) {
         this.dbg(
-          `skip advice: ${result.decision} (${result.skipScore}% relative skip score), ` +
+          `skip advice: ${result.decision} (no independent Skip utility), ` +
           `best offer=${result.bestCardName} ${result.bestCardScore}, ` +
           `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`} ` +
           `(evidence=${hasEvidence ? 'yes' : 'pending'})`

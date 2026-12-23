@@ -331,8 +331,8 @@ export interface Sts2ChoiceBadgeStats {
 
 /** Relative Skip-vs-take comparison for the current card reward. */
 export interface Sts2SkipRecommendation {
-  /** 100 minus the strongest offered card's deck-adjusted score. Not a probability. */
-  skipScore: number
+  /** Unavailable until unchanged-deck and card-addition utility can be compared. */
+  skipScore: null
   /** Historical win rate of the nearest winning archetype for the current deck. */
   runWinRate: number | null
   /** Current deck similarity to its nearest winning archetype, in percent. */
@@ -343,7 +343,7 @@ export interface Sts2SkipRecommendation {
   scoreEvidence?: RecommendationEvidence
   /** Aggregate community skip frequency, independent of the current deck. */
   communitySkipRate: number | null
-  decision: 'SKIP' | 'TAKE'
+  decision: 'UNAVAILABLE'
 }
 
 /** A single "hover tip" style stat panel positioned at a screen fraction. */

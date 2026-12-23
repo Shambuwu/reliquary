@@ -86,12 +86,12 @@ function SkipRecommendationBadge({
 }): JSX.Element {
   const left = Math.max(12, Math.min(88, panel.x * 100))
   const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
-  const skipFavoured = recommendation?.decision === 'SKIP'
+  const skipFavoured = false
   const communitySkipRate = recommendation?.communitySkipRate ?? panel.badge?.pickRate ?? null
   const title = recommendation
-    ? `Relative skip score ${recommendation.skipScore}/100. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} This is a relative comparison score, not a probability. Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
+    ? `No independent Skip evaluation is available. Card ratings do not measure the value of leaving the deck unchanged. Highest card rating: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100). Archetype run WR and community skip frequency are historical context, not a Skip recommendation.`
     : pending
-      ? 'Comparing the offered cards against the current deck and relics.'
+      ? 'Loading available card-rating context; no independent Skip evaluation.'
       : 'No deck-specific Skip estimate is available for this reward. The community skip rate is shown as context only.'
   return (
     <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
@@ -103,12 +103,12 @@ function SkipRecommendationBadge({
         aria-label={title}
       >
         <SkipDecisionHeading>
-          {pending ? 'COMPARING OFFER' : recommendation ? (skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD') : 'DECK SIGNAL UNAVAILABLE'}
+          {pending ? 'COMPARING OFFER' : recommendation ? 'SKIP NOT EVALUATED' : 'DECK SIGNAL UNAVAILABLE'}
         </SkipDecisionHeading>
         <SkipDecisionMetrics>
           <SkipDecisionMetric>
-            <SkipDecisionLabel>RELATIVE SCORE</SkipDecisionLabel>
-            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}/100` : pending ? '…' : '—'}</SkipDecisionValue>
+            <SkipDecisionLabel>SKIP EVALUATION</SkipDecisionLabel>
+            <SkipDecisionValue>{pending ? '…' : '—'}</SkipDecisionValue>
           </SkipDecisionMetric>
           <SkipDecisionDivider />
           <SkipDecisionMetric>
@@ -118,7 +118,7 @@ function SkipRecommendationBadge({
         </SkipDecisionMetrics>
         {recommendation ? (
           <SkipDecisionBest>
-            Best offer: {recommendation.bestCardName} · {recommendation.bestCardScore}
+            Highest card rating: {recommendation.bestCardName} · {recommendation.bestCardScore}
             {communitySkipRate == null ? '' : ` · Community skip ${communitySkipRate.toFixed(1)}%`}
           </SkipDecisionBest>
         ) : (

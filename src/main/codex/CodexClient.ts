@@ -1029,10 +1029,9 @@ export class CodexClient {
   }
 
   /**
-   * Compare skipping the current reward with taking its strongest offered card.
-   * The skip score is the inverse of the best deck-adjusted card score, not a
-   * calibrated probability. Run WR is the historical win rate of the nearest
-   * winning archetype for the player's current deck, not a forecast of this run.
+   * Return card-rating context while withholding Skip utility and a choice.
+   * Neither community ratings nor archetype similarity evaluate unchanged deck
+   * versus each addition on a common outcome scale.
    */
   async skipRecommendation(
     character: string,
@@ -1057,9 +1056,9 @@ export class CodexClient {
 
     const best = ranked[0]
     if (!best) return null
-    const skipScore = Math.max(0, Math.min(100, 100 - best.score))
+    // No unchanged-deck utility exists on the same scale as these card ratings.
     return {
-      skipScore: Math.round(skipScore),
+      skipScore: null,
       runWinRate: target?.winRate ?? null,
       archetypeSimilarity: target?.similarity ?? null,
       bestCardId: best.id,
@@ -1067,7 +1066,7 @@ export class CodexClient {
       bestCardScore: best.score,
       scoreEvidence: best.evidence,
       communitySkipRate: numOrNull(this.snap?.skip?.pick_rate),
-      decision: skipScore >= 50 ? 'SKIP' : 'TAKE'
+      decision: 'UNAVAILABLE'
     }
   }
 

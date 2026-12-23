@@ -30,6 +30,7 @@ const panel = { isCard: true, id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, 
 applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
 export const badSizes = [0, -1, NaN, Infinity, 2].map(w => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, w}], showHoverPanels: false})));
 export const hidden = [NaN, Infinity, -1, 2, 0.01, 0.99].map(x => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, x}], showHoverPanels: false})));
+export const skipHtml = renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, id: 'SKIP', isCard: false}], showHoverPanels: false, skipRecommendation: {decision: 'UNAVAILABLE', skipScore: null, bestCardName: 'A', bestCardScore: 93, runWinRate: 60, communitySkipRate: 12}}));
 export const html = renderToStaticMarkup(React.createElement(StatPanels, {panels: [panel], showHoverPanels: false}));`, resolveDir: process.cwd(), loader: 'tsx' },
   tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
   external: ['react', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
@@ -48,3 +49,8 @@ console.log('Production StatPanels rendered score, evidence coverage and retaine
 for (const html of rendered.exports.hidden) assert.equal(html, '', 'invalid/offscreen cards must not render badges');
 console.log('Production card bounds rejection passed.');
 for (const html of rendered.exports.badSizes) assert.equal(html, '', 'invalid dimensions must not render badges');
+
+assert.ok(rendered.exports.skipHtml.includes('SKIP NOT EVALUATED'));
+assert.ok(!rendered.exports.skipHtml.includes('TAKE A CARD'));
+assert.ok(!rendered.exports.skipHtml.includes('SKIP RECOMMENDED'));
+assert.ok(rendered.exports.skipHtml.includes('Highest card rating'));
