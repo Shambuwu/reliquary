@@ -21,6 +21,8 @@ import { isTransientRead } from './scryObject'
 import {
   readEnemiesState,
   readCombatReplay,
+  readCombatReplayFence,
+  resetCombatReplayReadCursor,
   readGameVersion,
   readHoverTips,
   readNGameState,
@@ -158,6 +160,11 @@ function poll(): void {
     }
   }
 
+  // Fence the core live-state reads with the replay writer's identity and event
+  // count. A replay event can be appended while the pile/enemy readers run,
+  // otherwise producing a complete but impossible cross-tick state (for
+  // example, a round-2 hand paired with a round-3 replay).
+  const replayFenceBefore = safe(() => readCombatReplayFence(context), null)
   const snapshot = {
     nGame: read('nGame', () => readNGameState(context)),
     pile: read('pile', () => readPileState(context)),
