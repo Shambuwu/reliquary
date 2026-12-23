@@ -1,3 +1,4 @@
+import { activateOverlayInput, releaseOverlayInput } from '../overlays/sts2/interactiveInput'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
@@ -61,6 +62,8 @@ export interface FloatingPanelOptions {
    * the anchor arithmetic that positions it.
    */
   minW?: number
+  maxW?: number
+  aspect?: number
   minH?: number
 }
 
@@ -87,7 +90,7 @@ export interface FloatingPanel {
    * it never re-renders. All drag/position math then uses this box, which is
    * the one the user is actually dragging.
    */
-  syncVisual: (w: number, h: number) => void
+  syncVisual: (w: number, h: number, left?: number, top?: number) => void
 }
 
 export function useFloatingPanel(
@@ -102,13 +105,19 @@ export function useFloatingPanel(
   const [dragging, setDragging] = useState(false)
   const [resizing, setResizing] = useState(false)
 
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    const resize = (): void => refresh(n => n + 1)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
   const ref = useRef(placement)
   ref.current = placement
   // Read inside pointer handlers, which are bound once for the life of a drag —
   // closing over the values directly would change their identity and break the
   // listener teardown.
-  const limits = useRef({ base, minW, minH })
-  limits.current = { base, minW, minH }
+  const limits = useRef({ base, minW, minH, maxW: options.maxW ?? MAX_W, aspect: options.aspect })
+  limits.current = { base, minW, minH, maxW: options.maxW ?? MAX_W, aspect: options.aspect }
   const mode = useRef<'idle' | 'drag' | 'resize'>('idle')
   const interactive = useRef(false)
   const origin = useRef({ x: 0, y: 0, rect: { left: 0, top: 0, w: 0, h: 0 } })
@@ -122,12 +131,13 @@ export function useFloatingPanel(
    * the "random teleport" bug. Consumers whose rendered box IS the placement
    * never call syncVisual and nothing changes for them.
    */
-  const visual = useRef<{ w: number; h: number } | null>(null)
+  const visual = useRef<{ w: number; h: number; left?: number; top?: number } | null>(null)
 
   const setInteractive = useCallback((v: boolean) => {
     if (interactive.current === v) return
     interactive.current = v
-    window.spectra?.setInteractive(v)
+    if (v) activateOverlayInput()
+    else releaseOverlayInput()
   }, [])
 
   /** Live pixel rect of the panel — the box on screen, not the stored area. */
@@ -140,7 +150,7 @@ export function useFloatingPanel(
     const y = (p.dy / 100) * vh
     const left = p.ax === 'left' ? x : p.ax === 'right' ? vw - w - x : (vw - w) / 2 + x
     const top = p.ay === 'top' ? y : p.ay === 'bottom' ? vh - h - y : (vh - h) / 2 + y
-    return { left, top }
+    return { left: visual.current?.left ?? left, top: visual.current?.top ?? top }
   }, [])
 
   const onMove = useCallback(
@@ -154,10 +164,19 @@ export function useFloatingPanel(
         // anchored edge stays put and the panel grows into open space.
         const signX = ref.current.ax === 'right' ? -1 : 1
         const signY = ref.current.ay === 'bottom' ? -1 : 1
-        const { minW: lo, minH: loH } = limits.current
-        const w = clamp(o.rect.w + (e.clientX - o.x) * signX, lo, Math.min(MAX_W, vw - 24))
-        const h = clamp(o.rect.h + (e.clientY - o.y) * signY, loH, vh - 24)
-        setPlacement((p) => ({ ...p, w, h }))
+        const { minW: lo, minH: loH, maxW, aspect } = limits.current
+        const availableW = signX < 0 ? o.rect.left + o.rect.w : vw - o.rect.left
+        const availableH = signY < 0 ? o.rect.top + o.rect.h : vh - o.rect.top
+        const dw = (e.clientX - o.x) * signX
+        const dh = (e.clientY - o.y) * signY
+        const delta = aspect && Math.abs(dh * aspect) > Math.abs(dw) ? dh * aspect : dw
+        const w = clamp(o.rect.w + delta, lo, Math.min(maxW, availableW, aspect ? availableH * aspect : Infinity))
+        const h = aspect ? w / aspect : clamp(o.rect.h + dh, loH, availableH)
+        setPlacement((p) => ({
+          ...p, w, h, free: true,
+          dx: (signX < 0 ? vw - o.rect.left - o.rect.w : o.rect.left) * 100 / vw,
+          dy: (signY < 0 ? vh - o.rect.top - o.rect.h : o.rect.top) * 100 / vh
+        }))
         return
       }
       if (mode.current !== 'drag') return
@@ -178,11 +197,14 @@ export function useFloatingPanel(
     setResizing(false)
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    window.removeEventListener('blur', onUp)
     if (!isOverInteractive()) setInteractive(false)
   }, [onMove, setInteractive])
 
   const begin = useCallback(
     (e: React.PointerEvent, next: 'drag' | 'resize') => {
+      if (e.button !== 0 || mode.current !== 'idle') return
       e.preventDefault()
       e.stopPropagation()
       setInteractive(true)
@@ -190,13 +212,15 @@ export function useFloatingPanel(
       origin.current = {
         x: e.clientX,
         y: e.clientY,
-        rect: { left: r.left, top: r.top, w: ref.current.w, h: ref.current.h }
+        rect: { left: r.left, top: r.top, w: visual.current?.w ?? ref.current.w, h: visual.current?.h ?? ref.current.h }
       }
       mode.current = next
       if (next === 'drag') setDragging(true)
       else setResizing(true)
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
+      window.addEventListener('blur', onUp)
     },
     [onMove, onUp, rectOf, setInteractive]
   )
@@ -209,12 +233,14 @@ export function useFloatingPanel(
     } catch {
       /* storage unavailable outside Electron */
     }
-  }, [dragging, resizing, storageKey])
+  }, [dragging, resizing, storageKey, placement])
 
   useEffect(
     () => () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('blur', onUp)
       setInteractive(false)
     },
     [onMove, onUp, setInteractive]
@@ -247,7 +273,7 @@ export function useFloatingPanel(
     }, [setInteractive]),
     gripHandlers: { onPointerDown: (e) => begin(e, 'drag') },
     resizeHandlers: { onPointerDown: (e) => begin(e, 'resize') },
-    reset: useCallback(() => setPlacement(limits.current.base), []),
+    reset: useCallback(() => setPlacement({ ...limits.current.base }), []),
     setSize: useCallback((w: number, h: number) => {
       // No-op guard, not an optimisation: a content-sized panel reports its
       // measured size back through here, and an unconditional setState would
@@ -258,8 +284,8 @@ export function useFloatingPanel(
       ref.current = { ...ref.current, w, h }
       setPlacement(ref.current)
     }, []),
-    syncVisual: useCallback((w: number, h: number) => {
-      visual.current = { w, h }
+    syncVisual: useCallback((w: number, h: number, left?: number, top?: number) => {
+      visual.current = { w, h, left, top }
     }, [])
   }
 }

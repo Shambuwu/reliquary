@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2Enemy } from '@shared/types'
-import { useFloatingPanel, type PanelPlacement } from '../../hooks/useFloatingPanel'
-import { GripDots } from './PanelChrome'
+import type { PanelPlacement } from '../../hooks/useFloatingPanel'
+import { GripDots, PanelCorner, useHudPanel } from './PanelChrome'
 import { attackIntentAsset, BG } from './theme'
 
 /**
@@ -10,13 +10,7 @@ import { attackIntentAsset, BG } from './theme'
  * count-up animation. Ported from the original (FTUE onboarding callouts
  * omitted). CombatSide: 1 = Player, 2 = Enemy.
  *
- * Placement works exactly like the movable deck tracker's — same hook, same
- * anchor-plus-offset persistence, same snap guide, same grip mark — because it
- * had the same problem: parked at the right edge, it covers whatever the
- * encounter happens to put there. The one difference is that this panel is
- * content-sized rather than area-defined, so there is no corner to drag; its
- * measured size is fed back to the hook, which needs a real rectangle for the
- * anchor arithmetic and the on-screen clamping.
+ * Scale the text and attack icon together when the panel is resized.
  */
 
 const PLAYER = 1
@@ -30,9 +24,9 @@ const DEFAULT_TOP_PCT = 20
 /** Superseded by the placement record; still read once so nobody's panel jumps. */
 const LEGACY_TOP_PCT_KEY = 'sts2.attackSummary.topPct'
 const PLACEMENT_KEY = 'sts2.attackSummary.placement'
-/** Rough first-paint guess; a layout effect replaces it with the real box. */
+/** Natural size at 100% scale. */
 const SEED_W = 96
-const SEED_H = 120
+const SEED_H = 152
 
 export function AttackSummary({
   enemies,
@@ -51,8 +45,7 @@ export function AttackSummary({
   const { damage, hits } = useStableAttackInfo(enemies, currentSide)
 
   const defaults = useMemo(legacyPlacement, [])
-  const panel = useFloatingPanel(PLACEMENT_KEY, { defaults, minW: 40, minH: 40 })
-  const shellRef = useMeasuredSize(panel.setSize)
+  const panel = useHudPanel(PLACEMENT_KEY, { defaults, minW: 68, maxW: 192, aspect: SEED_W / SEED_H })
 
   const shouldCountUp = useRef<boolean | null>(null)
   if (shouldCountUp.current === null && currentSide === PLAYER && hits > 0) {
@@ -70,19 +63,19 @@ export function AttackSummary({
     <>
 
       <Container
-        ref={shellRef}
+        className={isHidden ? undefined : 'interactive'}
+        onMouseEnter={panel.onEnter}
+        onMouseLeave={panel.onLeave}
         $hidden={isHidden}
         $obscured={isObscured}
         $flush={flush}
-        style={{ ...panel.style, width: 'auto', height: 'auto' }}
+        style={{ ...panel.style, padding: 0 }}
       >
+        <AttackContent style={{ zoom: panel.width / SEED_W }}>
         <Grip
           className="interactive"
           $active={panel.dragging}
-          title="Drag to move"
-          onMouseEnter={panel.onEnter}
-          onMouseLeave={panel.onLeave}
-          {...panel.gripHandlers}
+          {...panel.grip}
         >
           <GripDots />
         </Grip>
@@ -92,6 +85,8 @@ export function AttackSummary({
           <img src={attackIntentAsset(damage)} style={{ width: 65, height: 65 }} />
           <DamageValue value={damage} countUp={shouldCountUp.current ?? false} visible={hits > 0} />
         </Intent>
+        </AttackContent>
+        {!isHidden && <PanelCorner panel={panel} label="incoming attacks" />}
       </Container>
     </>
   )
@@ -112,29 +107,6 @@ function legacyPlacement(): Partial<PanelPlacement> {
     /* storage unavailable outside Electron */
   }
   return { ax: 'right', ay: 'top', dx: 0, dy, w: SEED_W, h: SEED_H, free: false }
-}
-
-/**
- * Keep the hook's idea of the panel's rectangle in step with the box the
- * browser actually laid out. The hit count changes the width mid-combat, and a
- * stale width would make a right-anchored panel jump the moment it is grabbed.
- */
-function useMeasuredSize(setSize: (w: number, h: number) => void): React.RefObject<HTMLDivElement> {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const sync = (): void => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) setSize(rect.width, rect.height)
-    }
-    sync()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(sync)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [setSize])
-  return ref
 }
 
 function useStableAttackInfo(
@@ -280,6 +252,15 @@ const Container = styled.div<{
   ${(p) => (p.$flush === 'left' ? 'border-left: none;' : '')}
   box-shadow: 7px 7px 0 oklch(0 0 0 / 30%);
 
+  ${p => p.$hidden && '& * { pointer-events: none !important; }'}
+`
+
+const AttackContent = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px;
+  white-space: nowrap;
   /* Direct children only. These describe the two text lines; as descendant
      selectors they also reached into the grip's dots, halving their opacity
      and pulling 2px out of each row of the mark. */

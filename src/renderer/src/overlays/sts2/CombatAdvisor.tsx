@@ -4,7 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { createPortal } from 'react-dom'
 import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
-import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
+import { useHudPanel, PanelCorner } from './PanelChrome'
 import { planCombat } from './combatPlanner'
 import {
   STUB_COMBAT_CARD_RULES,
@@ -47,6 +47,11 @@ export function CombatAdvisor({
   headlessState: Sts2HeadlessAdvisorState | null
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
+  const panel = useHudPanel('sts2.combatAdvisor.placement', {
+    defaults: { ax: 'right', dx: 1200 / window.innerWidth, dy: 30 + 3600 / window.innerHeight,
+      w: 286, h: Math.max(180, window.innerHeight * 0.7 - 48) },
+    minW: 264, minH: 160
+  }, collapsed ? [42, 48] : undefined)
   const isStub = mode === 'stub'
   const cardRules = isStub ? STUB_COMBAT_CARD_RULES : VERIFIED_COMBAT_CARD_RULES
   const powerRules = VERIFIED_COMBAT_POWER_RULES
@@ -98,11 +103,12 @@ export function CombatAdvisor({
     <Panel
       className="interactive"
       $collapsed={collapsed}
-      onMouseEnter={activateOverlayInput}
-      onMouseLeave={releaseOverlayInput}
+      style={panel.style}
+      onMouseEnter={panel.onEnter}
+      onMouseLeave={panel.onLeave}
       aria-label="Combat advisor"
     >
-      <Header $collapsed={collapsed}>
+      <Header $collapsed={collapsed} {...(collapsed ? {} : panel.grip)}>
         {collapsed ? (
           <CollapsedButton
             type="button"
@@ -122,6 +128,8 @@ export function CombatAdvisor({
             <HeaderMeta>
               <Mode $demo={isStub}>{isStub ? 'DEMO DATA' : 'LIVE DATA'}</Mode>
               <ToggleButton
+                onPointerDown={event => event.stopPropagation()}
+                onDoubleClick={event => event.stopPropagation()}
                 type="button"
                 onClick={toggleCollapsed}
                 title="Collapse Combat Advisor"
@@ -275,6 +283,7 @@ export function CombatAdvisor({
 
         </Body>
       ) : null}
+      {!collapsed && <PanelCorner panel={panel} label="Combat Advisor" />}
     </Panel>
   )
 }
@@ -436,11 +445,9 @@ function RecommendedSequence({
 
 const Panel = styled.aside<{ $collapsed: boolean }>`
   position: absolute;
-  top: calc(30vh + 36px);
-  right: 12px;
   z-index: 45;
-  width: ${(p) => (p.$collapsed ? '42px' : '286px')};
-  max-height: calc(70vh - 48px);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   color: #fff3dc;
   background: linear-gradient(160deg, rgba(29, 22, 43, 0.97), rgba(13, 12, 24, 0.97));
@@ -449,7 +456,7 @@ const Panel = styled.aside<{ $collapsed: boolean }>`
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.36), inset 0 1px rgba(255, 255, 255, 0.06);
   pointer-events: auto;
   font-family: var(--font-body);
-  transition: width 180ms ease;
+  > :first-child { flex-shrink: 0; }
 `
 
 const Header = styled.div<{ $collapsed: boolean }>`
@@ -525,7 +532,7 @@ const CollapsedButton = styled.button`
 `
 
 const Body = styled.div`
-  box-sizing: border-box; max-height: calc(70vh - 93px);
+  box-sizing: border-box; flex: 1; min-height: 0;
   > * { flex-shrink: 0; }
   overflow-y: auto;
   padding: 10px;

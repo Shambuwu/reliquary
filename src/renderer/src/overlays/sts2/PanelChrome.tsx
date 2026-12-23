@@ -1,3 +1,4 @@
+import { useFloatingPanel, type FloatingPanel, type FloatingPanelOptions } from "../../hooks/useFloatingPanel"
 import styled from 'styled-components'
 
 /**
@@ -44,3 +45,52 @@ export function GripDots(): JSX.Element {
   )
 }
 
+
+
+export function useHudPanel(key: string, options: FloatingPanelOptions, compact?: [number, number], autoTop?: number) {
+  const panel = useFloatingPanel(key, options)
+  const p = panel.placement
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const width = Math.min(vw, compact?.[0] ?? Math.min(p.w, options.maxW ?? 900))
+  const height = Math.min(vh, compact?.[1] ?? (options.aspect ? width / options.aspect : p.h))
+  const right = p.ax === 'right'
+  const bottom = p.ay === 'bottom'
+  const dx = Math.max(0, Math.min(vw - width, vw * p.dx / 100))
+  const dy = Math.max(0, Math.min(vh - height, !p.free && autoTop != null ? autoTop : vh * p.dy / 100))
+  panel.syncVisual(width, height, right ? vw - width - dx : dx, bottom ? vh - height - dy : dy)
+  const style: React.CSSProperties = {
+    width, height, boxSizing: 'border-box',
+    left: right ? 'auto' : dx, right: right ? dx : 'auto',
+    top: bottom ? 'auto' : dy, bottom: bottom ? dy : 'auto',
+    ...(panel.dragging || panel.resizing ? { zIndex: 100 } : {})
+  }
+  const grip = {
+    title: 'Drag to move · Double-click to reset size and position',
+    style: { cursor: panel.dragging ? 'grabbing' : 'grab', touchAction: 'none' },
+    onDoubleClick: panel.reset,
+    ...panel.gripHandlers
+  }
+  return { ...panel, style, grip, width, height, right, bottom }
+}
+
+export function PanelCorner({ panel, label }: { panel: FloatingPanel; label: string }): JSX.Element {
+  const left = panel.placement.ax === 'right'
+  const top = panel.placement.ay === 'bottom'
+  return <Corner className="interactive" title={'Drag to resize ' + label} aria-label={'Resize ' + label}
+    style={{ [left ? 'left' : 'right']: 0, [top ? 'top' : 'bottom']: 0,
+      transform: `scale(${left ? -1 : 1}, ${top ? -1 : 1})`,
+      cursor: left === top ? 'nwse-resize' : 'nesw-resize' }}
+    {...panel.resizeHandlers} />
+}
+
+const Corner = styled.div`
+  position: absolute;
+  width: 17px;
+  height: 17px;
+  z-index: 8;
+  touch-action: none;
+  opacity: .65;
+  background: linear-gradient(135deg, transparent 52%, #d9b677 53% 58%, transparent 59% 68%, #d9b677 69% 74%, transparent 75%);
+  &:hover { opacity: 1; }
+`

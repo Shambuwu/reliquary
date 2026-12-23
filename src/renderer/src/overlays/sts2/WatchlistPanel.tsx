@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2CardData, Sts2SmithingRecommendation, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
-import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
+import { useHudPanel, PanelCorner } from './PanelChrome'
 
 const PANEL_HEIGHT_STORAGE_KEY = 'reliquary.run-intelligence.height.v1'
 const PANEL_COLLAPSE_STORAGE_KEY = 'reliquary.run-intelligence.collapsed.v1'
@@ -54,9 +54,12 @@ export function WatchlistPanel({
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoveredSourceKey, setHoveredSourceKey] = useState<string | null>(null)
   const [detailTop, setDetailTop] = useState(0)
-  const [panelHeight, setPanelHeight] = useState(initialPanelHeight)
-  const resizeStart = useRef<{ y: number; height: number; pointerId: number } | null>(null)
-  const resizeHeight = useRef(panelHeight)
+  const [initialHeight] = useState(initialPanelHeight)
+  const panel = useHudPanel('sts2.runIntelligence.placement', {
+    defaults: { w: 252, h: initialHeight, dx: 1200 / window.innerWidth, dy: 16 },
+    minW: 222, minH: 150
+  }, collapsed ? [210, 54] : undefined, topPx == null ? undefined : topPx + 12)
+  const panelHeight = panel.height
   const shellRef = useRef<HTMLElement>(null)
   const rowElements = useRef(new Map<string, HTMLButtonElement>())
   const previousPositions = useRef(new Map<string, number>())
@@ -94,38 +97,6 @@ export function WatchlistPanel({
   const sourceInfo =
     activeSource?.sourceType === 'card' ? cardData?.[activeSource.id] : undefined
   const layoutKey = visibleItems.map((item) => `${item.id}:${item.scoreType}:${item.score}`).join('|')
-
-  const startResize = (event: ReactPointerEvent<HTMLButtonElement>): void => {
-    event.preventDefault()
-    resizeStart.current = { y: event.clientY, height: resizeHeight.current, pointerId: event.pointerId }
-    event.currentTarget.setPointerCapture(event.pointerId)
-    activateOverlayInput()
-  }
-
-  const moveResize = (event: ReactPointerEvent<HTMLButtonElement>): void => {
-    const start = resizeStart.current
-    if (!start || start.pointerId !== event.pointerId) return
-    const maxHeight = Math.max(MIN_PANEL_HEIGHT, Math.round(window.innerHeight * 0.82))
-    const next = Math.max(MIN_PANEL_HEIGHT, Math.min(maxHeight, Math.round(start.height + event.clientY - start.y)))
-    resizeHeight.current = next
-    setPanelHeight(next)
-  }
-
-  const finishResize = (event: ReactPointerEvent<HTMLButtonElement>): void => {
-    const start = resizeStart.current
-    if (!start || start.pointerId !== event.pointerId) return
-    const maxHeight = Math.max(MIN_PANEL_HEIGHT, Math.round(window.innerHeight * 0.82))
-    const next = Math.max(MIN_PANEL_HEIGHT, Math.min(maxHeight, Math.round(start.height + event.clientY - start.y)))
-    resizeHeight.current = next
-    setPanelHeight(next)
-    resizeStart.current = null
-    try {
-      window.localStorage.setItem(PANEL_HEIGHT_STORAGE_KEY, String(next))
-    } catch {
-      // The current resize remains active even when the preference cannot persist.
-    }
-    releaseOverlayInput()
-  }
 
   const hoverItem = (id: string): void => {
     setHoveredId(id)
@@ -205,20 +176,20 @@ export function WatchlistPanel({
   return (
     <Stage
       className="interactive"
-      style={{ top: topPx == null ? '16%' : `${topPx + 12}px` }}
-      onMouseEnter={activateOverlayInput}
+      style={panel.style}
+      onMouseEnter={panel.onEnter}
       onMouseLeave={() => {
         setHoveredId(null)
         setHoveredSourceKey(null)
-        releaseOverlayInput()
+        panel.onLeave()
       }}
     >
       <Shell
         ref={shellRef}
         $collapsed={collapsed}
-        style={{ height: collapsed ? undefined : `${panelHeight}px` }}
+        style={{ height: "100%", width: "100%", flexBasis: "100%", boxSizing: "border-box" }}
       >
-        <Header>
+        <Header {...panel.grip}>
           <Heading>
             <Overline>RUN INTELLIGENCE</Overline>
             <Title>Cards to look for</Title>
@@ -226,6 +197,8 @@ export function WatchlistPanel({
           <HeaderRight>
             <Count>{pending || smithing?.pending ? '…' : visibleItems.length + smithingItems.length}</Count>
             <Toggle
+              onPointerDown={event => event.stopPropagation()}
+              onDoubleClick={event => event.stopPropagation()}
               type="button"
               onClick={() => {
                 const next = !collapsed
@@ -333,23 +306,13 @@ export function WatchlistPanel({
             ) : null}
           </ListBody>
         ) : null}
-        {!collapsed ? (
-          <ResizeHandle
-            type="button"
-            aria-label="Resize Run Intelligence panel"
-            title="Drag to change panel height. Your size is remembered."
-            onPointerDown={startResize}
-            onPointerMove={moveResize}
-            onPointerUp={finishResize}
-            onPointerCancel={finishResize}
-          >
-            <ResizeGrip />
-          </ResizeHandle>
-        ) : null}
       </Shell>
+      {!collapsed && <PanelCorner panel={panel} label="Run Intelligence" />}
 
       {!collapsed && active ? (
-        <DetailRail style={{ marginTop: `${detailTop}px`, maxHeight: `${panelHeight}px` }}>
+        <DetailRail style={{ position: 'absolute', top: detailTop,
+          [panel.right ? 'right' : 'left']: '100%', paddingInline: 8,
+          flexDirection: panel.right ? 'row-reverse' : 'row', maxHeight: panelHeight - detailTop }}>
           <Detail>
             <DetailHeader>
               <DetailArt $color={activeInfo?.color ?? 'colorless'} $id={active.id} />
@@ -514,7 +477,7 @@ const Stage = styled.div`
   align-items: flex-start;
   gap: 12px;
   width: max-content;
-  max-width: calc(100vw - 24px);
+
 `
 
 const Shell = styled.aside<{ $collapsed: boolean }>`
@@ -523,7 +486,7 @@ const Shell = styled.aside<{ $collapsed: boolean }>`
   flex-direction: column;
   flex: 0 0 252px;
   width: 252px;
-  max-height: 82vh;
+  max-height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -535,7 +498,7 @@ const Shell = styled.aside<{ $collapsed: boolean }>`
   border-radius: 11px;
   box-shadow: 7px 8px 0 oklch(0 0 0 / 38%), inset 0 1px oklch(1 0 0 / 8%);
   font-family: 'Kreon', Georgia, serif;
-  transition: width 0.18s ease;
+
   ${(p) => p.$collapsed && 'flex-basis: 210px; width: 210px; height: auto; max-height: none; overflow: hidden;'}
   &::-webkit-scrollbar { width: 8px; background: transparent; }
   &::-webkit-scrollbar-track {
@@ -561,7 +524,7 @@ const Header = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 48px;
+  min-height: 48px; box-sizing: border-box;
   padding: 8px 9px 7px 12px;
   background: linear-gradient(90deg, oklch(0.34 0.07 300 / 50%), transparent);
   border-bottom: 1px solid oklch(0.78 0.09 78 / 22%);
@@ -616,34 +579,6 @@ const ToggleChevron = styled.svg<{ $collapsed: boolean }>`
 `
 const ListBody = styled.div`padding-bottom: 5px; flex: 0 0 auto;`
 
-const ResizeHandle = styled.button`
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 13px;
-  width: 100%;
-  min-height: 13px;
-  margin-top: auto;
-  padding: 0;
-  background: linear-gradient(180deg, rgba(20, 17, 24, 0.72), rgba(11, 10, 14, 0.98));
-  border: 0;
-  border-top: 1px solid rgba(220, 187, 124, 0.18);
-  border-radius: 0 0 10px 10px;
-  cursor: ns-resize;
-  touch-action: none;
-  &:hover { background: linear-gradient(180deg, rgba(66, 49, 39, 0.88), rgba(25, 19, 23, 0.98)); }
-  &:focus-visible { outline: 1px solid #e6c27d; outline-offset: -2px; }
-`
-const ResizeGrip = styled.span`
-  width: 34px;
-  height: 3px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, transparent, #b9955d 22%, #e8cc92 50%, #b9955d 78%, transparent);
-  box-shadow: 0 1px 2px #000;
-`
 const Subhead = styled.div`
   padding: 7px 12px 8px;
   color: oklch(0.83 0.025 80);
