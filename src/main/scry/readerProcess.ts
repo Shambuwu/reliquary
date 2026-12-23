@@ -212,6 +212,28 @@ function poll(): void {
       diag: 'readCombatReplay threw'
     })
   }
+  const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
+  const replay = snapshot.combatReplay
+  const replayFenceStable =
+    replayFenceBefore?.token === replayFenceAfter?.token &&
+    replayFenceBefore?.eventCount === replayFenceAfter?.eventCount &&
+    (replay.status !== 'recording' ||
+      (replay.replayToken === replayFenceAfter?.token && replay.eventCount === replayFenceAfter?.eventCount)) &&
+    (replay.status !== 'inactive' || replayFenceAfter === null)
+  if (!replayFenceStable) {
+    // readCombatReplay may already have advanced its incremental cursor. Reset
+    // it so the next stable poll replays the full prefix instead of losing the
+    // events from this rejected cross-tick read.
+    resetCombatReplayReadCursor()
+    snapshot.combatReplay = {
+      ...replay,
+      events: [],
+      deltaComplete: false,
+      replayReset: false,
+      diag: 'Combat state changed while the raw snapshot was being read; retrying the complete replay prefix on the next poll.'
+    }
+  }
+
   send({ type: 'snapshot', ...snapshot, readFailures })
 
   if (failures === 0) {
