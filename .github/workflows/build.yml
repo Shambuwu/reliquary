@@ -5,7 +5,7 @@ on:
     branches: [main, spirenet-policy-integration]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, spirenet-policy-integration, fix/card-modifier-readability]
   workflow_dispatch:
 
 concurrency:
