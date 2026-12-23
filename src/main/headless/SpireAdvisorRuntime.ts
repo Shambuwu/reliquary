@@ -5,6 +5,7 @@ import { createServer, createConnection, type Socket } from 'net'
 import { existsSync } from 'fs'
 
 export interface SpireAdvisorHistoryFrame {
+  obs_hash?: string
   frame: string
   step_id: number
   action: number
@@ -146,6 +147,7 @@ export class SpireAdvisorRuntime {
       throw new Error('The v2.2 SpireNet vocabulary is missing. Repair the SpireNet host installation.')
     }
 
+    this.previous = null
     this.port = await reserveLoopbackPort()
     if (this.stopping) throw new Error('SpireAdvisor is shutting down.')
     this.outputTail = ''
@@ -253,10 +255,21 @@ export class SpireAdvisorRuntime {
     return response
   }
 
+  // Within one serialized planning pass, carry recurrent state forward only
+  // when the new replay extends the exact observation/action prefix by one.
+  private previous: { game: string; prefix: string; hash: string } | null = null
+
+  async endReplay(game: string): Promise<void> {
+    if (this.previous?.game !== game) return
+    this.previous = null
+    try { await this.exchange({ op: 'reset', game }) } catch { /* stopping */ }
+  }
+
   async inferReplay(
     gameId: string,
     history: SpireAdvisorHistoryFrame[],
-    finalFrameBase64: string
+    finalFrameBase64: string,
+    decisionHash?: string
   ): Promise<SpireAdvisorInference> {
     const hello = await this.ensureStarted()
     const resetFlags = hello.reset_flags as number
@@ -265,13 +278,19 @@ export class SpireAdvisorRuntime {
       throw new Error('SpireNet replay history is invalid or exceeds 512 decisions.')
     }
 
-    const reset = await this.exchange({ op: 'reset', game: gameId })
-    if (reset.ok !== true) throw new Error('SpireAdvisor could not reset the replay session: ' + String(reset.error ?? 'unknown error'))
-
-    let previousAction = -1
-    let previousStepId: number | null = null
+    const rows = history.map(item => [item.obs_hash, item.step_id, item.action])
+    const last = history.at(-1)
+    const append = !!last && !!last.obs_hash && this.previous?.game === gameId &&
+      this.previous.hash === last.obs_hash && this.previous.prefix === JSON.stringify(rows.slice(0, -1))
+    this.previous = null
+    if (!append) {
+      const reset = await this.exchange({ op: 'reset', game: gameId })
+      if (reset.ok !== true) throw new Error('SpireAdvisor could not reset the replay session: ' + String(reset.error ?? 'unknown error'))
+    }
+    let previousAction = append ? last!.action : -1
+    let previousStepId: number | null = append ? last!.step_id : null
     try {
-      for (let index = 0; index < history.length; index++) {
+      for (let index = append ? history.length : 0; index < history.length; index++) {
         const item = history[index]!
         if (!item.frame || !Number.isInteger(item.step_id) || !Number.isInteger(item.action) || item.action < 0) {
           throw new Error('SpireNet replay history contains an invalid decision at index ' + index + '.')
@@ -320,11 +339,14 @@ export class SpireAdvisorRuntime {
       if (selectedCharacter && observedCharacter && selectedCharacter !== observedCharacter) {
         throw new Error('The selected pretrained checkpoint does not match the character in the current OBS frame.')
       }
+      if (decisionHash && history.every(item => item.obs_hash)) {
+        this.previous = { game: gameId, prefix: JSON.stringify(rows), hash: decisionHash }
+      }
       return finalResponse
     } finally {
-      // The replay is reconstructed from scratch for every live snapshot. Do
-      // not retain recurrent state between snapshots or leak sessions per turn.
-      try { await this.exchange({ op: 'reset', game: gameId }) } catch { /* sidecar may be stopping */ }
+      if (!this.previous) {
+        try { await this.exchange({ op: 'reset', game: gameId }) } catch { /* stopping */ }
+      }
     }
   }
 

@@ -328,5 +328,5 @@ assert.ok(shadowReplayV22.includes('["branch_depth"] = driver.BranchDepth'));
 assert.ok(main.includes('await planTurn('));
 assert.ok(main.includes('if (attemptKey === lastHeadlessAttemptKey &&'));
 assert.ok(main.includes('Promise.allSettled([...workers, flush])'));
-assert.ok(combatAdvisor.includes('Other opening moves'));
+assert.ok(combatAdvisor.includes('Other plays'));
 await import('./policy-turn-selfcheck.mjs');

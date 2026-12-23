@@ -201,6 +201,20 @@ if ($mapping.Contains('eventPlayerId.Value != ctx.LocalPlayer.NetId')) {
     throw "Typed replay mapping must not compare runtime NetIds across isolated game processes."
 }
 
+# Run the actual single-seat target predicate, independent of game assemblies.
+$targetClass = $mapping.Substring($mapping.IndexOf('public static class PotionTarget'))
+Add-Type -TypeDefinition $targetClass
+if (-not [PotionTarget]::Matches(41, 41, $null, 1, $true, 1) -or
+    -not [PotionTarget]::Matches(41, $null, $null, 1, $true, 1) -or
+    -not [PotionTarget]::Matches(41, $null, 1, 1, $true, $null) -or
+    -not [PotionTarget]::Matches(41, $null, 7, 1, $false, 7) -or
+    [PotionTarget]::Matches(41, 99, $null, 1, $true, 1) -or
+    [PotionTarget]::Matches(41, $null, 7, 1, $false, 8) -or
+    [PotionTarget]::Matches(41, $null, 7, 1, $true, 1) -or
+    [PotionTarget]::Matches(41, $null, $null, 1, $false, 7)) {
+    throw "Potion replay self/owner or directed-target regression."
+}
+
 $decisionSnapshotPath = Join-Path $hostRoot "SpireHost.Search\ShadowDecisionSnapshot.cs"
 $decisionSnapshot = Get-Content -Raw -Path $decisionSnapshotPath
 $requiredSnapshotFields = @(

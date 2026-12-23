@@ -189,6 +189,7 @@ $summaryAfter = @'
             ["live_state_fields_compared"] = driver.LiveStateFieldsCompared,
             ["decision_snapshot"] = driver.DecisionSnapshot,
             ["branch_depth"] = driver.BranchDepth,
+            ["decision_hash"] = driver.DecisionHash,
             ["policy_history"] = driver.PolicyHistory,
 '@
 $shadow = Replace-ExactOnce $shadow $summaryBefore $summaryAfter "typed replay response fields"
@@ -202,6 +203,7 @@ $fieldAfter = @'
         private readonly ShadowReplayHeader? _replayHeader;
         private readonly int[] _branchActions;
         private readonly JsonArray? _fingerprints;
+        public string? DecisionHash { get; private set; }
         public int BranchDepth { get; private set; }
         private int _replayEventIdx;
         private ulong? _replayOwnerId;
@@ -312,6 +314,7 @@ $decideAfter = @'
                     }
                     PolicyHistory.Add(new JsonObject
                     {
+                        ["obs_hash"] = ContentHash(historyFrame).ToString("X16"),
                         ["frame"] = Convert.ToBase64String(historyFrame),
                         ["step_id"] = stepId,
                         ["action"] = replayAction.Value,
@@ -390,6 +393,7 @@ $typedMethods = @'
             if (BranchDepth == _branchActions.Length)
             {
                 DecisionSnapshot = ShadowDecisionSnapshot.Capture(ctx, decision);
+                DecisionHash = ContentHash(frame).ToString("X16");
                 TrailingObs = frame;
                 Status = "decision";
                 FinishRolloutTiming();
@@ -405,6 +409,7 @@ $typedMethods = @'
             }
             PolicyHistory.Add(new JsonObject
             {
+                ["obs_hash"] = ContentHash(frame).ToString("X16"),
                 ["frame"] = Convert.ToBase64String(frame),
                 ["step_id"] = stepId,
                 ["action"] = row,

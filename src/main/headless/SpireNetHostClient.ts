@@ -7,6 +7,7 @@ export interface SpireNetShadowSummary {
   status: string
   detail: string
   branch_depth?: number
+  decision_hash?: string
   shadow_hash?: string
   expected_hash?: string
   hash_match?: boolean

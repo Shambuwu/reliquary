@@ -163,6 +163,7 @@ export function CombatAdvisor({
               alternatives={headlessState.alternatives}
               cardData={cardData}
               note={headlessState.turnNote}
+              advancedFrom={headlessState.advancedFrom}
             />
           ) : isStub && plan && plan.actions.length > 0 ? (
             <>
@@ -209,8 +210,12 @@ export function CombatAdvisor({
             </EmptyState>
           ) : null}
           {!isStub ? (
-            <Disclosure open={!headlessState?.recommendation}>
-              <summary>Engine details</summary>
+            <Disclosure open={['error', 'unavailable', 'rejected'].includes(headlessState?.status ?? '')}>
+              <summary>{headlessState?.recommendation ? 'Engine details' :
+                headlessState?.status === 'rejected' ? 'Replay mismatch' :
+                headlessState?.status === 'idle' ? 'Waiting for combat' :
+                headlessState?.status === 'unavailable' ? 'Engine unavailable' :
+                headlessState?.status === 'error' ? 'Engine error' : 'Checking turn…'}</summary>
               <EngineStatus $status={headlessState?.status ?? 'idle'}>
               <EngineStatusTop>
                 <span>SPIRENET ENGINE</span>
@@ -312,7 +317,7 @@ function targetLabel(step: Sts2CombatAdvisorStep): string | null {
   if (step.targetIsSelf || step.targetType === 'Self') return 'SELF'
   if (step.targetName) {
     const side = step.targetSide === 'ally' ? 'ALLY' : step.targetSide === 'enemy' ? 'ENEMY' : 'TARGET'
-    return side + ' · ' + step.targetName + (step.targetId != null ? ' #' + step.targetId : '')
+    return (side === 'ALLY' ? 'Ally · ' : '') + step.targetName + (step.targetId != null ? ' #' + step.targetId : '')
   }
   switch (step.targetType) {
     case 'AnyEnemy': return 'CHOOSE ENEMY'
@@ -343,43 +348,53 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
 
 /** Visual SpireNet action order, including targets, potions and card-selection choices. */
 function RecommendedSequence({
-  recommendation, alternatives, cardData, note
+  recommendation, alternatives, cardData, note, advancedFrom
 }: {
   recommendation: Recommendation
   alternatives: SequenceAlternative[]
   cardData: Sts2CardData | null
   note?: string
+  advancedFrom?: number
 }): JSX.Element {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const mainSteps = recommendation.sequence.map((action,index) => sequenceStepView(action,index,'recommended',cardData))
-  const active = mainSteps.find(step => step.key === hoveredKey)
+  const lines = [recommendation, ...alternatives].map((line, row) =>
+    line.sequence.map((step, index) => sequenceStepView(step, index, String(row), cardData)))
+  const active = lines.flat().find(step => step.key === hoveredKey)
+  const promoted = advancedFrom != null && advancedFrom > 0
+  const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
+    <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
+      aria-label={row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
+      {steps.map(({ key, name, upgrade, art, tag, action, target, selection }, index) => (
+        <SequenceTile key={key} type="button" $active={index === 0} $compact={row > 0}
+          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}`}
+          onMouseEnter={() => setHoveredKey(key)} onMouseLeave={() => setHoveredKey(null)}
+          onFocus={() => setHoveredKey(key)} onBlur={() => setHoveredKey(null)}
+          onClick={() => setHoveredKey(key)}>
+          <Thumb $art={art}>
+            {!art && <span>{action.kind === 'end-turn' ? '✓' : '◆'}</span>}
+            <SequenceNumber>{index === 0 ? row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
+          </Thumb>
+          <StepText>
+            <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
+              {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
+            {target || selection ? <small>{target ?? selection}</small> : null}
+            {row === 0 && action.energyBefore != null && action.energyAfter != null ? (
+              <Energy $gain={action.energyAfter > action.energyBefore}>
+                {action.energyBefore} → {action.energyAfter} E
+              </Energy>
+            ) : null}
+          </StepText>
+        </SequenceTile>
+      ))}
+    </SequenceStrip>
+  )
   return (
     <RecommendedPanel aria-label="SpireNet recommended action sequence">
       <RecommendedHeader>
-        <span>THIS TURN</span>
-        <RecommendedConfidence>{note === 'End turn' ? 'Planned' : note}</RecommendedConfidence>
+        <span>{promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
+        <RecommendedConfidence>{note === 'End turn' ? recommendation.sequence.length === 1 ? 'End turn' : recommendation.sequence.length + ' steps' : note}</RecommendedConfidence>
       </RecommendedHeader>
-      <SequenceStrip aria-label="Recommended action sequence">
-        {mainSteps.map(({ key, name, upgrade, art, tag, action, target, selection }, index) => (
-          <SequenceTile key={key} type="button" $active={index === 0}
-            onMouseEnter={() => setHoveredKey(key)} onMouseLeave={() => setHoveredKey(null)}
-            onFocus={() => setHoveredKey(key)} onBlur={() => setHoveredKey(null)}
-            onClick={() => setHoveredKey(key)}>
-            <SequenceNumber>{index + 1}</SequenceNumber>
-            {art ? <Thumb $art={art} /> : <SymbolMark>{action.kind === 'end-turn' ? '✓' : '◆'}</SymbolMark>}
-            <StepText>
-              <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
-                {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
-              {target || selection ? <small>{target ?? selection}</small> : null}
-            </StepText>
-            {action.energyBefore != null && action.energyAfter != null ? (
-              <Energy $gain={action.energyAfter > action.energyBefore} aria-label={'Energy ' + action.energyBefore + ' to ' + action.energyAfter}>
-                {action.energyBefore} → {action.energyAfter} E
-              </Energy>
-            ) : index === 0 ? <Energy $gain>NEXT</Energy> : null}
-          </SequenceTile>
-        ))}
-      </SequenceStrip>
+      {strip(lines[0]!, 0)}
       {active ? (
         <SequencePreview>
           {active.art ? <SequencePreviewArt $art={active.art}/> : null}
@@ -402,22 +417,10 @@ function RecommendedSequence({
           </SequencePreviewText>
         </SequencePreview>
       ) : null}
-      {alternatives.length ? (
-        <Disclosure>
-          <summary>Other opening moves</summary>
-          {alternatives.map((alternative, index) => {
-            const step = alternative.sequence[0]
-            if (!step) return null
-            const view = sequenceStepView(step, index, 'alternative', cardData)
-            return <AlternativeRow key={view.key}>
-              <span>{step.kind === 'play-card' ? view.name + (view.upgrade ? '+' : '') : step.label}
-                {view.target ? ' · ' + view.target : ''}</span>
-              <strong>{alternative.probability != null ? (alternative.probability * 100).toFixed(1) + '%' : ''}</strong>
-            </AlternativeRow>
-          })}
-          <small>Policy weight per opening move. Identical copies shown once.</small>
-        </Disclosure>
-      ) : null}
+      {alternatives.length > 0 && <>
+        <OtherLines>Other plays</OtherLines>
+        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1)}</div>)}
+      </>}
     </RecommendedPanel>
   )
 }
@@ -744,38 +747,50 @@ const RecommendedHeader = styled.div`
 const RecommendedConfidence = styled.span`
   color: #addcc7; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
 `
-const SequenceStrip = styled.div`
-  display: grid; gap: 4px;
+const SequenceStrip = styled.div<{ $from?: number }>`
+  display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 10px) / 3);
+  align-items: stretch; gap: 5px; padding: 2px 0 4px; overflow-x: auto;
+  scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: #786143 transparent;
+  > :nth-child(2) { opacity: .84; }
+  > :nth-child(n+3) { opacity: .58; }
+  > :hover, > :focus-visible { opacity: 1; }
+  @keyframes advancePlay { from { transform: translateX(30%); opacity: .45; } }
+  @keyframes promotePlay { from { transform: translateY(74px); opacity: .45; } }
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ${p => p.$from == null ? 'none' : p.$from > 0 ? 'promotePlay' : 'advancePlay'} 240ms ease-out;
+  }
 `
-const SequenceTile = styled.button<{ $active: boolean }>`
-  display: grid; grid-template-columns: 15px 32px minmax(0,1fr) auto; align-items: center;
-  font: inherit; gap: 7px; padding: 5px; width: 100%; color: #fff1d2; text-align: left;
-  border-radius: 6px; cursor: help;
-  border: 1px solid ${p => p.$active ? '#cfa868' : '#ffffff14'};
-  background: ${p => p.$active ? 'linear-gradient(100deg,#49362e,#2c2333)' : '#ffffff08'};
-  &:hover, &:focus-visible { border-color: #e8c992; background-color: #ffffff10; }
+const SequenceTile = styled.button<{ $active: boolean; $compact: boolean }>`
+  scroll-snap-align: start; display: flex; flex-direction: column; text-align: left;
+  min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; cursor: help;
+  font: inherit; color: #fff1d2;
+  --art-height: ${p => p.$compact ? '32px' : '76px'};
+  --name-size: ${p => p.$compact ? '9px' : '11px'};
+  border: 1px solid ${p => p.$active ? p.$compact ? '#917c61' : '#f5cb7f' : '#ffffff29'};
+  background: ${p => p.$active && !p.$compact ? '#443126' : '#292338'};
+  &:hover, &:focus-visible { border-color: #e8c992; }
+`
+const Thumb = styled.span<{ $art: string | null }>`
+  display: grid; place-items: center; position: relative; width: 100%; height: var(--art-height);
+  color: #a9dec1; font-size: 19px;
+  background: linear-gradient(140deg, #20172388, transparent), ${p => p.$art ? 'url(' + p.$art + ')' : 'linear-gradient(120deg,#463955,#223039)'} center 28% / cover no-repeat;
 `
 const SequenceNumber = styled.span`
-  font-size: 11px; font-weight: 800; color: #ddbd86; text-align: center;
-`
-const Thumb = styled.span<{ $art: string }>`
-  width: 32px; height: 39px; border-radius: 4px;
-  background: #211a24 url(${p => p.$art}) center 24% / cover no-repeat;
-`
-const SymbolMark = styled.span`
-  color: #a9dec1; text-align: center; font-size: 16px;
+  position: absolute; top: 3px; left: 3px; padding: 2px 4px; border-radius: 3px;
+  font-size: 8px; font-weight: 900; color: #ffe2aa; background: #171321ed;
 `
 const StepText = styled.span`
-  display: grid; gap: 2px; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere;
-  small { font-size: 9px; color: #cfbfa8; }
+  display: flex; flex-direction: column; gap: 3px; padding: 5px;
+  font-size: var(--name-size); line-height: 1.2; overflow-wrap: anywhere;
+  small { font-size: 9px; color: #ecdabe; }
 `
 const Energy = styled.span<{ $gain: boolean }>`
   color: ${p => p.$gain ? '#a0ebca' : '#ebc985'};
-  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
 `
-const AlternativeRow = styled.div`
-  display: flex; justify-content: space-between; gap: 6px; padding: 5px 0; border-top: 1px solid #ffffff14;
-  strong { color: #a9d8b7; }
+const OtherLines = styled.div`
+  border-top: 1px solid #ffffff21; padding-top: 6px; color: #cab591;
+  font-weight: 700; font-size: 9px; text-transform: uppercase; letter-spacing: .8px;
 `
 const SequencePreview = styled.div`
   display: flex; gap: 8px; min-width: 0; padding: 7px;

@@ -64,3 +64,58 @@ try {
   assert.ok(child.exitCode !== null || child.signalCode !== null)
 } finally { child.kill() }
 console.log('Turn planning, stale branches, energy changes and worker shutdown passed.')
+
+// Simulate accepting the first play from an alternate row. After the host
+// re-verifies the root, the remaining simulated edge needs no inference.
+const { TurnMemory } = await moduleFrom('PolicyTurn')
+const memory = new TurnMemory()
+memory.begin('combat-1/round-1')
+const verified = depth => ({
+  ...frame(depth), decision_hash: 'obs' + depth,
+  policy_history: actions.slice(0,depth).map((_,i) => ({step_id:i, action:0, obs_hash:'obs'+i}))
+})
+const root = verified(0)
+memory.remember(memory.key(root), root.decision_snapshot, prediction)
+const calls = { host: 0, model: 0 }
+const runLine = async (depth, line) => {
+  const start = {...verified(depth),branch_depth:0}
+  await planTurn({}, start, actions[depth], step, async req => {
+    calls.host++
+    const n = req.branch_actions.length
+    return {...verified(depth+n),branch_depth:n}
+  }, async () => { calls.model++; return prediction }, () => true, publish, memory, line)
+}
+await runLine(0,1)
+assert.deepEqual(calls,{host:2,model:2})
+assert.equal(memory.origin(memory.key(verified(1))),1)
+await runLine(1,0)
+assert.deepEqual(calls,{host:3,model:3})
+assert.equal(results.at(-1).steps[0].name, actions[1].fingerprint)
+assert.equal(results.at(-1).steps.length,3)
+await runLine(2,0)
+assert.deepEqual(calls,{host:3,model:3})
+const wrongTarget = verified(1)
+wrongTarget.policy_history[0].action = 7
+assert.equal(memory.get(memory.key(wrongTarget)),undefined)
+const changedDraw = verified(1)
+changedDraw.decision_snapshot.state_signature = 'different-hand'
+assert.equal(memory.get(memory.key(changedDraw)),undefined)
+memory.begin('combat-1/round-2')
+assert.equal(memory.get(memory.key(verified(1))),undefined)
+
+// Exercise the actual recurrent protocol with a fake transport.
+const { SpireAdvisorRuntime } = await moduleFrom('SpireAdvisorRuntime')
+const runtime = new SpireAdvisorRuntime('','','')
+runtime.ensureStarted = async () => ({reset_flags: 1})
+const messages = []
+runtime.exchange = async header => { messages.push(header); return {ok:true,...prediction} }
+for (const depth of [0,1,2]) {
+  const history = verified(depth).policy_history.map(row => ({...row,frame:'AQ=='}))
+  await runtime.inferReplay('test',history,'AQ==','obs'+depth)
+}
+assert.deepEqual(messages.map(x=>x.op), ['reset','infer','infer','infer'])
+assert.equal(messages.at(-1).prev_step_id,1)
+await runtime.inferReplay('test',[{obs_hash:'obs0', action:1, step_id:0, frame:'AQ=='}],'AQ==','alt')
+await runtime.endReplay('test')
+assert.deepEqual(messages.slice(4).map(x=>x.op),['reset','infer','infer','reset'])
+console.log('Alternate promotion, continuation reuse and recurrent prefix checks passed.')

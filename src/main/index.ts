@@ -19,7 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { energyOf, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
+import { TurnMemory, distinctOpenings, energyOf, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -161,6 +161,7 @@ let headlessStabilityCandidatePolls = 0
 let lastHeadlessStabilityPollSeq = 0
 let shuttingDown = false
 let changingHost = false
+const turnMemory = new TurnMemory()
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   status: 'idle',
   detail: 'Waiting for a complete live combat replay checkpoint.',
@@ -579,15 +580,7 @@ function buildPolicyAdvisorUpdate(
   }
 
   const top = ranked[0] ? toRecommendation(ranked[0]) : null
-  // Identical copies in hand often occupy several adjacent policy rows.
-  const seen = new Set<string>()
-  const alternatives = ranked.filter(({ action }) => {
-    const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
-      action.source_id, action.potion_id, action.target_id, action.selection_kind])
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  }).slice(1, 4).map(toRecommendation)
+  const alternatives = distinctOpenings(inference, snapshot).slice(1).map(toRecommendation)
   const percent = top ? (top.probability * 100).toFixed(1) + '%' : null
   const detail = top
     ? 'Pretrained SpireNet policy recommends ' + top.label + ' (' + percent + '). The ranking is the checkpoint probability over the current game-engine legal actions.'
@@ -1000,11 +993,14 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         rngValidation: 'replayed-not-directly-compared'
       })
 
-      const inference = await policyRuntime.inferReplay(
-        attemptKey,
-        summary.policy_history!,
-        summary.trailing_obs!
-      )
+      turnMemory.begin(JSON.stringify([replay.replayToken, characterId, selectedModel.model_file,
+        request.reset_flags, liveState.state.round_number, liveState.state.current_side]))
+      const rootKey = turnMemory.key(summary)
+      const advancedFrom = turnMemory.origin(rootKey)
+      const infer = (next: SpireNetShadowSummary): Promise<SpireAdvisorInference> =>
+        policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!, next.decision_hash)
+      const cached = turnMemory.get(rootKey)
+      const inference = cached?.inference ?? await infer(summary)
       if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
       const update = buildPolicyAdvisorUpdate(
@@ -1021,13 +1017,39 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         policyRuntime === spireAdvisorRuntime && currentHeadlessRevisionKey() === attemptKey
       if (!current()) return
       if (recommendation && pool) {
-        const first = rankActions(inference, summary.decision_snapshot!)[0]!.action
-        await planTurn(request, summary, first, policyStep, branch => pool.run(branch),
-          next => policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!),
-          current, (sequence, turnNote, searchComplete) => publishHeadlessAdvisor({
-            ...update, recommendation: { ...recommendation, sequence }, turnNote, searchComplete,
-            searchDepth: sequence.length, searchNodes: sequence.length - 1
-          }))
+        if (!rootKey) update.detail = 'Repair SpireNet to enable cached lines and updated potion matching. ' + update.detail
+        else if (cached) update.detail = 'Reused a verified prediction. ' + update.detail
+        turnMemory.remember(rootKey, summary.decision_snapshot!, inference)
+        const openings = distinctOpenings(inference, summary.decision_snapshot!)
+        let primary = recommendation
+        const alternatives = [...(update.alternatives ?? [])]
+        let note = 'Planning…'
+        let complete = false
+        for (const [line, opening] of openings.entries()) {
+          if (!current()) return
+          // The primary line gets priority. Speculate only two plays beyond
+          // each other opening, and only while the same decision is live.
+          if (line === 1) {
+            if (summary.branch_depth !== 0 || !rootKey) break
+            await new Promise(resolve => setTimeout(resolve, 300))
+            if (!current()) return
+          }
+          await planTurn(request, summary, opening.action, policyStep, branch => pool.run(branch),
+            infer, current, (sequence, turnNote, searchComplete) => {
+              if (line === 0) {
+                primary = { ...recommendation, sequence }
+                note = turnNote
+                complete = searchComplete
+              } else {
+                alternatives[line - 1] = { ...alternatives[line - 1]!, sequence }
+              }
+              publishHeadlessAdvisor({
+                ...update, advancedFrom, recommendation: primary, alternatives: alternatives.slice(),
+                turnNote: rootKey ? note : 'Repair SpireNet for cached lines', searchComplete: complete, searchDepth: primary.sequence.length,
+                searchNodes: primary.sequence.length - 1
+              })
+            }, turnMemory, line)
+        }
         if (!current()) return
       } else publishHeadlessAdvisor(update)
       telemetry.capture('pretrained_spirenet_policy_result', {
@@ -1058,6 +1080,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         confidence: 'uncertain'
       })
     } finally {
+      await policyRuntime.endReplay(attemptKey)
       headlessVerificationInFlight = false
       activeHeadlessAttemptKey = null
       pendingHeadlessAttemptKey = null
@@ -1219,6 +1242,7 @@ function wireScry(): void {
         })
       }
       if (replay.status === 'inactive') {
+        turnMemory.begin('')
         latestLiveCombatCheckpoint = null
         lastCheckpointTelemetryToken = null
         latestRawCombatSnapshot = null
@@ -1392,6 +1416,7 @@ function wireIpc(): void {
     const manager = spireNetManager
     if (!manager) return unavailableSpireNetState()
     if (changingHost || shuttingDown) return manager.snapshot()
+    turnMemory.begin('')
     changingHost = true
     try {
       await spireNetHostPool?.dispose()

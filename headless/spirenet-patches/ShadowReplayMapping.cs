@@ -170,43 +170,40 @@ internal static class ShadowReplayMapping
                 {
                     return -1;
                 }
-                if (targetPlayerId.HasValue && targetPlayerId.Value != ctx.LocalPlayer.NetId)
-                {
-                    return -1;
-                }
+                // NetIds are process-local. NextRelevantEvent already validated
+                // the one recorded owner, who can differ from the host player.
+                ulong? ownerId = UInt64(step, "playerId");
+                if (!ownerId.HasValue || (step["targetPlayerId"] != null && !targetPlayerId.HasValue) ||
+                    (step["targetId"] != null && !targetId.HasValue))
+                    throw new InvalidOperationException("Unreadable recorded potion owner or target.");
 
+                int match = -1;
+                List<string> offered = new List<string>();
                 for (int i = 0; i < decision.Actions.Count; i++)
                 {
                     LegalAction action = decision.Actions[i];
-                    if (action.Verb != Verb.UsePotion || action.Source.Kind != RefKind.PotionSlot ||
-                        action.Source.Index != (int)potionIndex.Value)
-                    {
+                    if (action.Verb != Verb.UsePotion || action.Source.Kind != RefKind.PotionSlot)
                         continue;
-                    }
+                    bool none = action.Target.IsNone;
+                    bool self = !none && ReferenceEquals(action.Target.Creature, ctx.LocalPlayer.Creature);
+                    offered.Add(action.Source.Index + "/" + (none ? "none" : self ? "self" :
+                        "creature-" + action.Target.Creature.CombatId));
+                    if (action.Source.Index != (int)potionIndex.Value) continue;
 
-                    if (targetId.HasValue)
-                    {
-                        if (action.Target.IsNone || action.Target.Creature.CombatId != targetId.Value)
-                        {
-                            continue;
-                        }
-                    }
-                    else if (targetPlayerId.HasValue)
-                    {
-                        if (action.Target.IsNone || !ReferenceEquals(action.Target.Creature, ctx.LocalPlayer.Creature))
-                        {
-                            continue;
-                        }
-                    }
-                    else if (!action.Target.IsNone)
-                    {
-                        continue;
-                    }
-                    return i;
+                    // A non-aimed use can be encoded as null or completed to self.
+                    // Never substitute an enemy, another slot or an ambiguous row.
+                    if (!PotionTarget.Matches(ownerId.Value, targetPlayerId, targetId,
+                        ctx.LocalPlayer.Creature.CombatId, none || self,
+                        none ? (uint?)null : action.Target.Creature.CombatId)) continue;
+                    if (match >= 0) throw new InvalidOperationException("Ambiguous potion use in slot " + potionIndex);
+                    match = i;
                 }
-                return -1;
+                if (match < 0)
+                    throw new InvalidOperationException("NetUsePotionAction slot=" + potionIndex +
+                        " target=" + (targetId?.ToString() ?? (targetPlayerId.HasValue ? "self" : "none")) +
+                        " offered slots/targets=[" + string.Join(", ", offered) + "]");
+                return match;
             }
-
             case "NetDiscardPotionGameAction":
             {
                 uint? potionSlotIndex = UInt32(step, "potionSlotIndex");
@@ -533,5 +530,17 @@ internal sealed class ShadowReplaySelection
             }
         }
         return -1;
+    }
+}
+
+// Pure target check shared with the host compatibility regression test.
+public static class PotionTarget
+{
+    public static bool Matches(ulong owner, ulong? player, uint? target, uint? selfId,
+        bool localOrNone, uint? offered)
+    {
+        if (player.HasValue && player.Value != owner) return false;
+        if (localOrNone) return !target.HasValue || target == selfId;
+        return !player.HasValue && target.HasValue && target == offered;
     }
 }
