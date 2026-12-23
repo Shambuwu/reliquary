@@ -279,14 +279,14 @@ export class Sts2ScryProvider {
     }, 3 * 60_000)
   }
 
-  stop(): void {
+  stop(): Promise<void> {
     this.running = false
     if (this.cardDataRetryTimer) clearTimeout(this.cardDataRetryTimer)
     if (this.cardDataStaleReload) clearTimeout(this.cardDataStaleReload)
     if (this.reprimeTimer) clearInterval(this.reprimeTimer)
     this.cardDataRetryTimer = null
     this.reprimeTimer = null
-    this.reader.stop()
+    return this.reader.stop()
   }
 
   get scryError(): string | null {

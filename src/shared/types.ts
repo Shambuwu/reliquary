@@ -664,6 +664,7 @@ export interface Sts2HeadlessAdvisorState {
   updatedAt: number
   /** RNG was replayed from the saved checkpoint but is not independently observable through the Scry contract. */
   rngValidation: 'replayed-not-directly-compared' | null
+  turnNote?: string
   recommendation: {
     label: string
     verb: string

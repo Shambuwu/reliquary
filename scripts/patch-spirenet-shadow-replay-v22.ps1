@@ -57,6 +57,10 @@ $parseBefore = @'
 '@
 $parseAfter = @'
         int[] replayActions = ReadIntArray(req["replay_actions"]);
+        int[] branchActions = ReadIntArray(req["branch_actions"]);
+        JsonArray? fingerprints = req["branch_action_fingerprints"] as JsonArray;
+        if (branchActions.Length > 24 || branchActions.Length != (fingerprints?.Count ?? 0))
+            throw new InvalidOperationException("Invalid turn prefix or missing action fingerprints.");
         bool exactReplay = ReadBool(req, "exact_replay", false);
         JsonArray? replayEvents = req["replay_events"] as JsonArray;
         JsonObject? expectedLiveState = req["expected_live_state"] as JsonObject;
@@ -125,7 +129,7 @@ $driverCallAfter = @'
             replayActions,
             replayEvents,
             expectedLiveState,
-            replayHeader,
+            replayHeader, branchActions, fingerprints,
             expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $driverCallBefore $driverCallAfter "typed replay driver constructor call"
@@ -184,6 +188,7 @@ $summaryAfter = @'
             ["live_state_detail"] = driver.LiveStateDetail,
             ["live_state_fields_compared"] = driver.LiveStateFieldsCompared,
             ["decision_snapshot"] = driver.DecisionSnapshot,
+            ["branch_depth"] = driver.BranchDepth,
             ["policy_history"] = driver.PolicyHistory,
 '@
 $shadow = Replace-ExactOnce $shadow $summaryBefore $summaryAfter "typed replay response fields"
@@ -195,6 +200,9 @@ $fieldAfter = @'
         private readonly JsonArray? _replayEvents;
         private readonly JsonObject? _expectedLiveState;
         private readonly ShadowReplayHeader? _replayHeader;
+        private readonly int[] _branchActions;
+        private readonly JsonArray? _fingerprints;
+        public int BranchDepth { get; private set; }
         private int _replayEventIdx;
         private ulong? _replayOwnerId;
         private ShadowReplaySelection? _replaySelection;
@@ -220,7 +228,7 @@ $paramAfter = @'
             int[] replayActions,
             JsonArray? replayEvents,
             JsonObject? expectedLiveState,
-            ShadowReplayHeader? replayHeader,
+            ShadowReplayHeader? replayHeader, int[] branchActions, JsonArray? fingerprints,
             ulong expectedHash,
 '@
 $shadow = Replace-ExactOnce $shadow $paramBefore $paramAfter "typed replay constructor parameters"
@@ -231,6 +239,8 @@ $assignAfter = @'
             _replayEvents = replayEvents;
             _expectedLiveState = expectedLiveState;
             _replayHeader = replayHeader;
+            _branchActions = branchActions;
+            _fingerprints = fingerprints;
 '@
 $shadow = Replace-ExactOnce $shadow $assignBefore $assignAfter "typed replay driver assignments"
 
@@ -240,7 +250,7 @@ $selfTestBefore = @'
                 resampleSeed: 1234567UL, forcedAction: 0, mode: "verify_only",
 '@
 $selfTestAfter = @'
-                shadowEnc, dummyIn, dummyOut, 99, s.actions, null, null, null, s.obsHash, s.kind, s.nActions,
+                shadowEnc, dummyIn, dummyOut, 99, s.actions, null, null, null, Array.Empty<int>(), null, s.obsHash, s.kind, s.nActions,
                 resampleSeed: 1234567UL, forcedAction: 0, mode: "verify_only",
 '@
 $shadow = Replace-ExactOnce $shadow $selfTestBefore $selfTestAfter "shadow self-test constructor compatibility"
@@ -252,7 +262,7 @@ $selfTestNonCombatBefore = @'
 '@
 $selfTestNonCombatAfter = @'
                 ShadowRolloutDriver ncDriver = new ShadowRolloutDriver(
-                    shadowEnc, ncIn, ncOut, 102, s.actions, null, null, null, s.obsHash, s.kind, s.nActions,
+                    shadowEnc, ncIn, ncOut, 102, s.actions, null, null, null, Array.Empty<int>(), null, s.obsHash, s.kind, s.nActions,
                     resampleSeed: 1234567UL, forcedAction: 0, mode: "fight",
 '@
 $shadow = Replace-ExactOnce $shadow $selfTestNonCombatBefore $selfTestNonCombatAfter "non-combat self-test constructor compatibility"
@@ -274,6 +284,18 @@ $decideBefore = @'
             }
 '@
 $decideAfter = @'
+            // A predicted action is never part of the recorded MCR prefix.
+            if (_mode == "decision" && _liveStateMatched)
+            {
+                if (ctx.Run.CurrentRoom is not CombatRoom room || !ReferenceEquals(room, _forkRoom)
+                    || !ctx.CombatManager.IsInProgress || room.CombatState?.RoundNumber != _roundAtStart)
+                {
+                    Status = "turn_finished";
+                    throw new PolicyStopException("turn_finished");
+                }
+                _enc.EncodeDecision(decision, _episodeId, stepId, autoSteps);
+                return AdvanceTurn(ctx, decision, stepId, _enc.Payload.ToArray());
+            }
             // Phase A: map each recorded MCR decision to the exact production legal-action row.
             if (_replayEvents != null)
             {
@@ -349,11 +371,9 @@ $decisionStopReplacement = @'
                         Detail = liveMatch.Detail;
                         throw new PolicyStopException("live_state_mismatch");
                     }
-                    DecisionSnapshot = ShadowDecisionSnapshot.Capture(ctx, decision);
-                    TrailingObs = beforeObs;
-                    Status = "decision";
-                    FinishRolloutTiming();
-                    throw new PolicyStopException("decision");
+                    _forkRoom = ctx.Run.CurrentRoom as CombatRoom;
+                    _roundAtStart = _forkRoom?.CombatState?.RoundNumber ?? -1;
+                    return AdvanceTurn(ctx, decision, stepId, beforeObs);
                 }
 
                 if (_mode != "fight")
@@ -365,6 +385,34 @@ $methodAnchor = @'
         private void SnapshotPlayerMetrics(RunContext ctx)
 '@
 $typedMethods = @'
+        private int AdvanceTurn(RunContext ctx, Decision decision, int stepId, byte[] frame)
+        {
+            if (BranchDepth == _branchActions.Length)
+            {
+                DecisionSnapshot = ShadowDecisionSnapshot.Capture(ctx, decision);
+                TrailingObs = frame;
+                Status = "decision";
+                FinishRolloutTiming();
+                throw new PolicyStopException("decision");
+            }
+            int row = _branchActions[BranchDepth];
+            if ((uint)row >= (uint)decision.Actions.Count || PolicyHistory.Count >= 128 ||
+                ShadowDecisionSnapshot.Fingerprint(decision.Actions[row], ctx) != _fingerprints![BranchDepth]?.GetValue<string>())
+            {
+                Status = "prefix_rejected";
+                Detail = "Turn prefix no longer matches the engine at step " + BranchDepth;
+                throw new PolicyStopException("prefix_rejected");
+            }
+            PolicyHistory.Add(new JsonObject
+            {
+                ["frame"] = Convert.ToBase64String(frame),
+                ["step_id"] = stepId,
+                ["action"] = row,
+            });
+            BranchDepth++;
+            return row;
+        }
+
         private int? ReplayTypedEvent(Decision decision, RunContext ctx)
         {
             try

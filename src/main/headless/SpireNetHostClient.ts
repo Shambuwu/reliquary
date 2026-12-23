@@ -1,3 +1,4 @@
+import { stopProcess } from './stopProcess'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import type { SpireAdvisorHistoryFrame } from './SpireAdvisorRuntime'
 
@@ -5,6 +6,7 @@ export interface SpireNetShadowSummary {
   ok: boolean
   status: string
   detail: string
+  branch_depth?: number
   shadow_hash?: string
   expected_hash?: string
   hash_match?: boolean
@@ -142,7 +144,7 @@ export class SpireNetHostClient {
     })
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
     this.closed = true
     if (this.pending) {
       clearTimeout(this.pending.timeout)
@@ -151,8 +153,8 @@ export class SpireNetHostClient {
     }
     const child = this.child
     this.child = null
-    child?.kill()
     if (child) this.onStateChange?.()
+    return stopProcess(child)
   }
 
   private ensureProcess(): ChildProcessWithoutNullStreams {
@@ -314,8 +316,10 @@ export class SpireNetHostPool {
     return result
   }
 
-  dispose(): void {
-    for (const client of this.clients) client.dispose()
+  dispose(): Promise<void> {
+    return Promise.all(this.clients.map(client => client.dispose().catch(error => {
+      console.warn('[SpireNet] Failed to stop worker', error)
+    }))).then(() => undefined)
   }
 
   get workerCount(): number {

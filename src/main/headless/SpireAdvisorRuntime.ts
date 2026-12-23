@@ -1,3 +1,4 @@
+import { stopProcess } from './stopProcess'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { createServer, createConnection, type Socket } from 'net'
@@ -120,6 +121,7 @@ export class SpireAdvisorRuntime {
   }
 
   async ensureStarted(): Promise<SpireAdvisorHello> {
+    if (this.stopping) throw new Error('SpireAdvisor is shutting down.')
     if (this.helloCache && this.isRunning) return this.helloCache
     if (this.starting) return this.starting
     this.starting = this.startInternal()
@@ -145,7 +147,7 @@ export class SpireAdvisorRuntime {
     }
 
     this.port = await reserveLoopbackPort()
-    this.stopping = false
+    if (this.stopping) throw new Error('SpireAdvisor is shutting down.')
     this.outputTail = ''
     const args = [
       '-NoProfile',
@@ -190,6 +192,7 @@ export class SpireAdvisorRuntime {
     const deadline = Date.now() + STARTUP_TIMEOUT_MS
     let lastError = 'not listening yet'
     while (Date.now() < deadline) {
+      if (this.stopping) throw new Error('SpireAdvisor is shutting down.')
       if (child.exitCode !== null || child.killed) {
         throw new Error('SpireAdvisor inference server exited during startup: ' + this.outputTail.slice(-2400))
       }
@@ -209,7 +212,7 @@ export class SpireAdvisorRuntime {
       await delay(500)
     }
 
-    this.stopChild()
+    await this.stopChild()
     throw new Error('SpireAdvisor inference server did not become ready: ' + lastError + '. ' + this.outputTail.slice(-2400))
   }
 
@@ -325,58 +328,20 @@ export class SpireAdvisorRuntime {
     }
   }
 
-  dispose(): void {
-    this.stopping = true
-    this.stopChild()
-  }
-
-  /**
-   * Stop the PowerShell launcher and its Python descendants before setup
-   * replaces the policy directory. child.kill() alone only terminates the
-   * launcher on Windows and can leave the inference server holding vocab files.
-   */
   async disposeAndWait(): Promise<void> {
     this.stopping = true
-    const child = this.child
-    this.child = null
-    this.helloCache = null
-    if (!child || child.exitCode !== null || child.signalCode !== null) return
-
-    await new Promise<void>((resolve, reject) => {
-      let settled = false
-      const finish = (error?: Error): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timeout)
-        if (error) reject(error)
-        else resolve()
-      }
-      const timeout = setTimeout(() => {
-        child.kill()
-        finish(new Error('SpireAdvisor process tree did not exit before the policy directory replacement timeout.'))
-      }, 15_000)
-      child.once('close', () => finish())
-
-      if (process.platform === 'win32' && child.pid) {
-        const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-          windowsHide: true,
-          stdio: 'ignore'
-        })
-        killer.once('error', () => child.kill())
-        killer.once('close', () => {
-          if (child.exitCode !== null || child.signalCode !== null) finish()
-        })
-      } else {
-        child.kill()
-      }
-    })
+    await this.stopChild()
   }
 
-  private stopChild(): void {
+  private closing: Promise<void> | null = null
+
+  private async stopChild(): Promise<void> {
+    if (this.closing) return this.closing
     const child = this.child
     this.child = null
     this.helloCache = null
-    child?.kill()
+    this.closing = stopProcess(child, true)
+    try { await this.closing } finally { this.closing = null }
   }
 
   private exchange(

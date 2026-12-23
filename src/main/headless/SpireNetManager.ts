@@ -1,3 +1,4 @@
+import { stopProcess } from './stopProcess'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { createHash } from 'crypto'
@@ -130,9 +131,13 @@ export class SpireNetManager {
     return { ...this.state, modelLibrary: this.modelLibrary.snapshot() }
   }
 
-  dispose(): void {
-    this.buildProcess?.kill()
+  private disposed = false
+
+  dispose(): Promise<void> {
+    this.disposed = true
+    const child = this.buildProcess
     this.buildProcess = null
+    return stopProcess(child, true)
   }
 
   async initialize(): Promise<void> {
@@ -261,6 +266,7 @@ export class SpireNetManager {
       this.policyDirectory
     ]
 
+    if (this.disposed) return this.snapshot()
     const child = spawn('powershell.exe', args, {
       cwd: this.setupRoot,
       windowsHide: true,

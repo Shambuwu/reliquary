@@ -130,7 +130,6 @@ for (const filename of [
   'SILENT-s59r4-h18-v244774-ema.pt'
 ]) assert.ok(modelLibrary.includes(filename), 'model library must include ' + filename);
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
-assert.ok(combatAdvisor.includes('rootActionsEvaluated'));
 assert.ok(combatAdvisor.includes('targetSide'));
 assert.ok(combatAdvisor.includes('DISCARD'));
 assert.ok(shared.includes('interface Sts2CombatAdvisorStep'));
@@ -178,14 +177,11 @@ const rawCallback = main.slice(rawCallbackStart, rawCallbackEnd);
 const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = raw');
 const rawVerifyIndex = rawCallback.indexOf('tryVerifyLatestCombat(ctx.seq)');
 assert.ok(rawInstallIndex >= 0 && rawVerifyIndex > rawInstallIndex, 'live verification must run only after the current raw poll is installed');
-assert.ok(main.includes('new RecommendationRefreshGate()'), 'recommendations must be cached while following the predicted sequence');
 assert.ok(main.includes('headlessStabilityCandidatePolls < 2'), 'policy inference must wait for two stable raw polls');
-assert.ok(main.includes('recommendationRefreshGate.observe(liveState.state)'), 'card draws and deviations must invalidate the cached recommendation');
-assert.ok(main.includes('liveState.state.player.energy <= 0'), 'do not start a fresh prediction after the last energy is spent');
 assert.ok(main.includes('pendingHeadlessAttemptKey'));
 assert.ok(main.includes("import { SpireAdvisorRuntime, type SpireAdvisorInference }"));
 assert.ok(policyRuntime.includes('async disposeAndWait()'), 'SpireAdvisor shutdown must wait for the Windows process tree to exit');
-assert.ok(policyRuntime.includes("spawn('taskkill.exe'"), 'SpireAdvisor shutdown must terminate Python descendants as well as the PowerShell launcher');
+assert.ok((await read('src/main/headless/stopProcess.ts')).includes("spawn('taskkill.exe'"), 'SpireAdvisor shutdown must terminate Python descendants as well as the PowerShell launcher');
 assert.ok(main.includes('await disposeSpireAdvisorRuntimeAndWait()'), 'setup must await policy server shutdown before replacing policy files');
 assert.ok(main.includes('policyRuntime.inferReplay('));
 assert.ok(main.includes('buildPolicyAdvisorUpdate('));
@@ -318,9 +314,7 @@ assert.ok(policyRuntime.includes("'-NoUxGuard'"));
 assert.ok(policyRuntime.includes("op: 'reset'"));
 assert.ok(policyRuntime.includes('prev_action: previousAction'));
 assert.ok(policyRuntime.includes('reset_flags: resetFlags'));
-assert.ok(combatAdvisor.includes('PRETRAINED POLICY RANKING'));
 assert.ok(combatAdvisor.includes('Predicted P(win):'));
-assert.ok(combatAdvisor.includes('PROBABILITY'));
 assert.ok(shared.includes("confidence: 'policy' | 'approximate' | 'uncertain' | null"));
 
 const lock = JSON.parse(await read('package-lock.json'));
@@ -328,3 +322,11 @@ assert.equal(lock.version, pkg.version, 'package-lock version must match package
 assert.equal(lock.packages[''].version, pkg.version, 'root lockfile package version must match package.json');
 
 console.log('SpireNet dashboard, managed setup, game-profile, worker-launch and installer-payload checks passed.');
+
+assert.ok(shadowReplayV22.includes('ShadowDecisionSnapshot.Fingerprint(decision.Actions[row], ctx)'));
+assert.ok(shadowReplayV22.includes('["branch_depth"] = driver.BranchDepth'));
+assert.ok(main.includes('await planTurn('));
+assert.ok(main.includes('if (attemptKey === lastHeadlessAttemptKey &&'));
+assert.ok(main.includes('Promise.allSettled([...workers, flush])'));
+assert.ok(combatAdvisor.includes('Other opening moves'));
+await import('./policy-turn-selfcheck.mjs');

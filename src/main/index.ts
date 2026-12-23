@@ -19,7 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { RecommendationRefreshGate } from './headless/RecommendationRefreshGate'
+import { energyOf, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -159,7 +159,8 @@ let lastHeadlessAttemptKey: string | null = null
 let headlessStabilityCandidateKey: string | null = null
 let headlessStabilityCandidatePolls = 0
 let lastHeadlessStabilityPollSeq = 0
-const recommendationRefreshGate = new RecommendationRefreshGate()
+let shuttingDown = false
+let changingHost = false
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   status: 'idle',
   detail: 'Waiting for a complete live combat replay checkpoint.',
@@ -341,6 +342,7 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
     ...headlessAdvisorState,
     ...update,
     ...(clearOldRecommendation ? {
+      turnNote: undefined,
       recommendation: null,
       alternatives: [],
       searchNodes: 0,
@@ -466,18 +468,11 @@ function getSpireAdvisorRuntime(): SpireAdvisorRuntime | null {
   return spireAdvisorRuntime
 }
 
-function disposeSpireAdvisorRuntime(): void {
-  spireAdvisorRuntime?.dispose()
-  spireAdvisorRuntime = null
-}
-
 async function disposeSpireAdvisorRuntimeAndWait(): Promise<void> {
   const runtime = spireAdvisorRuntime
   spireAdvisorRuntime = null
   await runtime?.disposeAndWait()
 }
-
-type PolicyLegalAction = NonNullable<SpireNetShadowSummary['decision_snapshot']>['actions'][number]
 
 function policyHumanize(value: string | null | undefined): string {
   return (value ?? '')
@@ -568,27 +563,8 @@ function buildPolicyAdvisorUpdate(
 ): Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>> {
   const snapshot = summary.decision_snapshot
   if (!snapshot) throw new Error('SpireNet did not return the matched legal-action snapshot.')
-  if (inference.n_actions !== snapshot.action_count) {
-    throw new Error('Pretrained model action count (' + inference.n_actions + ') does not match the game engine legal-action count (' + snapshot.action_count + ').')
-  }
-  if (!Array.isArray(inference.actions) || inference.actions.length !== snapshot.action_count) {
-    throw new Error('Pretrained model did not return one probability row for every legal game action.')
-  }
-
-  const legalByRow = new Map(snapshot.actions.map(action => [action.index, action]))
-  const ranked = inference.actions
-    .filter(row => !row.banned && Number.isInteger(row.row) && Number.isFinite(row.prob) && row.prob >= 0)
-    .map(row => {
-      const action = legalByRow.get(row.row)
-      if (!action) throw new Error('Pretrained model returned an action row that is absent from the game engine legal-action list: ' + row.row)
-      return { action, probability: row.prob }
-    })
-    .sort((a, b) => b.probability - a.probability || a.action.index - b.action.index)
-
-  const player = snapshot.state['player']
-  const playerState = player && typeof player === 'object' ? player as Record<string, unknown> : {}
-  const energyValue = playerState['energy']
-  const energy = typeof energyValue === 'number' && Number.isFinite(energyValue) ? energyValue : 0
+  const ranked = rankActions(inference, snapshot)
+  const energy = energyOf(snapshot)
   const toRecommendation = (rankedAction: { action: PolicyLegalAction; probability: number }) => {
     const step = policyStep(rankedAction.action, energy)
     return {
@@ -603,7 +579,15 @@ function buildPolicyAdvisorUpdate(
   }
 
   const top = ranked[0] ? toRecommendation(ranked[0]) : null
-  const alternatives = ranked.slice(1, 4).map(toRecommendation)
+  // Identical copies in hand often occupy several adjacent policy rows.
+  const seen = new Set<string>()
+  const alternatives = ranked.filter(({ action }) => {
+    const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
+      action.source_id, action.potion_id, action.target_id, action.selection_kind])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(1, 4).map(toRecommendation)
   const percent = top ? (top.probability * 100).toFixed(1) + '%' : null
   const detail = top
     ? 'Pretrained SpireNet policy recommends ' + top.label + ' (' + percent + '). The ranking is the checkpoint probability over the current game-engine legal actions.'
@@ -639,6 +623,7 @@ function buildPolicyAdvisorUpdate(
 }
 
 function tryVerifyLatestCombat(pollSeq?: number): void {
+  if (shuttingDown || changingHost) return
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
 
@@ -838,24 +823,14 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
   const attemptKey = currentHeadlessRevisionKey()
   if (!attemptKey) return
 
-  // Keep the current sequence while the player follows it. A newly drawn card,
-  // an unexpected card/potion action, or a new turn invalidates the cached path.
-  const refreshReason = recommendationRefreshGate.observe(liveState.state)
-  if (recommendationRefreshGate.active && refreshReason === null) {
-    lastHeadlessAttemptKey = attemptKey
-    return
+  // Only an identical revision can reuse advice. A hand diff cannot prove
+  // which enemy was hit or how a random effect resolved.
+  if (attemptKey === lastHeadlessAttemptKey && headlessAdvisorState.status !== 'preparing') return
+  if (headlessAdvisorState.recommendation) {
+    publishHeadlessAdvisor({ status: 'preparing', detail: 'Updating turn…' })
   }
-  if (refreshReason !== null) recommendationRefreshGate.clear()
-
-  // There is no useful new decision after the player has spent all energy,
-  // unless a zero-cost card remains playable. Wait for a draw or next turn.
-  if (
-    liveState.state.current_side !== 1 ||
-    (liveState.state.player.energy <= 0 &&
-      !liveState.state.piles.hand.some(card => card.current_cost === 0 && !card.costs_x))
-  ) return
-
-  if (attemptKey === lastHeadlessAttemptKey) return
+  // The host can still offer potions, X-cost cards and choices at zero energy.
+  if (liveState.state.current_side !== 1) return
 
   // Replay deltas are published just before the matching raw poll. Require two
   // distinct, identical raw polls before launching the expensive restore/infer
@@ -983,10 +958,11 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         rngValidation: null
       })
       const selectedModel = await policyRuntime.selectCharacterModel(characterId)
+      if (shuttingDown || changingHost || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
       request.reset_flags = selectedModel.reset_flags
 
       const summary = await spireNetHostPool!.run(request)
-      if (currentHeadlessRevisionKey() !== attemptKey) return
+      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
       const verified = summary.ok === true &&
         summary.status === 'decision' &&
@@ -1029,7 +1005,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         summary.policy_history!,
         summary.trailing_obs!
       )
-      if (currentHeadlessRevisionKey() !== attemptKey) return
+      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
       const update = buildPolicyAdvisorUpdate(
         inference,
@@ -1039,9 +1015,21 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         gameVersion,
         gameCommit
       )
-      publishHeadlessAdvisor(update)
-      if (update.recommendation) recommendationRefreshGate.arm(liveState.state, update.recommendation.sequence)
-      else recommendationRefreshGate.clear()
+      const pool = spireNetHostPool
+      const recommendation = update.recommendation
+      const current = (): boolean => !shuttingDown && pool === spireNetHostPool &&
+        policyRuntime === spireAdvisorRuntime && currentHeadlessRevisionKey() === attemptKey
+      if (!current()) return
+      if (recommendation && pool) {
+        const first = rankActions(inference, summary.decision_snapshot!)[0]!.action
+        await planTurn(request, summary, first, policyStep, branch => pool.run(branch),
+          next => policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!),
+          current, (sequence, turnNote, searchComplete) => publishHeadlessAdvisor({
+            ...update, recommendation: { ...recommendation, sequence }, turnNote, searchComplete,
+            searchDepth: sequence.length, searchNodes: sequence.length - 1
+          }))
+        if (!current()) return
+      } else publishHeadlessAdvisor(update)
       telemetry.capture('pretrained_spirenet_policy_result', {
         status: update.status,
         replay_events: replay.eventCount,
@@ -1057,7 +1045,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         inference_ms: inference.infer_ms ?? null
       })
     } catch (error) {
-      if (currentHeadlessRevisionKey() !== attemptKey) return
+      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
       publishHeadlessAdvisor({
         status: 'error',
         detail: error instanceof Error ? error.message : String(error),
@@ -1237,7 +1225,7 @@ function wireScry(): void {
         lastHeadlessAttemptKey = null
         headlessStabilityCandidateKey = null
         headlessStabilityCandidatePolls = 0
-        recommendationRefreshGate.clear()
+        publishHeadlessAdvisor({ status: 'idle', detail: 'Waiting for combat.' })
       }
     },
     // The journal's real input: every poll, as read. Guarded inside the
@@ -1400,32 +1388,28 @@ function wireIpc(): void {
     async () => spireNetManager?.snapshot() ?? unavailableSpireNetState(),
     unavailableSpireNetState()
   )
-  handle<[], SpireNetRuntimeState>(
-    IPC.SpireNetInstall,
-    async () => {
-      spireNetHostPool?.dispose()
+  const changeHost = async (chooseDirectory: boolean): Promise<SpireNetRuntimeState> => {
+    const manager = spireNetManager
+    if (!manager) return unavailableSpireNetState()
+    if (changingHost || shuttingDown) return manager.snapshot()
+    changingHost = true
+    try {
+      await spireNetHostPool?.dispose()
       spireNetHostPool = null
       await disposeSpireAdvisorRuntimeAndWait()
-      if (!spireNetManager) return unavailableSpireNetState()
-      const state = await spireNetManager.installOrRepair()
-      if (state.status === 'ready') {
-        lastHeadlessAttemptKey = null
-        tryVerifyLatestCombat()
-      }
-      return state
-    },
-    unavailableSpireNetState()
+      if (shuttingDown) return manager.snapshot()
+      return await (chooseDirectory ? manager.chooseGameDirectory() : manager.installOrRepair())
+    } finally {
+      changingHost = false
+      lastHeadlessAttemptKey = null
+      tryVerifyLatestCombat()
+    }
+  }
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetInstall, () => changeHost(false), unavailableSpireNetState()
   )
   handle<[], SpireNetRuntimeState>(
-    IPC.SpireNetChooseGameDir,
-    async () => {
-      spireNetHostPool?.dispose()
-      spireNetHostPool = null
-      await disposeSpireAdvisorRuntimeAndWait()
-      if (!spireNetManager) return unavailableSpireNetState()
-      return spireNetManager.chooseGameDirectory()
-    },
-    unavailableSpireNetState()
+    IPC.SpireNetChooseGameDir, () => changeHost(true), unavailableSpireNetState()
   )
   handle<[], SpireNetRuntimeState>(
     IPC.SpireNetDownloadModels,
@@ -1881,9 +1865,7 @@ if (hasLock)
   telemetry.issue('startup_failed', 'fatal', {}, err)
 })
 
-/** Set once the final telemetry batch has been flushed, so the deferred quit
- *  below runs exactly once instead of looping through will-quit forever. */
-let telemetryFlushed = false
+let shutdownComplete = false
 
 // `app.quit()` closes every window on its way out, and the dashboard's `closed`
 // handler is the user-intent signal for the whole lifecycle. Latch the quit
@@ -1892,19 +1874,28 @@ let telemetryFlushed = false
 app.on('before-quit', () => lifecycle.markQuitting())
 
 app.on('will-quit', (e) => {
+  if (shutdownComplete) return
+  e.preventDefault()
+  if (shuttingDown) return
+  shuttingDown = true
+  const finish = (): void => {
+    if (shutdownComplete) return
+    shutdownComplete = true
+    app.quit()
+  }
+  const deadline = setTimeout(finish, 10_000)
   globalShortcut.unregisterAll()
   lifecycle.dispose()
-  scryProvider?.stop()
-  spireNetHostPool?.dispose()
-  disposeSpireAdvisorRuntime()
-  spireNetManager?.dispose()
+  const workers = [
+    scryProvider?.stop(),
+    spireNetHostPool?.dispose(),
+    disposeSpireAdvisorRuntimeAndWait(),
+    spireNetManager?.dispose()
+  ]
+  spireNetHostPool = null
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()
-  // Synchronous, because the process will not be alive for a promise, and
-  // idempotent, because `will-quit` fires twice (the telemetry flush below
-  // preventDefaults the first one). A live run ends its session honestly here
-  // rather than being found as a crash orphan next launch.
   // Stopped before the synchronous flush, so a mid-flight review cannot dirty
   // the store after it has been written. An analysis interrupted here is
   // `partial` on disk and resumes next launch, which is exactly the contract.
@@ -1916,18 +1907,15 @@ app.on('will-quit', (e) => {
   telemetry.guard('journal_quit_flush', () => recorder?.flushSync(), undefined)
   recorder?.dispose()
   runStore?.dispose()
-  // Hold the quit briefly so the final batch — including the exit-time issue
-  // summaries, which are the only record of failures that never crossed a
-  // report threshold — actually leaves the process.
-  if (telemetryFlushed || !telemetry.isEnabled()) return
-  telemetryFlushed = true
-  e.preventDefault()
-  const done = (): void => app.quit()
-  // Never let a hung network call block quit.
-  const bail = setTimeout(done, 3000)
-  void telemetry.shutdown('will-quit').finally(() => {
-    clearTimeout(bail)
-    done()
+  const flush = telemetry.isEnabled()
+    ? Promise.race([telemetry.shutdown('will-quit'), new Promise<void>(resolve => setTimeout(resolve, 3000))])
+    : Promise.resolve()
+  void Promise.allSettled([...workers, flush]).then(results => {
+    for (const result of results) {
+      if (result.status === 'rejected') console.warn('[shutdown]', result.reason)
+    }
+    clearTimeout(deadline)
+    finish()
   })
 })
 
