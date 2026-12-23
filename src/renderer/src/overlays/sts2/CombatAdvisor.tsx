@@ -47,11 +47,12 @@ export function CombatAdvisor({
   headlessState: Sts2HeadlessAdvisorState | null
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
+  const defaultTop = Math.round(window.innerHeight * 0.2) + 164
   const panel = useHudPanel('sts2.combatAdvisor.placement', {
-    defaults: { ax: 'right', dx: 1200 / window.innerWidth, dy: 30 + 3600 / window.innerHeight,
-      w: 286, h: Math.max(180, window.innerHeight * 0.7 - 48) },
+    defaults: { ax: 'right', dx: 1200 / window.innerWidth, dy: defaultTop * 100 / window.innerHeight,
+      w: 286, h: Math.max(180, window.innerHeight - defaultTop - 12) },
     minW: 264, minH: 160
-  }, collapsed ? [42, 48] : undefined)
+  }, collapsed ? [42, 48] : undefined, undefined, true)
   const isStub = mode === 'stub'
   const cardRules = isStub ? STUB_COMBAT_CARD_RULES : VERIFIED_COMBAT_CARD_RULES
   const powerRules = VERIFIED_COMBAT_POWER_RULES
@@ -103,7 +104,10 @@ export function CombatAdvisor({
     <Panel
       className="interactive"
       $collapsed={collapsed}
-      style={panel.style}
+      data-hud-panel=""
+      style={collapsed || panel.placement.resized ? panel.style : {
+        ...panel.style, height: 'auto', maxHeight: panel.height
+      }}
       onMouseEnter={panel.onEnter}
       onMouseLeave={panel.onLeave}
       aria-label="Combat advisor"
@@ -532,7 +536,7 @@ const CollapsedButton = styled.button`
 `
 
 const Body = styled.div`
-  box-sizing: border-box; flex: 1; min-height: 0;
+  box-sizing: border-box; flex: 1 1 auto; min-height: 0;
   > * { flex-shrink: 0; }
   overflow-y: auto;
   padding: 10px;

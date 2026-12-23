@@ -47,9 +47,9 @@ export function GripDots(): JSX.Element {
 
 
 
-export function useHudPanel(key: string, options: FloatingPanelOptions, compact?: [number, number], autoTop?: number) {
+export function useHudPanel(key: string, options: FloatingPanelOptions, compact?: [number, number], autoTop?: number, fitContent = false) {
   const panel = useFloatingPanel(key, options)
-  const p = panel.placement
+  const p = panel.placement.free ? panel.placement : { ...panel.placement, ...options.defaults }
   const vw = window.innerWidth
   const vh = window.innerHeight
   const width = Math.min(vw, compact?.[0] ?? Math.min(p.w, options.maxW ?? 900))
@@ -57,10 +57,12 @@ export function useHudPanel(key: string, options: FloatingPanelOptions, compact?
   const right = p.ax === 'right'
   const bottom = p.ay === 'bottom'
   const dx = Math.max(0, Math.min(vw - width, vw * p.dx / 100))
-  const dy = Math.max(0, Math.min(vh - height, !p.free && autoTop != null ? autoTop : vh * p.dy / 100))
-  panel.syncVisual(width, height, right ? vw - width - dx : dx, bottom ? vh - height - dy : dy)
+  const limitH = fitContent && !p.resized && !compact ? 160 : height
+  const dy = Math.max(0, Math.min(vh - limitH, !p.free && autoTop != null ? autoTop : vh * p.dy / 100))
+  const visibleHeight = Math.min(height, vh - dy)
+  panel.syncVisual(width, visibleHeight, right ? vw - width - dx : dx, bottom ? vh - visibleHeight - dy : dy)
   const style: React.CSSProperties = {
-    width, height, boxSizing: 'border-box',
+    width, height: visibleHeight, boxSizing: 'border-box',
     left: right ? 'auto' : dx, right: right ? dx : 'auto',
     top: bottom ? 'auto' : dy, bottom: bottom ? dy : 'auto',
     ...(panel.dragging || panel.resizing ? { zIndex: 100 } : {})
@@ -71,7 +73,7 @@ export function useHudPanel(key: string, options: FloatingPanelOptions, compact?
     onDoubleClick: panel.reset,
     ...panel.gripHandlers
   }
-  return { ...panel, style, grip, width, height, right, bottom }
+  return { ...panel, style, grip, width, height: visibleHeight, right, bottom }
 }
 
 export function PanelCorner({ panel, label }: { panel: FloatingPanel; label: string }): JSX.Element {

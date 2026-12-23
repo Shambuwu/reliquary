@@ -31,6 +31,7 @@ export interface PanelPlacement {
   w: number
   h: number
   /** Kept for stored-placement compatibility; always true since snapping was removed. */
+  resized?: boolean
   free: boolean
 }
 
@@ -173,7 +174,7 @@ export function useFloatingPanel(
         const w = clamp(o.rect.w + delta, lo, Math.min(maxW, availableW, aspect ? availableH * aspect : Infinity))
         const h = aspect ? w / aspect : clamp(o.rect.h + dh, loH, availableH)
         setPlacement((p) => ({
-          ...p, w, h, free: true,
+          ...p, w, h, free: true, resized: true,
           dx: (signX < 0 ? vw - o.rect.left - o.rect.w : o.rect.left) * 100 / vw,
           dy: (signY < 0 ? vh - o.rect.top - o.rect.h : o.rect.top) * 100 / vh
         }))
@@ -183,8 +184,8 @@ export function useFloatingPanel(
 
       const left = o.rect.left + (e.clientX - o.x)
       const top = o.rect.top + (e.clientY - o.y)
-      const vw2 = visual.current?.w ?? ref.current.w
-      const vh2 = visual.current?.h ?? ref.current.h
+      const vw2 = o.rect.w
+      const vh2 = o.rect.h
       const { ax, ay } = nearestAnchor(left, top, vw2, vh2, vw, vh)
       setPlacement((p) => toPlacement(p, left, top, vw, vh, ax, ay, vw2, vh2))
     },
@@ -208,11 +209,12 @@ export function useFloatingPanel(
       e.preventDefault()
       e.stopPropagation()
       setInteractive(true)
-      const r = rectOf(ref.current)
+      const box = e.currentTarget.closest('[data-hud-panel]')?.getBoundingClientRect()
+      const r = box ?? rectOf(ref.current)
       origin.current = {
         x: e.clientX,
         y: e.clientY,
-        rect: { left: r.left, top: r.top, w: visual.current?.w ?? ref.current.w, h: visual.current?.h ?? ref.current.h }
+        rect: { left: r.left, top: r.top, w: box?.width ?? visual.current?.w ?? ref.current.w, h: box?.height ?? visual.current?.h ?? ref.current.h }
       }
       mode.current = next
       if (next === 'drag') setDragging(true)

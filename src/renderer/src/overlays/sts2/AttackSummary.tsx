@@ -72,19 +72,19 @@ export function AttackSummary({
         style={{ ...panel.style, padding: 0 }}
       >
         <AttackContent style={{ zoom: panel.width / SEED_W }}>
-        <Grip
-          className="interactive"
-          $active={panel.dragging}
-          {...panel.grip}
-        >
-          <GripDots />
-        </Grip>
-        <strong>Attacks</strong>
-        <span>{hits === 0 ? '(None)' : `(${hits} ${hits === 1 ? 'Hit' : 'Hits'})`}</span>
-        <Intent style={{ opacity: hits === 0 ? 0.25 : hits === 1 ? 0.5 : 1 }}>
-          <img src={attackIntentAsset(damage)} style={{ width: 65, height: 65 }} />
-          <DamageValue value={damage} countUp={shouldCountUp.current ?? false} visible={hits > 0} />
-        </Intent>
+          <Grip
+            className="interactive"
+            $active={panel.dragging}
+            {...panel.grip}
+          >
+            <GripDots />
+          </Grip>
+          <strong>Attacks</strong>
+          <span>{hits === 0 ? '(None)' : `(${hits} ${hits === 1 ? 'Hit' : 'Hits'})`}</span>
+          <Intent style={{ opacity: hits === 0 ? 0.25 : hits === 1 ? 0.5 : 1 }}>
+            <img src={attackIntentAsset(damage)} style={{ width: 65, height: 65 }} />
+            <DamageValue value={damage} countUp={shouldCountUp.current ?? false} visible={hits > 0} />
+          </Intent>
         </AttackContent>
         {!isHidden && <PanelCorner panel={panel} label="incoming attacks" />}
       </Container>
