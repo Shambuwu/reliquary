@@ -1,0 +1,44 @@
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+const require = createRequire(import.meta.url);
+const result = await build({
+  stdin: { contents: "export { runRecommendationTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
+  plugins: [{ name: 'no-electron-or-network', setup(b) {
+    b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
+    b.onResolve({ filter: /telemetry\/Telemetry$/ }, () => ({ path: 'telemetry', namespace: 'test' }));
+    b.onResolve({ filter: /codex\/http$|^\.\/http$/ }, () => ({ path: 'http', namespace: 'test' }));
+    b.onLoad({ filter: /.*/, namespace: 'test' }, ({path}) => ({ contents: path === 'electron'
+      ? 'export const app = { getPath: () => "/unused", isPackaged: false }; export const utilityProcess = {};'
+      : path === 'telemetry' ? 'export const telemetry = { capture() {}, issue() {} };'
+      : 'export const codexHttp = { get() { throw Error("Unexpected network call") }, post() { throw Error("Unexpected network call") } };', loader: 'js' }));
+  }}]
+});
+const mod = { exports: {} };
+runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, URLSearchParams, URL, setTimeout, clearTimeout });
+await mod.exports.runRecommendationTests();
+
+// Render the production badge component with provider-shaped evidence; no DOM geometry claims.
+const ui = await build({
+  stdin: { contents: `import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StatPanels } from './src/renderer/src/overlays/sts2/StatPanels';
+import { recommendationScore } from './src/shared/recommendationScore';
+import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
+const panel = { id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
+applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
+export const html = renderToStaticMarkup(React.createElement(StatPanels, {panels: [panel], showHoverPanels: false}));`, resolveDir: process.cwd(), loader: 'tsx' },
+  tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+  external: ['react', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
+});
+const rendered = { exports: {} };
+// Normalize styled-components v5's CommonJS default for esbuild's Node interop.
+const uiRequire = (id) => id === 'styled-components'
+  ? Object.assign(require(id).default, require(id)) : require(id);
+runInNewContext(ui.outputFiles[0].text, {module: rendered, exports: rendered.exports, require: uiRequire, console, process});
+const assert = require('node:assert/strict');
+assert.ok(rendered.exports.html.includes('A: score 93'));
+assert.ok(rendered.exports.html.includes('3/3 sources: community, pairwise, coach; heuristic, uncalibrated'));
+assert.ok(rendered.exports.html.includes('44.0%'));
+console.log('Production StatPanels rendered score, evidence coverage and retained pickrate passed.');

@@ -52,6 +52,9 @@ jobs:
           STS2_BETA_ARCHIVE_TOKEN: ${{ secrets.STS2_BETA_ARCHIVE_TOKEN }}
         run: ./scripts/spirenet-install-full-smoke.ps1
 
+      - name: Recommendation evidence and provider regression checks
+        run: npm run recommendation:selfcheck
+
       - name: Combat model self-check
         run: npm run combat:selfcheck
 

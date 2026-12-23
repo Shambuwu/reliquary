@@ -322,10 +322,11 @@ export function WatchlistPanel({
                   {active.scoreType === 'synergy' ? `${active.score} SYNERGY SCORE` : `${active.score} CARD SCORE`}
                 </DetailScore>
                 <ScoreBreakdown>
-                  Base {active.baseScore} · Pairwise lift {active.synergyLift.toFixed(2)}×
+                  Base {active.baseScore ?? '—'} · Pairwise lift {active.synergyLift == null ? '—' : `${active.synergyLift.toFixed(2)}×`}
                   {active.coachScore == null ? '' : ` · Archetype fit ${Math.round(active.coachScore)}/100`}
                   {active.commitmentDelta == null ? '' : ` · Build shift ${active.commitmentDelta > 0 ? '+' : ''}${active.commitmentDelta.toFixed(2)}`}
                   {active.winnerSupport == null ? '' : ` · Winner support ${Math.round(active.winnerSupport)}%`}
+                  {active.scoreEvidence ? ` · Evidence ${active.scoreEvidence.coverage.length}/3: ${active.scoreEvidence.coverage.join(', ')} · Uncalibrated` : ''}
                   {active.ownedCopies > 0 ? ` · ${active.ownedCopies} already owned` : ''}
                 </ScoreBreakdown>
                 <Meta>
@@ -366,7 +367,7 @@ export function WatchlistPanel({
               <MutedText>No individual card/relic source was returned for this recommendation.</MutedText>
             )}
             <Footnote>
-              Score starts from the Bayesian Codex Score, scales by the combined offer-conditioned pairwise lift, then blends 65% of that result with 35% of the pick-coach archetype score when available. CARD SYNERGIES includes every card with at least one measured positive held-card/relic pair, regardless of final score. Already-owned cards are hidden unless another copy has positive pair evidence and the combined lift remains above 1.00×.
+              Score uses the community Codex baseline with measured pairwise lift and the existing 65/35 archetype blend. Only available score weights participate; missing evidence is never zero. Coverage counts available sources, not statistical confidence. Scores are uncalibrated heuristics, not win probabilities. Winner support is shown separately. Upgrade-specific effects are not modeled by these aggregate inputs. CARD SYNERGIES includes every card with at least one measured positive held-card/relic pair, regardless of final score. Already-owned cards are hidden unless another copy has positive pair evidence and the combined lift remains above 1.00×.
             </Footnote>
           </Detail>
 
@@ -462,7 +463,7 @@ function RecommendationRow({
       {item.ownedCopies > 0 ? <OwnedTag>OWNED ×{item.ownedCopies}</OwnedTag> : null}
       <Score $score={item.score}>
         {item.score}
-        {item.synergyLift > 1 ? ' ↑' : item.synergyLift < 1 ? ' ↓' : ''}
+        {item.synergyLift == null ? '' : item.synergyLift > 1 ? ' ↑' : item.synergyLift < 1 ? ' ↓' : ''}
       </Score>
     </Item>
   )

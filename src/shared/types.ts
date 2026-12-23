@@ -1,3 +1,4 @@
+import type { RecommendationEvidence } from './recommendationScore'
 /**
  * Types shared across the main process, preload bridge, and renderer.
  * One source of truth for the IPC contract and the StS2 domain model.
@@ -339,6 +340,7 @@ export interface Sts2SkipRecommendation {
   bestCardId: string
   bestCardName: string
   bestCardScore: number
+  scoreEvidence?: RecommendationEvidence
   /** Aggregate community skip frequency, independent of the current deck. */
   communitySkipRate: number | null
   decision: 'SKIP' | 'TAKE'
@@ -375,8 +377,9 @@ export interface Sts2StatPanel {
   // ── Spire Codex enrichment (all optional; absent on stub/no-data paths) ──
   /** metrics tier (A/B/C/…) for the item, from the primed snapshot. */
   tier?: string | null
-  /** Codex score 0–100 (baseline-corrected, sample-aware). */
+  /** Display score 0–100; additive cards use scoreEvidence, other surfaces retain their baseline. */
   score?: number | null
+  scoreEvidence?: RecommendationEvidence
   /** Take/skip verdict — only set once scoring is deck-conditioned (phase 2). */
   verdict?: 'TAKE' | 'SITUATIONAL' | 'SKIP' | 'NO_DATA'
   /** Sample-size confidence for the win-rate figure. */
@@ -414,10 +417,11 @@ export interface Sts2WatchlistItem {
   name: string
   /** Final 0–100 score: pairwise-adjusted card quality blended with archetype coach fit when available. */
   score: number
-  /** Unadjusted Bayesian Codex Score, falling back to nearby winning-deck support when unavailable. */
-  baseScore: number
-  /** Product of the offer-conditioned pairwise lifts; 1.0 is neutral. */
-  synergyLift: number
+  /** Unadjusted community Codex Score; null when unavailable. Support is not a rating. */
+  baseScore: number | null
+  scoreEvidence?: RecommendationEvidence
+  /** Product of measured pairwise lifts; 1.0 is neutral, null is unavailable. */
+  synergyLift: number | null
   /** Share of nearby winning decks carrying this card, when available. */
   winnerSupport: number | null
   /** Pick-coach score for movement toward the nearest winning archetype, when available. */
