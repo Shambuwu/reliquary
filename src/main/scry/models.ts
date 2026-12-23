@@ -81,11 +81,14 @@ export class CardEnergyCost extends ScryObject {
 }
 
 export class CardModifierModel extends AbstractModel {
+  // EnchantmentModel and AfflictionModel both store Amount in _amount.
+  // Their inherited computed getters are not exposed reliably by native Scry.
   get Amount(): number {
-    return this.number('Amount') as number
+    return this.number('_amount') as number
   }
+  // Only enchantments have Status; afflictions never read this member.
   get Status(): number {
-    return this.number('Status') as number
+    return this.number('_status') as number
   }
 }
 

@@ -179,3 +179,13 @@ assert.equal(enemies.at(0)?.id, 'enemy-model-1', 'ordered enemy model should be 
 assert.equal(combatState.field('_enemies'), backingList, 'field() compatibility helper should use native get() too');
 
 console.log('Scry enemy-reader native get() contract and card-synergy persistence checks passed.');
+
+// Exercise actual model -> pile reader -> headless completeness projection.
+const { build } = await import('esbuild');
+const bundled = await build({
+  stdin: { contents: "export { runCardModifierTests } from './src/main/scry/cardModifiers.test.ts'", resolveDir: repo, loader: 'ts' },
+  bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
+});
+const cardTests = { exports: {} };
+runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process });
+cardTests.exports.runCardModifierTests();
