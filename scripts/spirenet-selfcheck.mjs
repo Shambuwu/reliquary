@@ -330,3 +330,5 @@ assert.ok(main.includes('if (attemptKey === lastHeadlessAttemptKey &&'));
 assert.ok(main.includes('Promise.allSettled([...workers, flush])'));
 assert.ok(combatAdvisor.includes('Other plays'));
 await import('./policy-turn-selfcheck.mjs');
+
+await import('./policy-preview-selfcheck.mjs');

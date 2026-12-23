@@ -677,6 +677,8 @@ export interface Sts2HeadlessAdvisorState {
     targetId: number | null
     score: number
     probability?: number
+    /** Preview coverage, not a simulated outcome or calibrated action value. */
+    preview?: { note: string; complete: boolean }
     sequence: Sts2CombatAdvisorStep[]
   } | null
   alternatives: Array<{
@@ -686,6 +688,8 @@ export interface Sts2HeadlessAdvisorState {
     targetId: number | null
     score: number
     probability?: number
+    /** Preview coverage, not a simulated outcome or calibrated action value. */
+    preview?: { note: string; complete: boolean }
     sequence: Sts2CombatAdvisorStep[]
   }>
   searchNodes: number

@@ -1,6 +1,6 @@
 import type { SpireNetShadowRequest, SpireNetShadowSummary } from './SpireNetHostClient'
 import type { SpireAdvisorInference } from './SpireAdvisorRuntime'
-import type { Sts2CombatAdvisorStep } from '@shared/types'
+import type { Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
 
 type Snapshot = NonNullable<SpireNetShadowSummary['decision_snapshot']>
 export type PolicyLegalAction = Snapshot['actions'][number]
@@ -118,7 +118,7 @@ export async function planTurn(
     while (current()) {
       if (action.verb === 'EndTurn') return report('End turn', true)
       if (root.branch_depth !== 0) return report('Run SpireNet repair to enable full turns.')
-      if (line > 0 && steps.length >= 3) return report('Preview')
+      if (line > 0 && steps.length >= 3) return report('Preview limit · 3 steps')
       if (steps.length >= 24) return report('Preview limit reached')
       indices.push(action.index)
       fingerprints.push(action.fingerprint)
@@ -130,7 +130,7 @@ export async function planTurn(
         snapshot = cached.snapshot
         prediction = cached.inference
       } else {
-        if (cachedOnly) return report('Preview')
+        if (cachedOnly) return report('Cached preview · continuation not evaluated')
         report('Planning…')
         const next = await run({ ...request, branch_actions: indices.slice(),
           branch_action_fingerprints: fingerprints.slice(), max_steps: indices.length + 1 })
@@ -183,4 +183,12 @@ export async function planTurn(
       report('Partial plan · continuation unavailable')
     }
   }
+}
+
+/** Preserve the stop reason for each row; complete describes the plan only. */
+export function withTurnPreview(
+  recommendation: NonNullable<Sts2HeadlessAdvisorState['recommendation']>,
+  sequence: Sts2CombatAdvisorStep[], note: string, complete: boolean
+): NonNullable<Sts2HeadlessAdvisorState['recommendation']> {
+  return { ...recommendation, sequence, preview: { note, complete } }
 }

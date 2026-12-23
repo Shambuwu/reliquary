@@ -20,7 +20,7 @@ import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
-import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
+import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -1092,11 +1092,11 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
           await planTurn(request, summary, opening.action, policyStep, branch => pool.run(branch),
             infer, current, (sequence, turnNote, searchComplete) => {
               if (line === 0) {
-                primary = { ...recommendation, sequence }
+                primary = withTurnPreview(recommendation, sequence, turnNote, searchComplete)
                 note = turnNote
                 complete = searchComplete
               } else {
-                alternatives[line - 1] = { ...alternatives[line - 1]!, sequence }
+                alternatives[line - 1] = withTurnPreview(alternatives[line - 1]!, sequence, turnNote, searchComplete)
               }
               publishHeadlessAdvisor({
                 ...update, advancedFrom,

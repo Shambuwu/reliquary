@@ -363,7 +363,7 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
 }
 
 /** Visual SpireNet action order, including targets, potions and card-selection choices. */
-function RecommendedSequence({
+export function RecommendedSequence({
   recommendation, alternatives, cardData, note, advancedFrom
 }: {
   recommendation: Recommendation
@@ -383,6 +383,12 @@ function RecommendedSequence({
     line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData)))
   const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
+  const coverage = (line: Recommendation, fallback?: string): string => {
+    const reason = line.preview?.note ?? fallback ?? 'Opening only · continuation not evaluated'
+    const label = reason === 'End turn' ? 'End turn planned · outcome not simulated' : reason
+    return label + (line.sequence.length > 3 ? ' · showing 3 of ' + line.sequence.length + ' steps' : '')
+  }
+
   const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
     <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
       aria-label={row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
@@ -414,8 +420,9 @@ function RecommendedSequence({
     <RecommendedPanel aria-label="SpireNet recommended action sequence">
       <RecommendedHeader>
         <span>{promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
-        <RecommendedConfidence>{note === 'End turn' ? recommendation.sequence.length === 1 ? 'End turn' : recommendation.sequence.length + ' steps' : note}</RecommendedConfidence>
+        <RecommendedConfidence>{coverage(recommendation, note)}</RecommendedConfidence>
       </RecommendedHeader>
+      <PreviewCoverage>Policy previews · outcomes not compared</PreviewCoverage>
       {strip(lines[0]!, 0)}
       {active && preview ? createPortal(
         <SequencePreview role="tooltip" style={{ top: preview.top, right: preview.right }}>
@@ -441,11 +448,18 @@ function RecommendedSequence({
       ) : null}
       {alternatives.length > 0 && <>
         <OtherLines>Other plays</OtherLines>
-        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1)}</div>)}
+        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1)}<PreviewCoverage>{coverage(alternatives[index]!)}</PreviewCoverage></div>)}
       </>}
     </RecommendedPanel>
   )
 }
+
+const PreviewCoverage = styled.div`
+  color: #c3b8cb;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 8px;
+`
 
 const Panel = styled.aside<{ $collapsed: boolean }>`
   position: absolute;
