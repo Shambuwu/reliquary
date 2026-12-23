@@ -152,7 +152,7 @@ assert.ok(scryProvider.includes('transient memory read miss'));
 assert.ok(scryProvider.includes('interface RawCombatReplayTap'), 'provider must expose a replay checkpoint paired with a raw poll');
 assert.ok(scryProvider.includes('const replayState = this.replayAccumulator.current'), 'raw poll must capture the accumulated replay state synchronously');
 assert.ok(scryProvider.includes('save: this.currentRunSave'), 'raw poll must carry the save matched to its replay checkpoint');
-assert.ok(scryProvider.includes('                replayCheckpoint\n'), 'raw callback must receive the poll-paired replay checkpoint');
+assert.match(scryProvider, /this\.cb\.onRaw\?\.\([\s\S]*?ctx,\s*replayCheckpoint\s*\)/, 'raw callback must receive the poll-paired replay checkpoint');
 assert.ok(main.includes('onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint)'), 'main must consume the replay checkpoint paired with each raw poll');
 assert.ok(main.includes('latestLiveCombatCheckpoint = replayCheckpoint'), 'verification must use the replay checkpoint from the same raw poll');
 assert.ok(main.includes('currentHeadlessRevisionKey'));
@@ -161,7 +161,7 @@ const combatReplayEnd = main.indexOf('// The journal\'s real input:', combatRepl
 assert.ok(combatReplayStart >= 0 && combatReplayEnd > combatReplayStart, 'combat replay callback must remain present');
 const combatReplayCallback = main.slice(combatReplayStart, combatReplayEnd);
 assert.ok(!combatReplayCallback.includes('tryVerifyLatestCombat('), 'replay callback must not verify against the previous poll snapshot');
-const rawCallbackStart = main.indexOf('onRaw: (raw: RawSnapshot, ctx: RawTapContext) => {');
+const rawCallbackStart = main.indexOf('onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint) => {');
 const rawCallbackEnd = main.indexOf('onRawSignal:', rawCallbackStart);
 assert.ok(rawCallbackStart >= 0 && rawCallbackEnd > rawCallbackStart, 'raw poll callback must remain present');
 const rawCallback = main.slice(rawCallbackStart, rawCallbackEnd);
