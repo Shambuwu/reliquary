@@ -19,6 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
@@ -162,6 +163,15 @@ let lastHeadlessStabilityPollSeq = 0
 let shuttingDown = false
 let changingHost = false
 const turnMemory = new TurnMemory()
+const handSettlement = new HandSettlement()
+let drawing = false
+type AdvisorUpdate = Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>
+const pendingFailure = new PendingFailure<AdvisorUpdate>()
+
+function deferFailure(key: string, update: AdvisorUpdate): void {
+  pendingFailure.hold(key, update, performance.now())
+  publishHeadlessAdvisor({ status: 'preparing', detail: 'Checking turn…', liveStateMatch: null })
+}
 let headlessAdvisorState: Sts2HeadlessAdvisorState = {
   status: 'idle',
   detail: 'Waiting for a complete live combat replay checkpoint.',
@@ -620,6 +630,17 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
 
+  if (pollSeq !== undefined && raw) {
+    drawing = handSettlement.observe(raw, checkpoint?.replay.replayToken ?? null, performance.now())
+  }
+  if (drawing) {
+    pendingFailure.clear()
+    if (headlessAdvisorState.detail !== 'Drawing cards…') {
+      publishHeadlessAdvisor({ status: 'preparing', detail: 'Drawing cards…', liveStateMatch: null })
+    }
+    return
+  }
+
   if (headlessVerificationInFlight) {
     if (!checkpoint || checkpoint.replay.status === 'inactive' || checkpoint.replay.replayToken === null) {
       if (pendingHeadlessAttemptKey !== 'inactive') {
@@ -660,6 +681,14 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
   }
 
   if (!usingScry || !checkpoint || !raw) return
+  if (pendingFailure.active && pollSeq !== undefined) {
+    const failure = pendingFailure.poll(currentHeadlessRevisionKey(), performance.now())
+    if (failure === 'waiting') return
+    if (failure) {
+      publishHeadlessAdvisor(failure)
+      return
+    }
+  } else if (pendingFailure.active) return
 
   const replay = checkpoint.replay
   const save = checkpoint.save
@@ -951,11 +980,11 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         rngValidation: null
       })
       const selectedModel = await policyRuntime.selectCharacterModel(characterId)
-      if (shuttingDown || changingHost || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      if (drawing || shuttingDown || changingHost || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
       request.reset_flags = selectedModel.reset_flags
 
       const summary = await spireNetHostPool!.run(request)
-      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
       if (summary.status === 'turn_transition') {
         publishHeadlessAdvisor({
@@ -973,7 +1002,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         summary.trailing_obs !== undefined
 
       if (!verified) {
-        publishHeadlessAdvisor({
+        deferFailure(attemptKey, {
           status: 'rejected',
           detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
             'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
@@ -1019,7 +1048,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         rngValidation: 'replayed-not-directly-compared'
       })
       const inference = cached?.inference ?? await infer(summary)
-      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
       const update = buildPolicyAdvisorUpdate(
         inference,
@@ -1031,7 +1060,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       )
       const pool = spireNetHostPool
       const recommendation = update.recommendation
-      const current = (): boolean => !shuttingDown && pool === spireNetHostPool &&
+      const current = (): boolean => !drawing && !shuttingDown && pool === spireNetHostPool &&
         policyRuntime === spireAdvisorRuntime && currentHeadlessRevisionKey() === attemptKey
       if (!current()) return
       if (recommendation && pool) {
@@ -1087,8 +1116,8 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         inference_ms: inference.infer_ms ?? null
       })
     } catch (error) {
-      if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
-      publishHeadlessAdvisor({
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      deferFailure(attemptKey, {
         status: 'error',
         detail: error instanceof Error ? error.message : String(error),
         replayEvents: replay.eventCount,
@@ -1262,6 +1291,9 @@ function wireScry(): void {
         })
       }
       if (replay.status === 'inactive') {
+        handSettlement.reset()
+        drawing = false
+        pendingFailure.clear()
         turnMemory.begin('')
         latestLiveCombatCheckpoint = null
         lastCheckpointTelemetryToken = null
@@ -1437,6 +1469,7 @@ function wireIpc(): void {
     if (!manager) return unavailableSpireNetState()
     if (changingHost || shuttingDown) return manager.snapshot()
     turnMemory.begin('')
+    pendingFailure.clear()
     changingHost = true
     try {
       await spireNetHostPool?.dispose()

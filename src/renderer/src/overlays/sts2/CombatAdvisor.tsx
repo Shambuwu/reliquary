@@ -214,6 +214,7 @@ export function CombatAdvisor({
           {!isStub ? (
             <Disclosure open={['error', 'unavailable', 'rejected'].includes(headlessState?.status ?? '')}>
               <summary>{headlessState?.recommendation ? 'Engine details' :
+                headlessState?.detail === 'Drawing cards…' ? 'Drawing cards…' :
                 headlessState?.status === 'rejected' ? 'Replay mismatch' :
                 headlessState?.status === 'idle' ? 'Waiting for combat' :
                 headlessState?.status === 'unavailable' ? 'Engine unavailable' :
