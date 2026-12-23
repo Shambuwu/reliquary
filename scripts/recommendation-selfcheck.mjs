@@ -54,3 +54,5 @@ assert.ok(rendered.exports.skipHtml.includes('SKIP NOT EVALUATED'));
 assert.ok(!rendered.exports.skipHtml.includes('TAKE A CARD'));
 assert.ok(!rendered.exports.skipHtml.includes('SKIP RECOMMENDED'));
 assert.ok(rendered.exports.skipHtml.includes('Highest card rating'));
+
+await import('./badge-readability-selfcheck.mjs');

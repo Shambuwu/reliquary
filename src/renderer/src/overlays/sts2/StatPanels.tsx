@@ -168,7 +168,7 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const top = `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
   const heat = heatFor(stats.score)
   const label = stats.smithing
-    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
+    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 'unavailable'} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
     : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
   const baseTitle = stats.smithing
     ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
@@ -179,10 +179,8 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const emblem = (
     <BadgeEmblem>
       <ShieldArtwork score={stats.score} />
-      {stats.score != null && Math.round(stats.score) > 0 ? (
-        <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
-      ) : null}
-      <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
+      <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
+      <ScoreCaption>SCORE</ScoreCaption>
     </BadgeEmblem>
   )
   const metrics = (
@@ -467,13 +465,15 @@ function heatFor(score: number | null): BadgeHeat {
 }
 
 function formatPercent(value: number | null): string {
-  return value == null ? '—' : `${Math.round(value)}%`
+  return value == null ? '—' : `${value.toFixed(1)}%`
 }
 
 function formatDelta(value: number | null): string {
   if (value == null) return '—'
-  const rounded = Math.round(value)
-  return `${rounded > 0 ? '+' : ''}${rounded}%`
+  if (value === 0) return '0.0%'
+  const magnitude = Math.abs(value)
+  const text = magnitude < 0.05 ? '<0.1' : magnitude.toFixed(1)
+  return `${value > 0 ? '+' : '−'}${text}%`
 }
 
 function toneFor(value: number | null): 'good' | 'bad' | 'muted' {
@@ -964,7 +964,8 @@ const ScoreNumber = styled.span`
   transform: translateY(-50%);
   color: #f7f1df;
   text-align: center;
-  font: 800 14px/1 'Kreon', Georgia, serif;
+  font: 800 18px/1 'Kreon', Georgia, serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.5px;
   text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 238, 193, 0.26);
   pointer-events: none;
@@ -975,16 +976,19 @@ const ScoreCaption = styled.span`
   bottom: 1px;
   left: 0;
   right: 0;
-  color: #90949a;
+  color: #e0d9c8;
   text-align: center;
-  font: 600 9px/1 'Kreon', Georgia, serif;
+  font: 700 7px/1 system-ui, sans-serif;
+  letter-spacing: 1px;
   text-shadow: 0 1px 2px #000;
   pointer-events: none;
 `
 
 const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
+  min-width: 141px;
   align-items: stretch;
   min-height: 27px;
   overflow: hidden;
@@ -1005,7 +1009,7 @@ const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
 
 const MetricCell = styled.div`
   display: flex;
-  min-width: 37px;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -1015,14 +1019,17 @@ const MetricCell = styled.div`
 
 const MetricLabel = styled.span`
   color: #c1c9ca;
-  font: 700 8px/1 'Kreon', Georgia, serif;
+  font: 600 9px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
   text-shadow: 1px 1px 1px #000;
 `
 
 const MetricValue = styled.span<{ $tone?: 'good' | 'bad' | 'muted' }>`
   margin-top: 2px;
-  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ff9b72' : '#f0d47a'};
-  font: 700 11px/1 'Kreon', Georgia, serif;
+  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ffb69c' : '#f0d47a'};
+  font: 700 11px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-shadow: 1px 1px 1px #000;
 `
 
