@@ -1,3 +1,4 @@
+import { hasVisibleCardBounds } from '@shared/cardBadgeBounds'
 import { scoreCoverage } from '@shared/recommendationScore'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import styled, { keyframes } from 'styled-components'
@@ -31,6 +32,8 @@ export function StatPanels({
   skipRecommendationPending?: boolean
   showHoverPanels?: boolean
 }): JSX.Element {
+  // Never clamp invalid/offscreen card geometry into visible ghost badges.
+  panels = panels.filter(panel => !panel.isCard || hasVisibleCardBounds(panel))
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
   // one panel is on screen at a time instead of every item's tip overlapping.

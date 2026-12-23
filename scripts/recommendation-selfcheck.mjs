@@ -26,8 +26,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StatPanels } from './src/renderer/src/overlays/sts2/StatPanels';
 import { recommendationScore } from './src/shared/recommendationScore';
 import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
-const panel = { id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
+const panel = { isCard: true, id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
 applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
+export const badSizes = [0, -1, NaN, Infinity, 2].map(w => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, w}], showHoverPanels: false})));
+export const hidden = [NaN, Infinity, -1, 2, 0.01, 0.99].map(x => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, x}], showHoverPanels: false})));
 export const html = renderToStaticMarkup(React.createElement(StatPanels, {panels: [panel], showHoverPanels: false}));`, resolveDir: process.cwd(), loader: 'tsx' },
   tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
   external: ['react', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
@@ -42,3 +44,7 @@ assert.ok(rendered.exports.html.includes('A: score 93'));
 assert.ok(rendered.exports.html.includes('3/3 sources: community, pairwise, coach; heuristic, uncalibrated'));
 assert.ok(rendered.exports.html.includes('44.0%'));
 console.log('Production StatPanels rendered score, evidence coverage and retained pickrate passed.');
+
+for (const html of rendered.exports.hidden) assert.equal(html, '', 'invalid/offscreen cards must not render badges');
+console.log('Production card bounds rejection passed.');
+for (const html of rendered.exports.badSizes) assert.equal(html, '', 'invalid dimensions must not render badges');
