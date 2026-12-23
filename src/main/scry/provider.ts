@@ -95,6 +95,12 @@ export interface RawTapContext {
   gameVersion: string | null
 }
 
+/** Replay prefix and checkpoint paired with one raw reader poll. */
+export interface RawCombatReplayTap {
+  replay: Sts2CombatReplayState
+  save: LiveRunSaveResult | null
+}
+
 /**
  * Lifecycle facts the raw snapshot stream cannot carry, because they arrive
  * *instead* of a snapshot. `processGone` is deliberately not treated as gospel
@@ -119,7 +125,7 @@ export interface ScryProviderCallbacks {
    * tap is what journal-plan §2.2 asked for ("the provider exposes a tap") and
    * it is additive: nothing above it changes shape or cadence.
    */
-  onRaw?(raw: RawSnapshot, ctx: RawTapContext): void
+  onRaw?(raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint: RawCombatReplayTap | null): void
   /** The out-of-band half of the same tap. */
   onRawSignal?(signal: RawTapSignal): void
   /** A verified run-save checkpoint matched to the game's native MCR. Never contains game writes. */
@@ -369,6 +375,14 @@ export class Sts2ScryProvider {
       case 'snapshot':
         this.errorStreak = 0
         if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay)
+        // Pair the accumulated replay and matched save with this exact raw
+        // reader message. The separate onCombatReplay callback can also fire
+        // asynchronously when the save-file read completes, so its mutable
+        // latest value is not a safe source for a raw poll's replay checkpoint.
+        const replayState = this.replayAccumulator.current
+        const replayCheckpoint: RawCombatReplayTap | null = replayState.status === 'inactive'
+          ? null
+          : { replay: replayState, save: this.currentRunSave }
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a
@@ -392,7 +406,8 @@ export class Sts2ScryProvider {
                   combatReplay: msg.combatReplay ?? null,
                   readFailures: msg.readFailures
                 },
-                ctx
+                ctx,
+                replayCheckpoint
               ),
             undefined
           )
