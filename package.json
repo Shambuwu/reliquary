@@ -1,6 +1,6 @@
 {
   "name": "reliquary",
-  "version": "0.10.85",
+  "version": "0.10.86",
   "description": "Reliquary ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â a transparent, click-through Slay the Spire 2 companion overlay: deck tracker, draft advice, and attack forecasts.",
   "productName": "Reliquary",
   "main": "./out/main/index.js",
@@ -22,7 +22,7 @@
     "sts2:inspect:selfcheck": "node scripts/inspect-sts2-install.mjs --selfcheck",
     "headless:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-headless-host.ps1",
     "scry:replay:selfcheck": "node scripts/scry-replay-selfcheck.mjs",
-    "scry:reader:selfcheck": "node scripts/scry-reader-selfcheck.mjs",
+    "scry:reader:selfcheck": "node scripts/scry-reader-selfcheck.mjs && npm run scry:replay:selfcheck",
     "dist": "electron-vite build && electron-builder",
     "dist:dir": "electron-vite build && electron-builder --dir",
     "headless:patch:selfcheck": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/spirenet-patch-selfcheck.ps1",

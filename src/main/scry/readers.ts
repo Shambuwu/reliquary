@@ -817,8 +817,9 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
   };
 
   try {
-    const playerId = event.PlayerId;
-    switch (event.EventType) {
+    const eventType = event.EventType;
+    const playerId = eventType === 3 ? null : event.PlayerId;
+    switch (eventType) {
       case 1: { // CombatReplayEventType.GameAction
         const action = event.Action;
         if (!action) return base;
@@ -947,27 +948,23 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
       }
 
       case 4: { // CombatReplayEventType.PlayerChoice
-        const choiceId = event.ChoiceId;
-        const choiceType = event.ChoiceType;
-        const choiceIndexes = event.ChoiceIndexes;
-        const choiceCombatCardIndexes = event.ChoiceCombatCardIndexes;
-        const choiceDeckCardIndexes = event.ChoiceDeckCardIndexes;
-        const choiceCanonicalCardIds = event.ChoiceCanonicalCardIds;
-        // PlayerChoiceType: None=0, CanonicalCard=1, CombatCard=2,
-        // DeckCard=3, MutableCard=4, Player=5, Index=6. MutableCard needs
-        // serialized card bodies not represented by this transport yet.
-        const choiceResult = replayObjectField(event, "playerChoiceResult");
-        const choicePlayerIdRead = choiceResult.ok && choiceResult.value
-          ? replayIdField(choiceResult.value, "playerId")
-          : { ok: false as const, value: null };
-        const choicePlayerId = choicePlayerIdRead.value;
-        const choicePayloadComplete =
-          choiceType === 1 ? choiceCanonicalCardIds !== null :
-          choiceType === 2 ? choiceCombatCardIndexes !== null :
-          choiceType === 3 ? choiceDeckCardIndexes !== null :
-          choiceType === 5 ? choiceResult.ok && choiceResult.value !== null && choicePlayerIdRead.ok :
-          choiceType === 6 ? choiceIndexes !== null :
-          false;
+        const choiceId = safeReplay(() => event.ChoiceId, null);
+        const choice = safeReplay(() => event.ChoiceResult, null);
+        const choiceType = choice?.ChoiceType ?? null;
+        const choiceIndexes = choiceType === 6 ? choice!.ChoiceIndexes : null;
+        const choiceCombatCardIndexes = choiceType === 2 ? choice!.ChoiceCombatCardIndexes : null;
+        const choiceDeckCardIndexes = choiceType === 3 ? choice!.ChoiceDeckCardIndexes : null;
+        const choiceCanonicalCardIds = choiceType === 1 ? choice!.ChoiceCanonicalCardIds : null;
+        const choicePlayerId = choice && choiceType === 5 ? replayIdField(choice, "playerId").value : null;
+        const missing = !playerId ? "playerId" :
+          choiceId === null || choiceId < 0 || choiceId > 0xffffffff ? "choiceId" :
+          !choice ? "playerChoiceResult" :
+          choiceType === 1 ? (choiceCanonicalCardIds ? null : "canonicalCards") :
+          choiceType === 2 ? (choiceCombatCardIndexes ? null : "combatCards") :
+          choiceType === 3 ? (choiceDeckCardIndexes ? null : "deckCards") :
+          choiceType === 5 ? (choicePlayerId ? null : "playerId target") :
+          choiceType === 6 ? (choiceIndexes ? null : "indexes") :
+          "unsupported choice type";
         return {
           ...base,
           kind: "player-choice",
@@ -979,10 +976,8 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
           choiceCombatCardIndexes,
           choiceDeckCardIndexes,
           choiceCanonicalCardIds,
-          complete: playerId !== null &&
-            Number.isInteger(choiceId) &&
-            Number.isInteger(choiceType) &&
-            choicePayloadComplete
+          complete: missing === null,
+          diagnostic: missing ? `choiceId=${choiceId}, choiceType=${choiceType}, failed to decode ${missing}` : null
         };
       }
 

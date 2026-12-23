@@ -21,7 +21,7 @@ class FakeObject {
     if (Object.prototype.hasOwnProperty.call(this.properties, key)) {
       return this.properties[key];
     }
-    throw new Error('No such property: ' + key);
+    return this.getFieldValue(key);
   }
 
   getFieldValue(key: string): unknown {
@@ -129,7 +129,7 @@ function makeReplay(address: string, events: FakeList): FakeObject {
 }
 
 function contextWithReplay(replay: FakeObject | null): GodotContext {
-  const writer = new FakeObject({}, { _replay: replay }, 'CombatReplayWriter');
+  const writer = replay ?? new FakeObject({}, { _replay: null }, 'CombatReplayWriter');
   const manager = new FakeObject({ CombatReplayWriter: writer, _startTime: 123456 }, {}, 'RunManager');
   const klass = new FakeObject({ Instance: manager }, {}, 'RunManagerType');
   return {
@@ -153,9 +153,9 @@ export function runCombatReplayTests(): void {
   const replay = makeReplay('replay-1', events);
   const first = readCombatReplay(contextWithReplay(replay));
 
-  assert.equal(first.status, 'recording');
+  assert.equal(first.status, 'recording', first.diag ?? undefined);
   assert.equal(first.replayReset, true);
-  assert.equal(first.deltaComplete, true);
+  assert.equal(first.deltaComplete, true, first.diag ?? undefined);
   assert.equal(first.eventsFrom, 0);
   assert.equal(first.eventCount, 4);
   assert.deepEqual(first.events.map((event) => event.kind), [
@@ -172,7 +172,7 @@ export function runCombatReplayTests(): void {
   assert.equal(first.events[3].choiceId, 91);
   assert.equal(first.events[3].choiceType, 6);
   assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
-  assert.deepEqual(first.events[3].choiceCombatCardIndexes, [17, 18]);
+  assert.equal(first.events[3].choiceCombatCardIndexes, null); // only the active union arm is read
   assert.equal(first.headerComplete, true);
   assert.equal(first.checkpointPresent, true);
   assert.equal(first.checkpointStartTime, 123456);
@@ -190,7 +190,7 @@ export function runCombatReplayTests(): void {
   events.append(gameActionEvent(netAction('NetEndPlayerTurnAction', { turnNumber: 2 })));
   const appended = readCombatReplay(contextWithReplay(replay));
   assert.equal(appended.replayReset, false);
-  assert.equal(appended.deltaComplete, true);
+  assert.equal(appended.deltaComplete, true, appended.diag ?? undefined);
   assert.equal(appended.eventsFrom, 4);
   assert.equal(appended.eventCount, 5);
   assert.equal(appended.events.length, 1);
@@ -205,7 +205,7 @@ export function runCombatReplayTests(): void {
     targetId: null
   }), 0));
   const laterPlay = readCombatReplay(contextWithReplay(replay));
-  assert.equal(laterPlay.deltaComplete, true);
+  assert.equal(laterPlay.deltaComplete, true, laterPlay.diag ?? undefined);
   assert.equal(laterPlay.eventsFrom, 5);
   assert.equal(laterPlay.eventCount, 6);
   assert.equal(laterPlay.events.length, 1);
@@ -233,9 +233,52 @@ export function runCombatReplayTests(): void {
     gameActionEvent(netAction('NetUndoEndPlayerTurnAction', { turnNumber: 3 }))
   ]));
   const undo = readCombatReplay(contextWithReplay(undoReplay));
-  assert.equal(undo.deltaComplete, true);
+  assert.equal(undo.deltaComplete, true, undo.diag ?? undefined);
   assert.equal(undo.events.length, 1);
   assert.equal(undo.events[0].combatRound, 3);
+
+  // Skill Potion -> option zero -> resume -> play Modded. A torn result
+  // must block the delta until the same absolute choice becomes readable.
+  const potionEvents = new FakeList([
+    ...Array.from({ length: 6 }, (_, index) => hookEvent(index, 1)),
+    gameActionEvent(netAction('NetUsePotionAction', {
+      potionIndex: 0, targetId: null, targetPlayerId: 0, enqueuedInCombat: true
+    }), 0)
+  ]);
+  const potionContext = contextWithReplay(makeReplay('skill-potion', potionEvents));
+  const prefix = readCombatReplay(potionContext);
+  assert.equal(prefix.events.length, 7);
+  const wrappedChoice = (index: unknown) => new FakeObject({}, {
+    eventType: 4, playerId: 0, choiceId: new FakeObject({ hasValue: true, value: 0 }),
+    playerChoiceResult: new FakeObject({ hasValue: true, value: new FakeObject({
+      type: new FakeObject({ value__: 6 }), indexes: new FakeList([index])
+    }) })
+  }, 'CombatReplayEvent');
+  potionEvents.append(wrappedChoice(null));
+  potionEvents.append(resumeEvent(9));
+  potionEvents.append(gameActionEvent(netAction('NetPlayCardAction', {
+    modelId: modelId('MODDED'), card: netCard(24), targetId: null
+  }), 0));
+  const torn = readCombatReplay(potionContext);
+  assert.equal(torn.deltaComplete, false);
+  assert.match(torn.diag ?? '', /event 7 .*choiceType=6.*indexes/);
+  assert.equal(torn.events.length, 0);
+  potionEvents.replace(7, wrappedChoice(BigInt(0)));
+  const potionRetry = readCombatReplay(potionContext);
+  assert.equal(potionRetry.deltaComplete, true, potionRetry.diag ?? undefined);
+  assert.equal(potionRetry.eventsFrom, 7);
+  assert.deepEqual(potionRetry.events.map(event => event.index), [7, 8, 9]);
+  assert.deepEqual(potionRetry.events[0].choiceIndexes, [0]);
+  assert.equal(potionRetry.events[0].choiceId, 0);
+  assert.equal(potionRetry.events[2].modelId, 'MODDED');
+  assert.equal(readCombatReplay(potionContext).events.length, 0);
+  potionEvents.append(choiceEvent(1, [-1], []));
+  assert.deepEqual(readCombatReplay(potionContext).events[0].choiceIndexes, [-1]);
+  potionEvents.append(new FakeObject({}, {
+    eventType: 4, playerId: 0, choiceId: 2,
+    playerChoiceResult: new FakeObject({ type: 2, combatCards: new FakeList([netCard(17), netCard(18)]) })
+  }));
+  assert.deepEqual(readCombatReplay(potionContext).events[0].choiceCombatCardIndexes, [17, 18]);
 
   // Unknown event kinds block the cursor. Replacing the unreadable entry later
   // must return it at the same index, rather than silently skipping it.
@@ -248,7 +291,7 @@ export function runCombatReplayTests(): void {
   retryEvents.replace(0, hookEvent(44, 2));
   const retried = readCombatReplay(contextWithReplay(retryReplay));
   assert.equal(retried.replayReset, true);
-  assert.equal(retried.deltaComplete, true);
+  assert.equal(retried.deltaComplete, true, retried.diag ?? undefined);
   assert.equal(retried.eventsFrom, 0);
   assert.equal(retried.events[0].hookId, 44);
 
@@ -271,7 +314,7 @@ export function runCombatReplayTests(): void {
   assert.equal(unstable.deltaComplete, false);
   assert.equal(unstable.events.length, 0);
   const stable = readCombatReplay(contextWithReplay(unstableReplay));
-  assert.equal(stable.deltaComplete, true);
+  assert.equal(stable.deltaComplete, true, stable.diag ?? undefined);
   assert.equal(stable.eventsFrom, 0);
   assert.equal(stable.events[0].hookId, 55);
 
@@ -282,13 +325,13 @@ export function runCombatReplayTests(): void {
   );
   const longReplay = makeReplay('replay-long', longEvents);
   const firstBatch = readCombatReplay(contextWithReplay(longReplay));
-  assert.equal(firstBatch.deltaComplete, true);
+  assert.equal(firstBatch.deltaComplete, true, firstBatch.diag ?? undefined);
   assert.equal(firstBatch.eventCount, 2050);
   assert.equal(firstBatch.eventsFrom, 0);
   assert.equal(firstBatch.events.length, 2048);
   assert.equal(firstBatch.events[2047].index, 2047);
   const secondBatch = readCombatReplay(contextWithReplay(longReplay));
-  assert.equal(secondBatch.deltaComplete, true);
+  assert.equal(secondBatch.deltaComplete, true, secondBatch.diag ?? undefined);
   assert.equal(secondBatch.eventsFrom, 2048);
   assert.equal(secondBatch.events.length, 2);
   assert.equal(secondBatch.events[0].index, 2048);
@@ -343,7 +386,7 @@ export function runCombatReplayTests(): void {
   // Writer inactive is an explicit reset, not a stale replay.
   const inactive = readCombatReplay(contextWithReplay(null));
   assert.equal(inactive.status, 'inactive');
-  assert.equal(inactive.deltaComplete, true);
+  assert.equal(inactive.deltaComplete, true, inactive.diag ?? undefined);
   assert.equal(inactive.replayReset, true);
 
   // Missing private-field access must fail closed rather than inventing an empty replay.

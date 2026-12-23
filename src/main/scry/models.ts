@@ -1239,27 +1239,53 @@ export class CombatReplayEventModel extends ScryObject {
     return this.field('gameActionType', true) as number | null
   }
   get ChoiceId(): number | null {
-    return this.field('choiceId', true) as number | null
+    return replayInteger(this.field('choiceId', true))
   }
-  get ChoiceType(): number | null {
+
+  get ChoiceResult(): ReplayChoice | null {
+    const raw = this.field('playerChoiceResult', true)
+    if (!raw) return null
+    const direct = new ReplayChoice(raw)
+    // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
+    if (direct.ChoiceType !== null) return direct
+    if (direct.field('hasValue', true) !== true) return null
+    return new ReplayChoice(direct.object('value'))
+  }
+}
+
+function replayInteger(value: unknown): number | null {
+  if (value && typeof value === 'object') {
+    const boxed = new ScryObject(value)
     try {
-      const result = this.field('playerChoiceResult', true)
-      return result ? new ScryObject(result).field('type', true) as number | null : null
+      value = boxed.field('value__') // CLR enum
     } catch {
-      return null
+      if (boxed.field('hasValue', true) !== true) return null
+      value = boxed.field('value')
+    }
+  }
+  const n = typeof value === 'bigint' ? Number(value) : value
+  return typeof n === 'number' && Number.isSafeInteger(n) ? n : null
+}
+
+class ReplayChoice extends ScryObject {
+  private type?: number | null
+  get ChoiceType(): number | null {
+    if (this.type !== undefined) return this.type
+    try {
+      return this.type = replayInteger(this.field('type', true))
+    } catch {
+      return this.type = null
     }
   }
   get ChoiceIndexes(): number[] | null {
     try {
-      const value = this.field('playerChoiceResult', true)
-      if (!value) return null
-      const result = new ScryObject(value)
-      const listValue = result.field('indexes', true)
+      const listValue = this.field('indexes', true)
       if (!listValue) return null
       const list = new List<number>(listValue)
       const indexes: number[] = []
-      for (const index of list) {
-        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+      for (const raw of list) {
+        const index = replayInteger(raw)
+        if (index === null || index < -1 || index > 0x7fffffff) return null
         indexes.push(index)
       }
       return indexes
@@ -1269,10 +1295,7 @@ export class CombatReplayEventModel extends ScryObject {
   }
   get ChoiceCombatCardIndexes(): number[] | null {
     try {
-      const value = this.field('playerChoiceResult', true)
-      if (!value) return null
-      const result = new ScryObject(value)
-      const listValue = result.field('combatCards', true)
+      const listValue = this.field('combatCards', true)
       if (!listValue) return null
       const list = new List<ScryObject>(listValue, ScryObject)
       const indexes: number[] = []
@@ -1290,10 +1313,7 @@ export class CombatReplayEventModel extends ScryObject {
 
   get ChoiceDeckCardIndexes(): number[] | null {
     try {
-      const value = this.field('playerChoiceResult', true)
-      if (!value) return null
-      const result = new ScryObject(value)
-      const listValue = result.field('deckCards', true)
+      const listValue = this.field('deckCards', true)
       if (!listValue) return null
       const list = new List<ScryObject>(listValue, ScryObject)
       const indexes: number[] = []
@@ -1311,10 +1331,7 @@ export class CombatReplayEventModel extends ScryObject {
 
   get ChoiceCanonicalCardIds(): string[] | null {
     try {
-      const value = this.field('playerChoiceResult', true)
-      if (!value) return null
-      const result = new ScryObject(value)
-      const listValue = result.field('canonicalCards', true)
+      const listValue = this.field('canonicalCards', true)
       if (!listValue) return null
       const list = new List<ScryObject>(listValue, ScryObject)
       const ids: string[] = []

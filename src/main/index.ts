@@ -625,6 +625,8 @@ function buildPolicyAdvisorUpdate(
   }
 }
 
+let blockedReplay: { token: string; event: string; since: number } | undefined
+
 function tryVerifyLatestCombat(pollSeq?: number): void {
   if (shuttingDown || changingHost) return
   const checkpoint = latestLiveCombatCheckpoint
@@ -693,6 +695,12 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
   const replay = checkpoint.replay
   const save = checkpoint.save
   const rawReplay = raw.combatReplay
+  const failedEvent = !replay.complete && replay.diag?.match(/^replay event (\d+) /)?.[1]
+  if (!failedEvent || !replay.replayToken) {
+    blockedReplay = undefined
+  } else if (blockedReplay?.token !== replay.replayToken || blockedReplay.event !== failedEvent) {
+    blockedReplay = { token: replay.replayToken, event: failedEvent, since: performance.now() }
+  }
 
   if (replay.status === 'inactive' || replay.replayToken === null) {
     lastHeadlessAttemptKey = null
@@ -722,9 +730,10 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
     replay.choiceIds === null ||
     replay.rewardIds === null
   ) {
+    const stalled = blockedReplay && performance.now() - blockedReplay.since >= 1500
     publishHeadlessAdvisor({
-      status: 'preparing',
-      detail: replay.diag ?? 'Waiting for Scry to finish the ordered replay event prefix and header.',
+      status: stalled ? 'rejected' : 'preparing',
+      detail: stalled ? `Advice paused. Retrying ${replay.diag}` : 'Reading combat replay…',
       replayEvents: replay.eventCount,
       comparedFields: 0,
       liveStateMatch: null,
