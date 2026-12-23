@@ -75,6 +75,8 @@ assert.ok(v115Compat.includes('localization-managed-tables'));
 assert.ok(v115Compat.includes("selected game's locally extracted English bundle"));
 assert.ok(v115Compat.includes('CreatureCmd+<Kill>d__20::MoveNext'));
 
+const replayReaders = await read('src/main/scry/readers.ts');
+const readerProcess = await read('src/main/scry/readerProcess.ts');
 const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostClient, policyRuntime, builder, bootstrap, combatAdvisor, sts2Overlay, watchlistPanel, scryProvider, planner, decisionSnapshot] = await Promise.all([
   read('src/main/index.ts'),
   read('src/preload/index.ts'),
@@ -149,6 +151,14 @@ assert.ok(!combatAdvisor.includes('CombatAdvisorWatchlist'));
 assert.ok(!sts2Overlay.includes('watchlistItems={layout?.watchlist?.items ?? []}'));
 assert.ok(!watchlistPanel.includes('export function CombatAdvisorWatchlist'));
 assert.ok(scryProvider.includes('transient memory read miss'));
+assert.ok(replayReaders.includes('export function readCombatReplayFence'), 'reader must expose a replay mutation fence');
+assert.ok(replayReaders.includes('export function resetCombatReplayReadCursor'), 'reader must reset the replay cursor after rejecting a torn poll');
+const replayFenceBeforeIndex = readerProcess.indexOf('const replayFenceBefore = safe(() => readCombatReplayFence(context), null)');
+const replayFenceAfterIndex = readerProcess.indexOf('const replayFenceAfter = safe(() => readCombatReplayFence(context), null)');
+const replayFenceRejectIndex = readerProcess.indexOf('resetCombatReplayReadCursor()', replayFenceAfterIndex);
+assert.ok(replayFenceBeforeIndex >= 0 && replayFenceAfterIndex > replayFenceBeforeIndex, 'raw reads must be bracketed by replay fences');
+assert.ok(replayFenceRejectIndex > replayFenceAfterIndex, 'a cross-tick raw/replay poll must be rejected and its replay cursor reset');
+
 assert.ok(scryProvider.includes('interface RawCombatReplayTap'), 'provider must expose a replay checkpoint paired with a raw poll');
 assert.ok(scryProvider.includes('const replayState = this.replayAccumulator.current'), 'raw poll must capture the accumulated replay state synchronously');
 assert.ok(scryProvider.includes('save: this.currentRunSave'), 'raw poll must carry the save matched to its replay checkpoint');
