@@ -67,7 +67,7 @@ console.log('Turn planning, stale branches, energy changes and worker shutdown p
 
 // Simulate accepting the first play from an alternate row. After the host
 // re-verifies the root, the remaining simulated edge needs no inference.
-const { TurnMemory } = await moduleFrom('PolicyTurn')
+const { TurnMemory, onlyEndTurn } = await moduleFrom('PolicyTurn')
 const memory = new TurnMemory()
 memory.begin('combat-1/round-1')
 const verified = depth => ({
@@ -89,11 +89,20 @@ await runLine(0,1)
 assert.deepEqual(calls,{host:2,model:2})
 assert.equal(memory.origin(memory.key(verified(1))),1)
 await runLine(1,0)
-assert.deepEqual(calls,{host:3,model:3})
+assert.deepEqual(calls,{host:3,model:2})
 assert.equal(results.at(-1).steps[0].name, actions[1].fingerprint)
 assert.equal(results.at(-1).steps.length,3)
 await runLine(2,0)
-assert.deepEqual(calls,{host:3,model:3})
+assert.deepEqual(calls,{host:3,model:2})
+assert.equal(onlyEndTurn(frame(3).decision_snapshot).verb,'EndTurn')
+assert.equal(onlyEndTurn(frame(0).decision_snapshot),undefined)
+assert.equal(onlyEndTurn({...frame(3).decision_snapshot,action_count:2}),undefined)
+const beforeAlt = {...calls}
+await planTurn({},root,{...actions[0],fingerprint:'new-target'},step,
+  async () => { calls.host++; return frame(1) },
+  async () => { calls.model++; return prediction }, () => true, publish,memory,1,true)
+assert.deepEqual(calls,beforeAlt)
+assert.equal(results.at(-1).steps.length,1)
 const wrongTarget = verified(1)
 wrongTarget.policy_history[0].action = 7
 assert.equal(memory.get(memory.key(wrongTarget)),undefined)

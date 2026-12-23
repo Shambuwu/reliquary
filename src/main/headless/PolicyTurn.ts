@@ -22,6 +22,12 @@ export function rankActions(inference: SpireAdvisorInference, snapshot: Snapshot
     .sort((a,b) => b.probability - a.probability || a.action.index - b.action.index)
 }
 
+export function onlyEndTurn(snapshot: Snapshot): PolicyLegalAction | undefined {
+  const action = snapshot.actions[0]
+  return snapshot.action_count === 1 && snapshot.actions.length === 1 && action?.verb === 'EndTurn'
+    ? action : undefined
+}
+
 export function energyOf(snapshot: Snapshot): number {
   const energy = (snapshot.state.player as { energy?: unknown } | undefined)?.energy
   if (typeof energy !== 'number' || !Number.isFinite(energy) || energy < 0) throw new Error('Invalid engine energy.')
@@ -33,7 +39,7 @@ export function energyOf(snapshot: Snapshot): number {
 export class TurnMemory {
   private scope = ''
   private entries = new Map<string, {
-    inference: SpireAdvisorInference
+    inference?: SpireAdvisorInference
     snapshot: Snapshot
     edges: Map<string, string>
   }>()
@@ -56,7 +62,7 @@ export class TurnMemory {
 
   get(key: string) { return this.entries.get(key) }
 
-  remember(key: string, snapshot: Snapshot, inference: SpireAdvisorInference): void {
+  remember(key: string, snapshot: Snapshot, inference?: SpireAdvisorInference): void {
     if (key && !this.entries.has(key)) this.entries.set(key, { snapshot, inference, edges: new Map() })
   }
 
@@ -97,7 +103,7 @@ export async function planTurn(
   infer: (result: SpireNetShadowSummary) => Promise<SpireAdvisorInference>,
   current: () => boolean,
   publish: (steps: Sts2CombatAdvisorStep[], note: string, complete: boolean) => void,
-  memory = new TurnMemory(), line = 0
+  memory = new TurnMemory(), line = 0, cachedOnly = false
 ): Promise<void> {
   const start = root.decision_snapshot!
   const steps = [toStep(first, energyOf(start))]
@@ -114,17 +120,18 @@ export async function planTurn(
       if (root.branch_depth !== 0) return report('Run SpireNet repair to enable full turns.')
       if (line > 0 && steps.length >= 3) return report('Preview')
       if (steps.length >= 24) return report('Preview limit reached')
-      report('Planning…')
       indices.push(action.index)
       fingerprints.push(action.fingerprint)
       let child = memory.follow(parent, action)
       const cached = memory.get(child)
       let snapshot: Snapshot
-      let prediction: SpireAdvisorInference
+      let prediction: SpireAdvisorInference | undefined
       if (cached) {
         snapshot = cached.snapshot
         prediction = cached.inference
       } else {
+        if (cachedOnly) return report('Preview')
+        report('Planning…')
         const next = await run({ ...request, branch_actions: indices.slice(),
           branch_action_fingerprints: fingerprints.slice(), max_steps: indices.length + 1 })
         if (!current()) return
@@ -143,9 +150,21 @@ export async function planTurn(
         if (snapshot.state.round_number !== start.state.round_number ||
             snapshot.state.current_side !== start.state.current_side) return report('Turn ends', true)
         child = memory.key(next)
-        prediction = memory.get(child)?.inference ?? await infer(next)
-        if (!current()) return
+        if (!onlyEndTurn(snapshot)) {
+          prediction = memory.get(child)?.inference ?? await infer(next)
+          if (!current()) return
+        }
       }
+      const forced = onlyEndTurn(snapshot)
+      if (forced) {
+        memory.remember(child, snapshot)
+        memory.link(parent, action, child, line)
+        const energy = energyOf(snapshot)
+        steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy }
+        steps.push(toStep(forced, energy))
+        return report('End turn', true)
+      }
+      if (!prediction) throw new Error('Missing policy for nonterminal decision')
       if (seen.has(snapshot.state_signature)) return report('Repeated state · partial plan')
       seen.add(snapshot.state_signature)
       const energy = energyOf(snapshot)

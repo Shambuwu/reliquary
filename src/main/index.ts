@@ -19,7 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { TurnMemory, distinctOpenings, energyOf, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
+import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -957,6 +957,13 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       const summary = await spireNetHostPool!.run(request)
       if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
+      if (summary.status === 'turn_transition') {
+        publishHeadlessAdvisor({
+          status: 'idle', detail: 'End turn recorded. Waiting for the live round to advance.',
+          replayEvents: replay.eventCount, liveStateMatch: false, comparedFields: summary.live_state_fields_compared ?? 0
+        })
+        return
+      }
       const verified = summary.ok === true &&
         summary.status === 'decision' &&
         summary.live_state_match === true &&
@@ -982,24 +989,35 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       }
       replayVerified = true
 
-      publishHeadlessAdvisor({
-        status: 'inferring',
-        detail: 'Live state matched. Replaying public OBS history through the selected character checkpoint.',
-        replayEvents: replay.eventCount,
-        comparedFields: summary.live_state_fields_compared ?? 0,
-        liveStateMatch: true,
-        gameVersion: replay.version,
-        gameCommit: replay.gitCommit,
-        rngValidation: 'replayed-not-directly-compared'
-      })
+      const snapshot = summary.decision_snapshot!
+      const forced = onlyEndTurn(snapshot)
+      if (forced) {
+        const step = policyStep(forced, energyOf(snapshot))
+        publishHeadlessAdvisor({
+          status: 'recommended', detail: 'End turn is the only legal action. No model evaluation needed.',
+          liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
+          rngValidation: 'replayed-not-directly-compared', turnNote: 'End turn', advancedFrom: undefined,
+          recommendation: { label: step.label, verb: step.verb, cardId: null, targetId: null, score: 0, sequence: [step] },
+          alternatives: [], searchDepth: 1, searchComplete: true, rootActionsTotal: 1
+        })
+        return
+      }
 
       turnMemory.begin(JSON.stringify([replay.replayToken, characterId, selectedModel.model_file,
         request.reset_flags, liveState.state.round_number, liveState.state.current_side]))
       const rootKey = turnMemory.key(summary)
       const advancedFrom = turnMemory.origin(rootKey)
-      const infer = (next: SpireNetShadowSummary): Promise<SpireAdvisorInference> =>
-        policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!, next.decision_hash)
+      let evaluations = 0
+      const infer = (next: SpireNetShadowSummary): Promise<SpireAdvisorInference> => {
+        evaluations++
+        return policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!, next.decision_hash)
+      }
       const cached = turnMemory.get(rootKey)
+      if (!cached) publishHeadlessAdvisor({
+        status: 'inferring', detail: 'Evaluating the verified live decision.',
+        liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
+        rngValidation: 'replayed-not-directly-compared'
+      })
       const inference = cached?.inference ?? await infer(summary)
       if (shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
 
@@ -1018,7 +1036,6 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       if (!current()) return
       if (recommendation && pool) {
         if (!rootKey) update.detail = 'Repair SpireNet to enable cached lines and updated potion matching. ' + update.detail
-        else if (cached) update.detail = 'Reused a verified prediction. ' + update.detail
         turnMemory.remember(rootKey, summary.decision_snapshot!, inference)
         const openings = distinctOpenings(inference, summary.decision_snapshot!)
         let primary = recommendation
@@ -1031,7 +1048,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
           // each other opening, and only while the same decision is live.
           if (line === 1) {
             if (summary.branch_depth !== 0 || !rootKey) break
-            await new Promise(resolve => setTimeout(resolve, 300))
+            if (!cached) await new Promise(resolve => setTimeout(resolve, 300))
             if (!current()) return
           }
           await planTurn(request, summary, opening.action, policyStep, branch => pool.run(branch),
@@ -1044,11 +1061,14 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
                 alternatives[line - 1] = { ...alternatives[line - 1]!, sequence }
               }
               publishHeadlessAdvisor({
-                ...update, advancedFrom, recommendation: primary, alternatives: alternatives.slice(),
+                ...update, advancedFrom,
+                detail: (cached ? 'Reused verified prediction' : 'New decision') + ' · ' + evaluations +
+                  ' new predictions (including previews). ' + update.detail,
+                recommendation: primary, alternatives: alternatives.slice(),
                 turnNote: rootKey ? note : 'Repair SpireNet for cached lines', searchComplete: complete, searchDepth: primary.sequence.length,
                 searchNodes: primary.sequence.length - 1
               })
-            }, turnMemory, line)
+            }, turnMemory, line, !!cached && line > 0)
         }
         if (!current()) return
       } else publishHeadlessAdvisor(update)

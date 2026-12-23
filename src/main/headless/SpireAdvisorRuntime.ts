@@ -218,6 +218,8 @@ export class SpireAdvisorRuntime {
     throw new Error('SpireAdvisor inference server did not become ready: ' + lastError + '. ' + this.outputTail.slice(-2400))
   }
 
+  private selected: SpireAdvisorHello | null = null
+
   async selectCharacterModel(character: string): Promise<SpireAdvisorHello> {
     const requested = normalizeCharacterName(character)
     const supported = new Set(['IRONCLAD', 'SILENT', 'DEFECT', 'REGENT', 'NECROBINDER', 'FOOL'])
@@ -225,7 +227,11 @@ export class SpireAdvisorRuntime {
       throw new Error('No released SpireNet v2.2 checkpoint is mapped for character "' + character + '".')
     }
 
-    await this.ensureStarted()
+    const hello = await this.ensureStarted()
+    if (hello === this.selected && normalizeCharacterName(hello.model_character ?? hello.model?.character) === requested) {
+      return hello
+    }
+    this.selected = null
     const response = await this.exchange({
       op: 'select_model',
       model: 'auto',
@@ -251,6 +257,7 @@ export class SpireAdvisorRuntime {
       throw new Error('The selected ' + requested + ' checkpoint did not provide valid OBS reset flags.')
     }
 
+    this.selected = response
     this.helloCache = response
     return response
   }

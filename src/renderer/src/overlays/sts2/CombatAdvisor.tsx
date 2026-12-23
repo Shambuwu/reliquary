@@ -1,6 +1,7 @@
 
 import { useMemo, useState } from 'react'
 import styled from 'styled-components'
+import { createPortal } from 'react-dom'
 import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
@@ -221,7 +222,7 @@ export function CombatAdvisor({
                 <span>SPIRENET ENGINE</span>
                 <EngineStatusValue>
                   {headlessState?.status === 'recommended'
-                    ? 'PRETRAINED POLICY READY'
+                    ? headlessState.confidence === 'policy' ? 'POLICY READY' : 'ONLY LEGAL MOVE'
                     : headlessState?.status === 'inferring'
                       ? 'RUNNING PRETRAINED POLICY'
                       : headlessState?.status === 'searching'
@@ -356,10 +357,16 @@ function RecommendedSequence({
   note?: string
   advancedFrom?: number
 }): JSX.Element {
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ key: string; top: number; right: number } | null>(null)
+  const showPreview = (key: string, tile: HTMLButtonElement): void => {
+    const rect = tile.getBoundingClientRect()
+    const edge = tile.closest('aside')?.getBoundingClientRect().left ?? rect.left
+    setPreview({ key, top: Math.max(8, Math.min(rect.top, window.innerHeight - 230)),
+      right: Math.min(window.innerWidth - 258, window.innerWidth - edge + 8) })
+  }
   const lines = [recommendation, ...alternatives].map((line, row) =>
     line.sequence.map((step, index) => sequenceStepView(step, index, String(row), cardData)))
-  const active = lines.flat().find(step => step.key === hoveredKey)
+  const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
   const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
     <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
@@ -367,9 +374,9 @@ function RecommendedSequence({
       {steps.map(({ key, name, upgrade, art, tag, action, target, selection }, index) => (
         <SequenceTile key={key} type="button" $active={index === 0} $compact={row > 0}
           aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}`}
-          onMouseEnter={() => setHoveredKey(key)} onMouseLeave={() => setHoveredKey(null)}
-          onFocus={() => setHoveredKey(key)} onBlur={() => setHoveredKey(null)}
-          onClick={() => setHoveredKey(key)}>
+          onMouseEnter={event => showPreview(key, event.currentTarget)} onMouseLeave={() => setPreview(null)}
+          onFocus={event => showPreview(key, event.currentTarget)} onBlur={() => setPreview(null)}
+          onClick={event => showPreview(key, event.currentTarget)}>
           <Thumb $art={art}>
             {!art && <span>{action.kind === 'end-turn' ? '✓' : '◆'}</span>}
             <SequenceNumber>{index === 0 ? row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
@@ -395,8 +402,8 @@ function RecommendedSequence({
         <RecommendedConfidence>{note === 'End turn' ? recommendation.sequence.length === 1 ? 'End turn' : recommendation.sequence.length + ' steps' : note}</RecommendedConfidence>
       </RecommendedHeader>
       {strip(lines[0]!, 0)}
-      {active ? (
-        <SequencePreview>
+      {active && preview ? createPortal(
+        <SequencePreview role="tooltip" style={{ top: preview.top, right: preview.right }}>
           {active.art ? <SequencePreviewArt $art={active.art}/> : null}
           <SequencePreviewText>
             <SequencePreviewName>{active.name}{active.upgrade?'+'+active.upgrade:''}</SequencePreviewName>
@@ -415,7 +422,7 @@ function RecommendedSequence({
             {active.info?.description ? <SequenceDescription>{active.info.description.replace(/\[\/?[a-z]+\]/gi,'')}</SequenceDescription> : null}
             {active.info?.upgradeDescription ? <SequencePreviewMeta>Upgrade: {active.info.upgradeDescription.replace(/\[\/?[a-z]+\]/gi,'')}</SequencePreviewMeta> : null}
           </SequencePreviewText>
-        </SequencePreview>
+        </SequencePreview>, document.body
       ) : null}
       {alternatives.length > 0 && <>
         <OtherLines>Other plays</OtherLines>
@@ -793,8 +800,11 @@ const OtherLines = styled.div`
   font-weight: 700; font-size: 9px; text-transform: uppercase; letter-spacing: .8px;
 `
 const SequencePreview = styled.div`
-  display: flex; gap: 8px; min-width: 0; padding: 7px;
-  background: rgba(255,255,255,0.035); border: 1px solid rgba(218,187,131,0.18); border-radius: 5px;
+  position: fixed; z-index: 9999; pointer-events: none; box-sizing: border-box;
+  width: 250px; max-width: calc(100vw - 16px); max-height: 220px; overflow: hidden;
+  font-family: var(--font-body); box-shadow: 0 6px 24px #0008;
+  display: flex; gap: 8px; min-width: 0; padding: 9px;
+  background: #191523fa; border: 1px solid rgba(218,187,131,0.18); border-radius: 5px;
 `
 const SequencePreviewArt = styled.div<{ $art: string }>`
   flex: 0 0 48px; width: 48px; height: 66px; border-radius: 4px;

@@ -512,6 +512,10 @@ foreach ($needle in @(
     'ShadowLiveStateMatcher.Compare',
     'ShadowDecisionSnapshot.Capture',
     '["policy_history"] = driver.PolicyHistory',
+    'decision.Actions[chosen].Verb != Verb.EndTurn',
+    'if (Decide(decision) != chosen)',
+    'if (_forcedEnd) return replayAction.Value;',
+    'Status = "turn_transition";',
     '["decision_snapshot"] = driver.DecisionSnapshot',
     'or "decision";'
 )) {

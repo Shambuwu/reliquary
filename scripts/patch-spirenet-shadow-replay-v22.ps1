@@ -269,6 +269,37 @@ $selfTestNonCombatAfter = @'
 '@
 $shadow = Replace-ExactOnce $shadow $selfTestNonCombatBefore $selfTestNonCombatAfter "non-combat self-test constructor compatibility"
 
+# AutoSingle bypasses Decide when the only action is EndTurn. The
+# pre-execution observer still sees the decision. Consume a recorded end
+# exactly once, or stop at the live boundary before the engine advances.
+$observerBefore = @'
+        public void OnDecision(RunContext ctx, Decision decision, int chosen, bool auto)
+        {
+            _ = ctx;
+            _ = decision;
+            _ = chosen;
+            _ = auto;
+        }
+'@
+$observerAfter = @'
+        private bool _forcedEnd;
+        private int? _lastEndRound;
+        public void OnDecision(RunContext ctx, Decision decision, int chosen, bool auto)
+        {
+            if (!auto || _mode != "decision" || _replayEvents == null ||
+                decision.Kind != DecisionKind.Combat || decision.Actions.Count != 1 ||
+                decision.Actions[chosen].Verb != Verb.EndTurn) return;
+            _forcedEnd = true;
+            try
+            {
+                if (Decide(decision) != chosen)
+                    throw new InvalidOperationException("Forced EndTurn disagreed with the replay.");
+            }
+            finally { _forcedEnd = false; }
+        }
+'@
+$shadow = Replace-ExactOnce $shadow $observerBefore $observerAfter "typed replay forced EndTurn boundary"
+
 # Capture each exact replay OBS before its recorded action; this is the model's
 # recurrent public-action history, not a synthetic or heuristic feature vector.
 $decideBefore = @'
@@ -286,6 +317,7 @@ $decideBefore = @'
             }
 '@
 $decideAfter = @'
+            if (_forcedEnd) _lastAuto = auto - autoSteps;
             // A predicted action is never part of the recorded MCR prefix.
             if (_mode == "decision" && _liveStateMatched)
             {
@@ -306,6 +338,11 @@ $decideAfter = @'
                 int? replayAction = ReplayTypedEvent(decision, ctx);
                 if (replayAction.HasValue)
                 {
+                    if (decision.Actions[replayAction.Value].Verb == Verb.EndTurn)
+                        _lastEndRound = (ctx.Run.CurrentRoom as CombatRoom)?.CombatState?.RoundNumber;
+                    // AutoSingle steps are not policy observations. Preserve the
+                    // model's step numbering and AutoSteps accounting.
+                    if (_forcedEnd) return replayAction.Value;
                     if (PolicyHistory.Count >= 128)
                     {
                         Status = "replay_diverged";
@@ -370,6 +407,16 @@ $decisionStopReplacement = @'
                     _liveStateFieldsCompared = liveMatch.ComparedFields;
                     if (!liveMatch.Matched)
                     {
+                        // The replay writer can enqueue EndTurn before the live
+                        // player side updates. Never advise from the next round.
+                        if (_lastEndRound.HasValue &&
+                            _lastEndRound == _expectedLiveState["round_number"]?.GetValue<int>() &&
+                            (ctx.Run.CurrentRoom as CombatRoom)?.CombatState?.RoundNumber == _lastEndRound + 1)
+                        {
+                            Status = "turn_transition";
+                            Detail = liveMatch.Detail;
+                            throw new PolicyStopException("turn_transition");
+                        }
                         Status = "state_mismatch";
                         Detail = liveMatch.Detail;
                         throw new PolicyStopException("live_state_mismatch");
