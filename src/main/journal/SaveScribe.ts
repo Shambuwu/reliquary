@@ -423,6 +423,20 @@ interface IdScope {
   role: IdScopeRole
   key: string | null
   expectingKey: boolean
+  identityKeys?: Set<string>
+}
+
+const HISTORY_ROOT_KEYS = new Set([
+  'schema_version', 'start_time', 'players', 'map_point_history',
+  'win', 'was_abandoned', 'killed_by_encounter', 'killed_by_event',
+  'game_mode', 'is_custom_game'
+])
+
+function isHistoryIdentityKey(role: IdScopeRole, key: string): boolean {
+  return (role === 'root' && HISTORY_ROOT_KEYS.has(key)) ||
+    (role === 'floor' && key === 'player_stats') ||
+    (role === 'roster-player' && (key === 'id' || key === 'character')) ||
+    (role === 'stats-player' && key === 'player_id')
 }
 
 function idScopeRole(kind: IdScope['kind'], parent: IdScope | undefined): IdScopeRole {
@@ -462,7 +476,13 @@ function preserveHistoryPlayerTokens(text: string): string {
     } else if (token === ':') {
       continue
     } else if (parent?.kind === 'object' && parent.expectingKey) {
-      parent.key = JSON.parse(token) as string
+      const key = JSON.parse(token) as string
+      if (isHistoryIdentityKey(parent.role, key)) {
+        const seen = parent.identityKeys ??= new Set<string>()
+        if (seen.has(key)) throw new Error('Duplicate history player identity key')
+        seen.add(key)
+      }
+      parent.key = key
       parent.expectingKey = false
     } else if (
       ((parent?.role === 'roster-player' && parent.key === 'id') ||

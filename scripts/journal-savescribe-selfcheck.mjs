@@ -567,6 +567,20 @@ await section('exact UInt64 roster identity and custom run provenance', async ()
   }
   const duplicate={...row,players:[roster[0],{...roster[1],id:teammateId}]}
   eq('duplicate exact roster identity does not collapse to a solo match',parseSaveRun(JSON.stringify(duplicate),directory).reason,'unparseable')
+  const conflictingKeys = [
+    '{"schema_version":11,"start_time":123,"players":[{"id":42,"id":1}]}',
+    String.raw`{"schema_version":11,"start_time":123,"players":[{"id":42,"\u0069d":1}]}`,
+    '{"schema_version":11,"start_time":123,"players":[{"id":42}],"players":[{"id":1}]}',
+    '{"schema_version":12,"schema_version":11,"start_time":123,"players":[{"id":1}]}',
+    '{"schema_version":11,"start_time":456,"start_time":123,"players":[{"id":1}]}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1,"character":"CHARACTER.DEFECT","character":"CHARACTER.IRONCLAD"}]}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"win":false,"win":true}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"is_custom_game":true,"is_custom_game":false}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"map_point_history":[[{"player_stats":[{"player_id":42,"player_id":1,"current_hp":17}]}]]}'
+  ]
+  for (const [index, text] of conflictingKeys.entries()) {
+    eq('rejects contradictory JSON identity properties ' + index, parseSaveRun(text).reason, 'unparseable')
+  }
   const invalidCard={...row,players:[{...roster[1],deck:[{id:12345678901234567}]}]}
   const malformedCard=parseSaveRun(JSON.stringify(invalidCard),directory).save.players[0].finalDeck
   eq('numeric model ID is not turned into a card string',malformedCard,[])

@@ -23,7 +23,10 @@ define roster and per-floor identifiers as UInt64. A regression with two
 adjacent decimal SteamID64-like numbers reproduced the same rounded JS
 number for both distinct players; the production parser now preserves exact
 numeric tokens only at those schema-defined paths. Known local directory
-mismatch or duplicated/invalid IDs cannot turn into a character guess.
+mismatch or duplicated/invalid IDs cannot turn into a character guess. The
+independent review found that repeated literal or Unicode-escaped JSON identity
+keys could still be silently overwritten; reject conflicting root identity,
+outcome, mode and roster/floor identity properties as well.
 The [v10→v11 migration](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/MegaCrit/Sts2/Core/Saves/Migrations/RunHistories/RunHistoryV10ToV11.cs)
 also separates the custom flag from the standard mode value. Preserve the
 raw mode and explicit custom flag; a missing flag is unknown. The parser
