@@ -2,6 +2,17 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.105 — combined integration (draft test candidate)
+
+Combines the cumulative 0.10.97–0.10.104 test line (PRs #13, #19–25) with the five separately tested audit PRs #14–18. This is a draft integration test, not a merge into main or a published release.
+
+- Runtime: suppress redundant advisor IPC publications without suppressing replay verification, and preserve same-length corrected replay resets (#14).
+- Current-act route solver foundation: source-pinned validated directed graph, ordered history and two explicit room-preference objectives; no fabricated win odds. The offline solver is tested; the live map drawing and native anchors are **not implemented** (#15).
+- Respect persisted diagnostics opt-out before startup and in-flight/queued requests, with accurate privacy disclosures (#16).
+- Default Run Intelligence placement uses measured deck-tracker geometry without overriding manual layout (#17).
+- Compendium refresh ownership, disk ordering, interrupted HTTP stream settlement and shared cooldowns complement the watchlist recovery in 0.10.104 (#18).
+- Preserve all cumulative combat, recommendation, reader, journal, path, consent and HUD/HTTP test groups in one tree. Independent review, exact Windows CI and live native verification are required; do not infer them from local fixtures. There are no additional SpireNet host changes beyond 0.10.102, so Repair SpireNet only if that host update has not already been repaired.
+
 ## 0.10.104 — Run Intelligence recovery (test candidate)
 
 - A failed watchlist request previously settled the current deck key as empty indefinitely. Distinguish a valid empty result or explicit no nearby evidence from null/rejected/malformed/partially failed requests. Retry only the active fresh context after 60s, then 120s/240s, capped at five minutes, respecting the shared endpoint cooldown. Keep usable partial evidence visible with a retry label; old responses cannot settle a new key.

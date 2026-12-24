@@ -120,3 +120,7 @@ const sparseHtml = rendered.exports.renderSkip(sparseContextPanel);
 assert.ok(sparseHtml.includes('A: score 80'));
 assert.ok(sparseHtml.includes('2/3 sources: community, pairwise'));
 assert.ok(!sparseHtml.includes('community, pairwise, coach'));
+
+// Both deck-tracker variants share the HUD collision positioning contract.
+await import('./hud-panel-selfcheck.mjs');
+await import('./codex-resilience-selfcheck.mjs');

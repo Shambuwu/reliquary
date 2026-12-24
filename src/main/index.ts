@@ -20,6 +20,7 @@ import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { classStateProofFailure } from './headless/ClassStateProof'
+import { mergeHeadlessAdvisorState } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
@@ -346,34 +347,9 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 
 
 function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
-  const clearOldRecommendation = update.status !== undefined &&
-    update.status !== 'searching' &&
-    update.status !== 'recommended' &&
-    update.recommendation === undefined
-  headlessAdvisorState = {
-    ...headlessAdvisorState,
-    ...update,
-    ...(clearOldRecommendation ? {
-      turnNote: undefined,
-      recommendation: null,
-      alternatives: [],
-      searchNodes: 0,
-      rootActionsEvaluated: 0,
-      rootActionsTotal: 0,
-      searchDepth: 0,
-      searchElapsedMs: 0,
-      searchComplete: false,
-      confidence: null,
-      policyWinProbability: null,
-      policyValue: null,
-      policyEntropy: null,
-      policyModel: null,
-      policyModelFile: null,
-      policyCharacter: null,
-      policyInferenceMs: null
-    } : {}),
-    updatedAt: Date.now()
-  }
+  const next = mergeHeadlessAdvisorState(headlessAdvisorState, update)
+  if (next === headlessAdvisorState) return
+  headlessAdvisorState = next
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
@@ -1515,10 +1491,12 @@ function wireIpc(): void {
     // Single owner for both live and stub modes; persists + re-emits so toggles
     // actually take effect during real play and survive relaunch.
     if (!settingsStore) return
-    telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
+    // Revoke immediately before persisting a disable (even a write failure
+    // can produce a log event), and apply the persisted setting before capture.
+    if (patch?.enableTelemetry === false) telemetry.setOptOut(true)
     const next = settingsStore.patch(patch)
-    // Applied before the snapshot so an opt-out takes effect on this very tick.
     telemetry.setOptOut(!next.enableTelemetry)
+    telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
     emitSnapshot({ key: 'sts2.settings', value: next })
   })
   on(IPC.UpdateAction, (_e, cmd: UpdateCommand) => {
@@ -1791,8 +1769,9 @@ app.on('second-instance', () => {
 
 if (hasLock)
   app.whenReady().then(async () => {
-  // Telemetry first: everything below it is worth reporting if it fails.
-  telemetry.init()
+  // Load settings before creating the reporter or enqueueing its launch event.
+  settingsStore = new SettingsStore()
+  telemetry.init(!settingsStore.get().enableTelemetry)
   telemetry.setContext({ hwa_disabled: gpuAccelerationDisabled() })
   installAppTelemetry()
 
@@ -1805,10 +1784,6 @@ if (hasLock)
 
   // Recover from GPU/renderer crashes (the transparent-window device-loss kill).
   installGpuCrashGuard()
-
-  // Owns user settings for both modes; persists to userData.
-  settingsStore = new SettingsStore()
-  telemetry.setOptOut(!settingsStore.get().enableTelemetry)
 
   // SpireNet setup is owned by Reliquary. Its game-specific host is built into
   // userData from the user's own local game assemblies, never from bundled game files.

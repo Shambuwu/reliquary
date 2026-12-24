@@ -53,12 +53,15 @@ alone — that is the thing a generic tier list cannot do.
 - **The overlay is click-through and transparent.** It cannot host controls, and
   a render failure there is invisible — no error, just nothing.
 - **The game must not be modified.** External reads only; no mod, no injection,
-  no save-file access. This is a promise worth stating to users.
+  no writes to game saves. Local save files are read for the journal and
+  matching combat checkpoints.
 - **Everything degrades.** The game may be closed, the reader may fail to load,
   the Codex API may be down or rate-limited. Each has to have an honest state.
 - **Offline-capable.** Advice data is remote; its absence must not break the app.
-- **Anonymous diagnostics only.** No game content, account, or file paths leave
-  the machine. Users can switch it off in the UI.
+- **Optional diagnostics.** A random install ID, technical context, usage events
+  and recent logs may be sent to PostHog; logs can contain game identifiers.
+  Users can switch diagnostics off in the UI. Online advice separately sends
+  character, deck, relic and offered-card identifiers to Spire Codex.
 
 ## Non-goals
 

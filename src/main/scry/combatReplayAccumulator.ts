@@ -223,7 +223,15 @@ export class CombatReplayAccumulator {
   }
 
   private commit(next: Sts2CombatReplayState): { state: Sts2CombatReplayState; changed: boolean } {
-    const changed = signature(next) !== signature(this.state);
+    // The writer can be reread from event zero after a reader restart/fence
+    // failure. A replacement prefix can have the same token, counts and
+    // metadata yet different action/selection payloads. Normal unchanged
+    // incremental polls share the immutable events array, so inspect content
+    // only when the metadata is equal and the array has been replaced.
+    const changed = signature(next) !== signature(this.state) || (
+      next.events !== this.state.events &&
+      JSON.stringify(next.events) !== JSON.stringify(this.state.events)
+    );
     if (changed) this.state = next;
     return { state: this.state, changed };
   }

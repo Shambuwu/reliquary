@@ -71,6 +71,10 @@ try {
   ).replace(/\\/g, "/");
 
   const classStateProofTest = join(repo, "src/main/headless/__tests__/ClassStateProof.test.ts").replace(/\\/g, "/");
+  const advisorPublicationTest = join(
+    repo,
+    "src/main/headless/__tests__/AdvisorPublication.test.ts"
+  ).replace(/\\/g, "/");
 
   await writeFile(
     entry,
@@ -85,6 +89,7 @@ try {
       'export { runHeadlessPlannerTests } from ' + JSON.stringify(headlessPlannerTest),
       'export { runRecommendationRefreshGateTests } from ' + JSON.stringify(recommendationGateTest),
       'export { runClassStateProofTests } from ' + JSON.stringify(classStateProofTest),
+      'export { runAdvisorPublicationTests } from ' + JSON.stringify(advisorPublicationTest),
       ""
     ].join("\n"),
     "utf8"
@@ -112,7 +117,8 @@ try {
     ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests],
     ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests],
     ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests],
-    ["SpireNet root class state proof", tests.runClassStateProofTests]
+    ["SpireNet root class state proof", tests.runClassStateProofTests],
+    ["SpireNet semantic advisor publication gate", tests.runAdvisorPublicationTests]
   ];
 
   let passed = 0;

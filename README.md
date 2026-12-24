@@ -215,9 +215,16 @@ npm run icon
 
 ```bash
 npm run recommendation:selfcheck
+npm run path:selfcheck
+npm run telemetry:selfcheck
 npm run combat:selfcheck
 npm run scry:reader:selfcheck
 npm run spirenet:selfcheck
+npm run journal:selfcheck
+npm run journal:selfcheck:recorder
+npm run journal:selfcheck:analysis
+npm run journal:selfcheck:savescribe
+npm run sts2:inspect:selfcheck
 npm run typecheck
 npm run build
 ```
@@ -235,6 +242,8 @@ remain meaningful. Card badge positioning is based on available game-memory geom
 native transforms, clipping and animation attachment still need live validation. See
 [score evidence](docs/recommendation-evidence.md), [context evidence](docs/context-evidence-coverage.md)
 and [Skip anchoring](docs/skip-context-anchor.md).
+The [current-act route planner](docs/map-route-core.md) is a validated offline foundation; the
+live map overlay, geometry and frontier verification are not implemented yet.
 
 ## The native module
 
@@ -278,25 +287,30 @@ numbers. So the app reports crashes and degraded states (game not found, native 
 Codex rate-limited, a panel that failed to render) to PostHog, with breadcrumbs and recent log
 lines attached so the cause is reconstructable.
 
-**What is sent:** a random install id, app/OS/GPU versions, error messages and stack traces, and
-counters for which subsystems are failing.
+**What diagnostics send:** a random install ID, device/app context, usage events, error messages,
+stack traces, and recent breadcrumbs/log snippets. Logs can include card or encounter IDs.
+Reports are enabled by default, and PostHog receives normal network connection metadata.
+Sensitive named fields and common home-directory paths are scrubbed, but this is not a guarantee
+that arbitrary diagnostic text contains no personal or gameplay details.
 
-**What is never sent:** your name, account, Steam id, file paths (they are scrubbed), or anything
-about the run you are playing — no deck, cards, or game content.
+Turn diagnostic reports off with `SPECTRA_TELEMETRY=0`, or with the **Diagnostic reports**
+switch in Settings. It stops new reports and revokes queued sends; requests already transmitted
+cannot be recalled. **Settings → Technical details** shows reporter status.
 
-Turn it off entirely by setting `SPECTRA_TELEMETRY=0`, or with the **Anonymous crash reports**
-switch in Settings. **Settings → Technical details** shows exactly what the reporter is doing,
-including every issue recorded in the current session.
+Separately, online deck advice sends character, deck, relic and offered-card identifiers to the
+Spire Codex API to calculate recommendations. The diagnostics switch does not disable that service.
+Reliquary also reads local game saves for run history and matching combat checkpoints, without
+writing to the game's saves.
 
 Builds ship with a PostHog *project* key baked in, so reporting works out of the box. That key is
 write-only — it can send events and nothing else, grants no read access, and is extractable from
 any built binary regardless of where it is stored, so there is nothing gained by hiding it.
 
-To point a build at a different project, or to build with reporting compiled out entirely:
+To point a build at a different project, or to omit the baked-in reporting key:
 
 ```bash
 POSTHOG_KEY=phc_yourkey npm run dist   # your own project
-POSTHOG_KEY= npm run dist              # nothing is ever sent
+POSTHOG_DISABLED=1 npm run dist       # no built-in reporting key
 ```
 
 ## Disclaimer

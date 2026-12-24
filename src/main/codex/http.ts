@@ -56,6 +56,16 @@ export class CodexHttp {
     }
     const payload = body != null ? JSON.stringify(body) : null
     return new Promise((resolve, reject) => {
+      let settled = false
+      const fail = (error: unknown): boolean => {
+        if (settled) return false
+        settled = true
+        reject(error)
+        return true
+      }
+      const responseFailed = (reason: string, error: Error): void => {
+        if (fail(error)) telemetry.issue('codex_response_error', 'error', { endpoint, reason }, error)
+      }
       const req = httpsRequest(
         `${this.base}${path}`,
         {
@@ -69,13 +79,29 @@ export class CodexHttp {
           }
         },
         (res) => {
+          // IncomingMessage is a separate stream from ClientRequest. A reset
+          // after response headers can abort/error/close it without a request
+          // error or an end event; always consume those signals, even after an
+          // HTTP status error or timeout has settled the promise.
+          let ended = false
+          res.on('error', (err) => responseFailed('error', err))
+          res.on('aborted', () => responseFailed('aborted', new Error(`aborted response ${path}`)))
+          res.on('close', () => {
+            if (!ended) responseFailed('closed', new Error(`closed response before end ${path}`))
+          })
+          if (settled) {
+            res.resume()
+            return
+          }
           if (res.statusCode == null || res.statusCode < 200 || res.statusCode >= 300) {
             // Honor rate limiting: back this endpoint off until Retry-After (or 30s).
             let cooldownMs: number | null = null
             if (res.statusCode === 429 || res.statusCode === 503) {
               const ra = Number(res.headers['retry-after'])
               cooldownMs = Number.isFinite(ra) && ra > 0 ? ra * 1000 : DEFAULT_COOLDOWN_MS
-              this.cooldownUntil.set(endpoint, Date.now() + cooldownMs)
+              // Concurrent responses may report different waits. A later
+              // shorter Retry-After must not erase a still-active longer one.
+              this.cooldownUntil.set(endpoint, Math.max(this.cooldownUntil.get(endpoint) ?? 0, Date.now() + cooldownMs))
             }
             // Codex outages/rate limits are the difference between "no numbers"
             // and "wrong numbers"; both look identical to the user.
@@ -84,30 +110,39 @@ export class CodexHttp {
               status: res.statusCode,
               cooldown_ms: cooldownMs
             })
+            fail(new Error(`HTTP ${res.statusCode} ${path}`))
             res.resume()
-            reject(new Error(`HTTP ${res.statusCode} ${path}`))
             return
           }
           let buf = ''
           res.setEncoding('utf8')
-          res.on('data', (c) => (buf += c))
+          res.on('data', (c) => { if (!settled) buf += c })
           res.on('end', () => {
+            ended = true
+            if (settled) return
+            if (!res.complete) {
+              responseFailed('incomplete', new Error(`incomplete response ${path}`))
+              return
+            }
             try {
-              resolve(JSON.parse(buf))
+              const value = JSON.parse(buf)
+              settled = true
+              resolve(value)
             } catch (err) {
-              telemetry.issue('codex_bad_json', 'error', { endpoint, bytes: buf.length }, err)
-              reject(err)
+              if (fail(err)) telemetry.issue('codex_bad_json', 'error', { endpoint, bytes: buf.length }, err)
             }
           })
         }
       )
       req.on('timeout', () => {
-        telemetry.issue('codex_timeout', 'warn', { endpoint, timeout_ms: this.timeoutMs })
-        req.destroy(new Error(`timeout ${path}`))
+        const error = new Error(`timeout ${path}`)
+        if (fail(error)) {
+          telemetry.issue('codex_timeout', 'warn', { endpoint, timeout_ms: this.timeoutMs })
+          req.destroy(error)
+        }
       })
       req.on('error', (err) => {
-        telemetry.issue('codex_request_error', 'error', { endpoint }, err)
-        reject(err)
+        if (fail(err)) telemetry.issue('codex_request_error', 'error', { endpoint }, err)
       })
       if (payload) req.write(payload)
       req.end()

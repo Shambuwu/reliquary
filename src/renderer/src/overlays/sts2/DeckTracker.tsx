@@ -1,10 +1,12 @@
-﻿import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+﻿import { Fragment, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components'
 import type { Sts2Card, Sts2CardData, Sts2PileState } from '@shared/types'
 import { CardTile } from './CardTile'
 import { useDraggableNav } from '../../hooks/useDraggableNav'
 import { BG, resolveCost } from './theme'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
+import { usePanelBounds } from './usePanelBounds'
+import type { HudBounds } from './panelDocking'
 
 /**
  * Draw-pile odds tracker, grouped by card type (Attack/Skill/Power/Other) with
@@ -29,30 +31,18 @@ export function DeckTracker({
   pileState: Sts2PileState
   cardData: Sts2CardData | null
   isPeekButtonVisible: boolean
-  onBoundsChange?: (bottom: number | null) => void
+  onBoundsChange?: (bounds: HudBounds | null) => void
 }): JSX.Element {
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const collapsedRef = useRef<HTMLButtonElement>(null)
+  const buttonsRef = useRef<HTMLDivElement>(null)
   const nav = useDraggableNav('sts2.deckTracker.topPct', 15)
 
-  useLayoutEffect(() => {
-    if (!onBoundsChange) return
-    // When collapsed, the small reopen tab is the only remaining obstruction.
-    // Report its real bottom edge so Run Intelligence sits just below that tab,
-    // rather than keeping the old full-panel offset or overlapping the handle.
-    const element = hidden ? collapsedRef.current : containerRef.current
-    if (!element) {
-      onBoundsChange(null)
-      return
-    }
-    const report = (): void => onBoundsChange(element.getBoundingClientRect().bottom)
-    report()
-    const observer = new ResizeObserver(report)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [hidden, nav.topPct, onBoundsChange])
+  // The left-edge tracker reserves its full column and control rail, including
+  // when its peek animation temporarily reveals only part of the panel.
+  usePanelBounds(containerRef, collapsedRef, hidden, String(nav.topPct), onBoundsChange, buttonsRef)
 
   const cardsNotInDraw = useMemo(
     () => [
@@ -128,7 +118,7 @@ export function DeckTracker({
           ))}
         </Section>
       </Panel>
-      <Buttons $hidden={hidden}>
+      <Buttons ref={buttonsRef} $hidden={hidden}>
         {!hidden && (
           <GripButton
             $show={hovered || nav.dragging}

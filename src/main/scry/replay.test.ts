@@ -700,6 +700,31 @@ export function runCombatReplayTests(): void {
   assert.equal(gap.state.complete, false);
   assert.match(gap.state.diag ?? '', /replay gap/);
 
+  // A full reread of the same replay object must compare actual event payloads,
+  // not just token/counts/header. Identical rereads remain deduplicated.
+  const resetAccumulator = new CombatReplayAccumulator();
+  const initialReset = resetAccumulator.apply(first);
+  const sameLengthReplacement = {
+    ...first,
+    events: first.events.map(event => event.kind === 'player-choice'
+      ? { ...event, choiceIndexes: [0] } : event)
+  };
+  const replaced = resetAccumulator.apply(sameLengthReplacement);
+  assert.equal(replaced.changed, true);
+  assert.equal(replaced.state.complete, true);
+  assert.deepEqual(replaced.state.events[3].choiceIndexes, [0]);
+  assert.deepEqual(initialReset.state.events[3].choiceIndexes, [1, 3]);
+  const identical = resetAccumulator.apply({
+    ...sameLengthReplacement, events: sameLengthReplacement.events.map(event => ({ ...event }))
+  });
+  assert.equal(identical.changed, false);
+  assert.equal(identical.state, replaced.state);
+  const metadataOnly = resetAccumulator.apply({
+    ...sameLengthReplacement, nextChecksumId: 99
+  });
+  assert.equal(metadataOnly.changed, true);
+  assert.equal(metadataOnly.state.nextChecksumId, 99);
+
   // Replacing the replay object resets the absolute event cursor.
   const replacementEvents = new FakeList([resumeEvent(99)]);
   const replacement = makeReplay('replay-2', replacementEvents);
