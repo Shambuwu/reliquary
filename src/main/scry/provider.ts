@@ -894,7 +894,7 @@ export class Sts2ScryProvider {
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
 
     // Skip uses exactly the settled evidence shown on the current offers.
-    // It remains a relative inverse until an independent Skip model is added.
+    // Ratings and historical frequency are context, never an inverse Skip utility.
     const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
     const skipKey =
       skipOfferIds.length >= 2 &&

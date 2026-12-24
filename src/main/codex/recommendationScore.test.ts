@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { recommendationScore } from '@shared/recommendationScore'
 import { CodexClient } from './CodexClient'
 import { Sts2ScryProvider } from '../scry/provider'
+import { readSkipFixture, runSkipGeometryTests } from '../scry/skipGeometry.test'
 import { applyCardRecommendation } from '../scry/recommendationPanel'
 
 const neutral = { base: 0.5, score: 0.5, reasons: [], contributions: [] }
@@ -74,7 +75,40 @@ export async function runRecommendationTests(): Promise<void> {
   assert.equal(skip.bestCardScore, 93)
   assert.equal(skip.skipScore, null)
   assert.equal(skip.decision, 'UNAVAILABLE')
-  assert.equal(await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'D'], advice), null, 'unknown alternative blocks Skip')
+  const partial = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'D'], advice)
+  assert.equal(partial.decision, 'UNAVAILABLE', 'unknown alternative never yields a verdict')
+  assert.equal(partial.ratedOffers, 1)
+  assert.equal(partial.totalOffers, 2)
+  assert.equal(partial.bestCardScore, 93)
+  const duplicates = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'A', 'D'], advice)
+  assert.equal(duplicates.ratedOffers, 2)
+  assert.equal(duplicates.totalOffers, 3)
+  c.snap.skip = {pick_rate: 0, offered: 100}
+  const zero = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A'], {...advice, A: {...advice.A, target:{winRate:0}}})
+  assert.equal(zero.communitySkipRate, 0)
+  assert.equal(zero.communitySkipOffers, 100)
+  assert.equal(zero.runWinRate, 0, 'genuine numeric zero is preserved, not fabricated')
+  c.snap.skip = {}
+  const missing = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A'], {A:{...advice.A,target:null}})
+  assert.equal(missing.communitySkipRate, null)
+  assert.equal(missing.communitySkipOffers, null)
+  assert.equal(missing.runWinRate, null)
+  const originalGet = c.get
+  for (const value of [0, null, undefined]) {
+    c.get = async () => ({available:true,offers:[{id:'A',coach_score:80}],target:{win_rate:value}})
+    const parsed = await c.pickCoach('IRONCLAD', ['STRIKE'], [], ['A'])
+    assert.equal(parsed.target.winRate, value === 0 ? 0 : null, 'API parser preserves zero without defaulting missing to zero')
+  }
+  c.get = originalGet
+  runSkipGeometryTests()
+  const skipProvider = provider(client())
+  skipProvider.ensureAdvise = () => ''
+  const skipPanel = skipProvider.toLayoutState(readSkipFixture()).panels[0]
+  assert.equal(skipPanel.x, .7)
+  assert.equal(skipPanel.y, .775)
+  assert.equal(skipPanel.w, .2)
+  assert.equal(skipPanel.h, .05)
+  assert.equal(skipPanel.isCard, false)
 
   // Exercise the production provider entry point, not a parallel rendering formula.
   const p = provider(c)
@@ -133,4 +167,11 @@ export async function runRecommendationTests(): Promise<void> {
   assert.deepEqual(q.deckSnapshot, ['STRIKE', 'STRIKE'], 'owned duplicates survive normalization')
   assert.deepEqual(q.upgradeableDeckSnapshot, ['STRIKE'], 'Smith candidates stay separate')
   console.log('Recommendation scoring: evidence normalization, API parsing, duplicate context, watchlist/Skip/provider parity, badge ownership and lifecycle passed.')
+}
+
+// Pass the real reader output through the production provider for SSR tests.
+export function skipLayoutFixture() {
+  const p = provider(client())
+  p.ensureAdvise = () => ''
+  return p.toLayoutState(readSkipFixture())
 }

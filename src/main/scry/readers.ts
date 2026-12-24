@@ -1691,8 +1691,9 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
               kind: 'choice',
               id: 'SKIP',
               isHovered: safe(() => skip._isHovered, false),
-              cx,
-              cy,
+              // computeGlobalPosition is the button's top-left; panels use centres.
+              cx: cx + w / 2,
+              cy: cy + h / 2,
               w,
               h
             })

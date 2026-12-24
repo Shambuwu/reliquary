@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -26,11 +26,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StatPanels } from './src/renderer/src/overlays/sts2/StatPanels';
 import { recommendationScore } from './src/shared/recommendationScore';
 import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
+export const renderSkip = (panel, extra = {}) => renderToStaticMarkup(React.createElement(StatPanels, {panels:[panel],showHoverPanels:false,...extra}));
 const panel = { isCard: true, id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
 applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
 export const badSizes = [0, -1, NaN, Infinity, 2].map(w => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, w}], showHoverPanels: false})));
 export const hidden = [NaN, Infinity, -1, 2, 0.01, 0.99].map(x => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, x}], showHoverPanels: false})));
-export const skipHtml = renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, id: 'SKIP', isCard: false}], showHoverPanels: false, skipRecommendation: {decision: 'UNAVAILABLE', skipScore: null, bestCardName: 'A', bestCardScore: 93, runWinRate: 60, communitySkipRate: 12}}));
+export const skipHtml = renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, id: 'SKIP', isCard: false}], showHoverPanels: false, skipRecommendation: {decision: 'UNAVAILABLE', skipScore: null, bestCardName: 'A', bestCardScore: 93, runWinRate: 0, communitySkipRate: 12, communitySkipOffers: 100, ratedOffers: 1, totalOffers: 2}}));
 export const html = renderToStaticMarkup(React.createElement(StatPanels, {panels: [panel], showHoverPanels: false}));`, resolveDir: process.cwd(), loader: 'tsx' },
   tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
   external: ['react', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
@@ -50,9 +51,25 @@ for (const html of rendered.exports.hidden) assert.equal(html, '', 'invalid/offs
 console.log('Production card bounds rejection passed.');
 for (const html of rendered.exports.badSizes) assert.equal(html, '', 'invalid dimensions must not render badges');
 
-assert.ok(rendered.exports.skipHtml.includes('SKIP NOT EVALUATED'));
+assert.ok(rendered.exports.skipHtml.includes('OFFER CONTEXT'));
+assert.ok(rendered.exports.skipHtml.includes('No independent Skip estimate'));
+assert.ok(!rendered.exports.skipHtml.includes('ARCHETYPE RUN WR'));
+assert.ok(!rendered.exports.skipHtml.includes('SKIP EVALUATION'));
 assert.ok(!rendered.exports.skipHtml.includes('TAKE A CARD'));
 assert.ok(!rendered.exports.skipHtml.includes('SKIP RECOMMENDED'));
-assert.ok(rendered.exports.skipHtml.includes('Highest card rating'));
+assert.ok(rendered.exports.skipHtml.includes('Highest rated'));
+assert.ok(rendered.exports.skipHtml.includes('1/2 cards rated'));
+assert.ok(rendered.exports.skipHtml.includes('100 offers'));
+assert.ok(!rendered.exports.skipHtml.includes('0.0%'));
+const skipPanel = mod.exports.skipLayoutFixture().panels[0];
+const anchored = rendered.exports.renderSkip(skipPanel);
+assert.ok(anchored.includes('left:70%'));
+assert.ok(anchored.includes('top:calc(80% + 8px)'));
+for (const bad of [{x:NaN},{w:0},{h:-1},{x:0},{y:1}]) assert.equal(rendered.exports.renderSkip({...skipPanel,...bad}), '');
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100}}).includes('Community skipped 0.0%'));
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100}}).includes('100 offers'));
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:null,sample:null}}).includes('Community skip rate unavailable'));
+assert.ok(rendered.exports.renderSkip(skipPanel, {skipRecommendationPending:true}).includes('Loading card ratings'));
+console.log('Skip reader → provider → renderer: button centre/bottom, scaling, visibility, guards and zero/missing context passed.');
 
 await import('./badge-readability-selfcheck.mjs');

@@ -1040,7 +1040,7 @@ export class CodexClient {
     offered: string[],
     runAdvice: Record<string, RunCardAdvice> | null
   ): Promise<Sts2SkipRecommendation | null> {
-    const ids = [...new Set(offered.map((id) => id.trim().toUpperCase()).filter(Boolean))]
+    const ids = offered.map((id) => id.trim().toUpperCase()).filter(Boolean)
     if (!ids.length || (!deck.length && !relics.length)) return null
 
     if (!runAdvice) return null
@@ -1050,8 +1050,8 @@ export class CodexClient {
       return { id, name: this.displayName(id) ?? prettify(id), score: evidence.score, evidence }
     }).filter((item): item is NonNullable<typeof item> => item !== null)
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    // Do not recommend Skip by ignoring an offered card with unknown quality.
-    if (ranked.length !== ids.length) return null
+    // Partial ratings are useful context only when coverage remains explicit.
+    // They never become a Skip verdict.
     const target = Object.values(runAdvice).find((item) => item.target)?.target
 
     const best = ranked[0]
@@ -1066,6 +1066,9 @@ export class CodexClient {
       bestCardScore: best.score,
       scoreEvidence: best.evidence,
       communitySkipRate: numOrNull(this.snap?.skip?.pick_rate),
+      communitySkipOffers: numOrNull(this.snap?.skip?.offered),
+      ratedOffers: ranked.length,
+      totalOffers: ids.length,
       decision: 'UNAVAILABLE'
     }
   }

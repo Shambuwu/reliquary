@@ -329,7 +329,7 @@ export interface Sts2ChoiceBadgeStats {
   smithPicks?: number | null
 }
 
-/** Relative Skip-vs-take comparison for the current card reward. */
+/** Offer context only; no independent Skip-vs-take evaluation. */
 export interface Sts2SkipRecommendation {
   /** Unavailable until unchanged-deck and card-addition utility can be compared. */
   skipScore: null
@@ -343,6 +343,9 @@ export interface Sts2SkipRecommendation {
   scoreEvidence?: RecommendationEvidence
   /** Aggregate community skip frequency, independent of the current deck. */
   communitySkipRate: number | null
+  communitySkipOffers?: number | null
+  ratedOffers?: number
+  totalOffers?: number
   decision: 'UNAVAILABLE'
 }
 

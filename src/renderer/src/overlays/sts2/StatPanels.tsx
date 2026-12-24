@@ -33,7 +33,7 @@ export function StatPanels({
   showHoverPanels?: boolean
 }): JSX.Element {
   // Never clamp invalid/offscreen card geometry into visible ghost badges.
-  panels = panels.filter(panel => !panel.isCard || hasVisibleCardBounds(panel))
+  panels = panels.filter(panel => !(panel.isCard || panel.id?.toUpperCase() === 'SKIP') || hasVisibleCardBounds(panel))
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
   // one panel is on screen at a time instead of every item's tip overlapping.
@@ -76,56 +76,38 @@ function GoldIndicator({ gold }: { gold: number }): JSX.Element {
 }
 
 function SkipRecommendationBadge({
-  panel,
-  recommendation,
-  pending
+  panel, recommendation, pending
 }: {
   panel: Sts2StatPanel
   recommendation: Sts2SkipRecommendation | null
   pending: boolean
-}): JSX.Element {
-  const left = Math.max(12, Math.min(88, panel.x * 100))
-  const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
-  const skipFavoured = false
+}): JSX.Element | null {
+  // Do not clamp an unreadable/offscreen Skip button into a visible badge.
+  if (!hasVisibleCardBounds(panel)) return null
+  const bottom = panel.y + panel.h / 2
   const communitySkipRate = recommendation?.communitySkipRate ?? panel.badge?.pickRate ?? null
-  const title = recommendation
-    ? `No independent Skip evaluation is available. Card ratings do not measure the value of leaving the deck unchanged. Highest card rating: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100). Archetype run WR and community skip frequency are historical context, not a Skip recommendation.`
-    : pending
-      ? 'Loading available card-rating context; no independent Skip evaluation.'
-      : 'No deck-specific Skip estimate is available for this reward. The community skip rate is shown as context only.'
+  const offers = recommendation?.communitySkipOffers ?? panel.badge?.sample ?? null
+  const coverage = recommendation?.ratedOffers != null && recommendation.totalOffers != null
+    ? `${recommendation.ratedOffers}/${recommendation.totalOffers} cards rated` : 'rating coverage unavailable'
+  const best = recommendation
+    ? `Highest rated: ${recommendation.bestCardName} · ${recommendation.bestCardScore}/100 (${coverage})`
+    : pending ? 'Loading card ratings…' : 'Card ratings unavailable'
+  const frequency = communitySkipRate == null ? 'Community skip rate unavailable'
+    : `Community skipped ${communitySkipRate.toFixed(1)}% · ${offers == null ? 'sample unavailable' : `${offers.toLocaleString()} offers`}`
+  const title = `${best}. ${frequency}. Historical frequency is not advice. No independent Skip estimate.` +
+    (recommendation?.scoreEvidence ? ` ${scoreCoverage(recommendation.scoreEvidence)}` : '')
   return (
-    <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
-      <SkipDecisionButton
-        type="button"
-        disabled
-        $skip={skipFavoured}
-        title={title}
-        aria-label={title}
-      >
-        <SkipDecisionHeading>
-          {pending ? 'COMPARING OFFER' : recommendation ? 'SKIP NOT EVALUATED' : 'DECK SIGNAL UNAVAILABLE'}
-        </SkipDecisionHeading>
-        <SkipDecisionMetrics>
-          <SkipDecisionMetric>
-            <SkipDecisionLabel>SKIP EVALUATION</SkipDecisionLabel>
-            <SkipDecisionValue>{pending ? '…' : '—'}</SkipDecisionValue>
-          </SkipDecisionMetric>
-          <SkipDecisionDivider />
-          <SkipDecisionMetric>
-            <SkipDecisionLabel>ARCHETYPE RUN WR</SkipDecisionLabel>
-            <SkipDecisionValue>{recommendation?.runWinRate == null ? '—' : `${recommendation.runWinRate.toFixed(1)}%`}</SkipDecisionValue>
-          </SkipDecisionMetric>
-        </SkipDecisionMetrics>
-        {recommendation ? (
-          <SkipDecisionBest>
-            Highest card rating: {recommendation.bestCardName} · {recommendation.bestCardScore}
-            {communitySkipRate == null ? '' : ` · Community skip ${communitySkipRate.toFixed(1)}%`}
-          </SkipDecisionBest>
-        ) : (
-          <SkipDecisionBest>
-            {communitySkipRate == null ? 'Deck-specific estimate unavailable' : `Community skip ${communitySkipRate.toFixed(1)}% · historical frequency, not advice`}
-          </SkipDecisionBest>
-        )}
+    <SkipDecisionAnchor style={{
+      left: `${panel.x * 100}%`, top: `calc(${bottom * 100}% + 8px)`,
+      // Keep the centre on the real button; clip to available viewport space.
+      maxWidth: `${Math.min(panel.x, 1 - panel.x) * 200}vw`,
+      maxHeight: `max(0px, calc(${(1 - bottom) * 100}vh - 8px))`
+    }}>
+      <SkipDecisionButton role="note" title={title} aria-label={title}>
+        <SkipDecisionHeading>OFFER CONTEXT</SkipDecisionHeading>
+        <SkipDecisionBest>{best}</SkipDecisionBest>
+        <SkipDecisionBest>{frequency}</SkipDecisionBest>
+        <SkipDecisionBest>No independent Skip estimate</SkipDecisionBest>
       </SkipDecisionButton>
     </SkipDecisionAnchor>
   )
@@ -785,70 +767,35 @@ const SkipDecisionAnchor = styled.div`
   position: absolute;
   z-index: 24;
   transform: translateX(-50%);
+  width: 216px;
+  overflow: hidden;
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(0 3px 4px rgba(0,0,0,0.82));
 `
-const SkipDecisionButton = styled.button<{ $skip: boolean }>`
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  min-width: 154px;
-  max-width: 194px;
-  padding: 5px 8px 4px;
+const SkipDecisionButton = styled.div`
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
   color: #fff2d6;
-  background: ${(p) => p.$skip
-    ? 'linear-gradient(180deg, rgba(89, 39, 28, 0.97), rgba(38, 21, 21, 0.98))'
-    : 'linear-gradient(180deg, rgba(33, 72, 53, 0.97), rgba(16, 34, 30, 0.98))'};
-  border: 1px solid ${(p) => p.$skip ? 'rgba(255, 131, 79, 0.76)' : 'rgba(120, 214, 153, 0.72)'};
+  background: linear-gradient(180deg, #282734, #181820);
+  border: 1px solid rgba(208,174,116,0.55);
   border-radius: 7px;
-  box-shadow: inset 0 1px rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.6);
-  opacity: 1;
-  &:disabled { opacity: 1; cursor: default; }
+  box-shadow: inset 0 1px rgba(255,255,255,0.12);
 `
-const SkipDecisionHeading = styled.span`
-  margin-bottom: 4px;
+const SkipDecisionHeading = styled.div`
   color: #f5d69c;
   text-align: center;
-  font: 800 8px/1 'Montserrat', sans-serif;
+  font: 700 8px/1.3 system-ui, sans-serif;
   letter-spacing: 0.08em;
-  text-shadow: 0 1px 2px #000;
 `
-const SkipDecisionMetrics = styled.span`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-`
-const SkipDecisionMetric = styled.span`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-`
-const SkipDecisionLabel = styled.span`
-  color: #c6c1b5;
-  font: 700 7px/1 'Montserrat', sans-serif;
-  letter-spacing: 0.05em;
-`
-const SkipDecisionValue = styled.strong`
-  color: #fff1d2;
-  font: 800 13px/1 'Cascadia Code', monospace;
-  text-shadow: 0 1px 3px #000;
-`
-const SkipDecisionDivider = styled.span`
-  width: 1px;
-  align-self: stretch;
-  background: rgba(255,255,255,0.22);
-`
-const SkipDecisionBest = styled.span`
-  margin-top: 4px;
-  color: rgba(255, 239, 211, 0.78);
+const SkipDecisionBest = styled.div`
+  margin-top: 3px;
+  color: #d9d3c7;
   text-align: center;
-  white-space: nowrap;
-  font: 7px/1.2 'Montserrat', sans-serif;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  font: 10px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
 `
 
 const GoldAnchor = styled.div`
