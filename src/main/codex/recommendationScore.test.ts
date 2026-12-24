@@ -25,6 +25,7 @@ function provider(c: any): any {
   p.character = 'IRONCLAD'
   p.deckSnapshot = ['STRIKE', 'STRIKE']
   p.deckSnapshotComplete = true
+  p.recommendationContextFresh = true
   p.deckHash = 'STRIKE:0,STRIKE:0'
   c.contextStats = (item: any) => ({ known: true, rows: [['Score', '65']], score: c.snap.metrics.cards[item.id]?.score ?? null, badge: { score: 65, tier: 'B', pickRate: 44, actWinDelta: null, runWinDelta: 3, winRate: 55, sample: 100, pickLabel: 'Pick', sampleLabel: 'Offers' } })
   return p
@@ -150,7 +151,7 @@ export async function runRecommendationTests(): Promise<void> {
   complete(advice)
   await Promise.resolve(); await Promise.resolve()
   assert.equal(q.adviceCache.size, 0, 'late response cannot repopulate a reset run')
-  q.character = 'IRONCLAD'; q.deckSnapshotComplete = true; q.deckSnapshot = ['STRIKE']; q.deckHash = 'STRIKE:0'
+  q.character = 'IRONCLAD'; q.deckSnapshotComplete = true; q.recommendationContextFresh = true; q.deckSnapshot = ['STRIKE']; q.deckHash = 'STRIKE:0'
   const key0 = q.ensureAdvise('merchant', ['A'])
   q.deckHash = 'STRIKE:1'
   assert.notEqual(q.ensureAdvise('merchant', ['A']), key0, 'upgrade context invalidates advice')
@@ -296,4 +297,87 @@ export async function runSkipGuidanceTests() {
   assert.equal(duplicates.recommendation.guidanceReady,true)
   console.log('Skip guidance: settled production offer, missing/hidden/invalid/stale data, boundaries, zero and duplicates passed.')
   return {low,strong,mid,weakBoundary,belowBoundary,zero,partial,noContext,duplicates}
+}
+
+/** Exercise the actual ReaderHost → provider contract. A failed field can carry
+ * last-good data, while a successful partial read contains real but short lists.
+ * Neither is admissible evidence for current recommendations. */
+export async function runFreshReaderRecommendationTests() {
+  const c = client()
+  c.snap.metrics.cards = { A: {score:17}, B: {score:12}, C: {score:8} }
+  c.adviseForRun = async () => ({ A:{pair:neutral,coach:null,target:null}, B:{pair:neutral,coach:null,target:null}, C:{pair:neutral,coach:null,target:null} })
+  c.watchlist = async () => [{ id:'A', score:17 }]
+  const p = provider(c)
+  let layout: any
+  p.cb.emit = ({key,value}:any) => { if (key === 'sts2.layoutState') layout = value }
+  const owned = (ids = ['STRIKE','STRIKE'], relics: string[] | null = [], relicsReadable = true) => ({
+    deck: ids.map(id=>({id,upgradeLevel:0})), deckSize:ids.length, deckPartial:false,
+    draw:[], hand:[], play:[], discard:[], exhaust:[], relics,
+    availability:{counts:{},compositions:{},relics:relicsReadable}
+  })
+  const items = raw('cardReward',['A','B','C'])
+  items.items.push({...readSkipFixture().items[0]} as any)
+  const snapshot = {type:'snapshot', nGame:{characterId:'IRONCLAD',roomType:'combat'}, pile:owned(), items, enemies:null}
+  const tick = async (delta: any = {}) => {
+    p.onReaderMessage({...snapshot,...delta})
+    await Promise.resolve()
+    await Promise.resolve()
+    return layout
+  }
+  for(let i=0;i<6;i++) await tick()
+  assert.ok(layout.skipRecommendation?.guidanceReady,'baseline current complete offer must settle')
+  const goodContext = p.deckHash
+  assert.ok(layout.watchlist.items.length,'baseline watchlist available')
+  assert.ok(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage.includes('pairwise'))
+  assert.equal((await tick({readFailures:{pile:true}})).skipRecommendation,null,'held pile cannot support actionable Skip')
+  assert.equal(layout.watchlist.items.length,0,'held deck cannot support current watchlist')
+  assert.equal(layout.watchlist.pending,false,'held context does not show a new request')
+  assert.deepEqual(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'],'community rating stays available, contextual evidence withheld')
+  assert.equal(p.deckHash,goodContext,'hold last authoritative deck, not as fresh evidence')
+  for(let i=0;i<2;i++) assert.equal((await tick()).skipRecommendation,null,'recovery requires consecutive fresh polls')
+  assert.ok((await tick()).skipRecommendation?.guidanceReady,'same context cache reusable after fresh recovery')
+  const failures = [
+    {readFailures:{items:true}},
+    {readFailures:{nGame:true}},
+    {nGame:null},
+    {nGame:{characterId:null}},
+    {pile:null},
+    {pile:{...owned(['STRIKE']),deckSize:2,deckPartial:true}},
+    {pile:{...owned(['STRIKE']),deckSize:2,deckPartial:false}},
+    {pile:owned(['STRIKE',''])},
+    {pile:owned(['STRIKE','STRIKE'],null,false)},
+    {pile:owned(['STRIKE','STRIKE'],['PARTIAL_RELIC'],false)},
+    {pile:owned(['STRIKE','STRIKE'],[''],true)},
+    {items:{...items,rewardCardCount:4}},
+    {items:{...items,items:items.items.map((it:any,i:number)=>i===0?{...it,w:0}:it)}},
+    {items:null}
+  ]
+  for (const bad of failures) {
+    await tick(bad)
+    assert.ok(!layout.skipRecommendation,'invalid/held input must abstain: '+JSON.stringify(bad))
+    for(let i=0;i<2;i++) assert.equal((await tick()).skipRecommendation,null,'invalid poll resets offer debounce')
+    assert.ok((await tick()).skipRecommendation?.guidanceReady,'recover fresh matching evidence')
+  }
+  // An unrelated read fault must not suppress healthy recommendation inputs.
+  assert.ok((await tick({readFailures:{enemies:true}})).skipRecommendation?.guidanceReady)
+  // A changed deck and real relic inventory must settle their own cache key;
+  // an old response or held panel never grants a verdict for the replacement.
+  let finishAdvice: (value:any)=>void = () => {}
+  c.adviseForRun = () => new Promise(resolve => { finishAdvice = resolve })
+  const newPile = owned(['NEW_CARD','STRIKE'],['NEW_RELIC'])
+  for(let i=0;i<3;i++) assert.equal((await tick({pile:newPile})).skipRecommendation,null)
+  await tick({pile:newPile,readFailures:{pile:true}})
+  finishAdvice({A:{pair:neutral,coach:null,target:null},B:{pair:neutral,coach:null,target:null},C:{pair:neutral,coach:null,target:null}})
+  await Promise.resolve()
+  assert.equal((await tick({pile:newPile,readFailures:{pile:true}})).skipRecommendation,null,'late response while held cannot authorize guidance')
+  for(let i=0;i<3;i++) await tick({pile:newPile})
+  assert.ok((await tick({pile:newPile})).skipRecommendation?.guidanceReady,'new fresh context gets its own settled evidence')
+  assert.deepEqual(p.relicSnapshot,['NEW_RELIC'])
+  // Genuine empty relic inventory is complete; an empty owned deck is not a
+  // fallback to the previous run's cards.
+  await tick({pile:owned([],[])})
+  assert.deepEqual(p.deckSnapshot,[])
+  assert.equal(p.deckHash,'')
+  assert.equal(layout.skipRecommendation,null)
+  console.log('ReaderHost held/partial/missing snapshots cannot authorize current Skip or run-conditioned data; fresh recovery verified.')
 }
