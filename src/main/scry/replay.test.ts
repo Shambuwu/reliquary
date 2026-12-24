@@ -280,6 +280,70 @@ export function runCombatReplayTests(): void {
   }));
   assert.deepEqual(readCombatReplay(potionContext).events[0].choiceCombatCardIndexes, [17, 18]);
 
+  // v0.115 replay hookAction has nullable ulong owner, uint hookId and
+  // GameActionType enum. Native get() may expose scalar or nested CLR boxes.
+  // Simulate the Regent report at absolute event 11, including exact uint64
+  // owner, zero hook ID and a torn Nullable<T> that must retry at the same index.
+  const nullable = (value: unknown, hasValue = true) => new FakeObject({ hasValue, value }, {}, 'System.Nullable')
+  const boxEnum = (value: unknown) => new FakeObject({ value__: value }, {}, 'GameActionType')
+  const boxedHook = (hookId: unknown, gameActionType: unknown, playerId: unknown = 123) =>
+    new FakeObject({}, { eventType: 2, playerId, hookId, gameActionType }, 'CombatReplayEvent')
+  const hookEvents = new FakeList(Array.from({ length: 11 }, (_, i) => hookEvent(i, 1)))
+  const hookContext = contextWithReplay(makeReplay('regent-hook-11', hookEvents))
+  const hookPrefix = readCombatReplay(hookContext)
+  assert.equal(hookPrefix.deltaComplete, true, hookPrefix.diag ?? undefined)
+  assert.equal(hookPrefix.events.length, 11)
+  const hookAccumulator = new CombatReplayAccumulator()
+  assert.equal(hookAccumulator.apply(hookPrefix).state.complete, true)
+  hookEvents.append(boxedHook(nullable(0, false), nullable(boxEnum(2))))
+  hookEvents.append(resumeEvent(0))
+  const badHook = readCombatReplay(hookContext)
+  assert.equal(badHook.deltaComplete, false)
+  assert.equal(badHook.events.length, 0)
+  assert.equal(hookAccumulator.apply(badHook).state.complete, false)
+  hookEvents.replace(11, boxedHook(nullable(BigInt(0)), nullable(boxEnum(2)), nullable(BigInt(123))))
+  const hookRetry = readCombatReplay(hookContext)
+  assert.equal(hookRetry.deltaComplete, true, hookRetry.diag ?? undefined)
+  assert.match(badHook.diag ?? '', /event 11 .*type=2.*hookId/)
+  assert.equal(hookRetry.eventsFrom, 11)
+  assert.deepEqual(hookRetry.events.map(event => event.index), [11,12])
+  assert.equal(hookRetry.events[0].hookId, 0)
+  assert.equal(hookRetry.events[0].gameActionType, 2)
+  assert.equal(hookRetry.events[0].playerId, '123')
+  const recoveredHook = hookAccumulator.apply(hookRetry)
+  assert.equal(recoveredHook.state.complete, true)
+  assert.equal(recoveredHook.state.events.length, 13)
+  assert.equal(readCombatReplay(hookContext).events.length, 0)
+
+  // Keep owner IDs lossless. An absent nullable value with a stale value field,
+  // malformed or unknown enum, or numbers outside their CLR domains fail closed.
+  const wrappedOwner = '18446744073709551615'
+  const exactHook = readCombatReplay(contextWithReplay(makeReplay('hook-exact', new FakeList([
+    boxedHook(4294967295, boxEnum(4), nullable(BigInt(wrappedOwner))),
+    new FakeObject({}, {eventType: 3, actionId: nullable(BigInt(0))}, 'CombatReplayEvent'),
+    boxedHook(nullable(0), boxEnum(0), '0')
+  ]))))
+  assert.equal(exactHook.deltaComplete, true, exactHook.diag ?? undefined)
+  assert.equal(exactHook.events[0].playerId, wrappedOwner)
+  assert.equal(exactHook.events[0].hookId, 4294967295)
+  assert.equal(exactHook.events[1].actionId, 0)
+  assert.equal(exactHook.events[2].gameActionType, 0)
+  let badIndex=0
+  for (const [hook, kind, owner, field] of [
+    [-1, 2, 1, 'hookId'], [4294967296, 2, 1, 'hookId'],
+    [0, nullable(boxEnum(2), false), 1, 'gameActionType'], [0, 5, 1, 'gameActionType'],
+    [0, 2, nullable(1,false), 'playerId'], [0, 2, Number.MAX_SAFE_INTEGER+1, 'playerId'],
+    [0, 2, '18446744073709551616', 'playerId'], [0, 2, new FakeObject({ value: 1 }), 'playerId'],
+    [0, new FakeObject({hasValue:false,value:2,value__:2}), 1, 'gameActionType']
+  ] as const) {
+    const bad = readCombatReplay(contextWithReplay(makeReplay('bad-hook-'+badIndex++, new FakeList([
+      boxedHook(hook,kind,owner)
+    ]))))
+    assert.equal(bad.deltaComplete,false,bad.diag ?? undefined)
+    assert.equal(bad.events.length,0)
+    assert.match(bad.diag ?? '', new RegExp(field))
+  }
+
   // Unknown event kinds block the cursor. Replacing the unreadable entry later
   // must return it at the same index, rather than silently skipping it.
   const retryEvents = new FakeList([new FakeObject({}, { eventType: 99 }, 'CombatReplayEvent')]);

@@ -818,7 +818,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
 
   try {
     const eventType = event.EventType;
-    const playerId = eventType === 3 ? null : event.PlayerId;
+    const playerId = eventType === 3 ? null : safeReplay(() => event.PlayerId, null);
     switch (eventType) {
       case 1: { // CombatReplayEventType.GameAction
         const action = event.Action;
@@ -923,27 +923,32 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
       }
 
       case 2: { // CombatReplayEventType.HookAction
-        const hookId = event.HookId;
-        const gameActionType = event.GameActionType;
+        const hookId = safeReplay(() => event.HookId, null);
+        const gameActionType = safeReplay(() => event.GameActionType, null);
+        const missing = [
+          playerId === null ? "playerId" : null,
+          hookId === null ? "hookId" : null,
+          gameActionType === null ? "gameActionType" : null
+        ].filter((field): field is string => field !== null);
         return {
           ...base,
           kind: "hook-action",
           playerId,
           hookId,
           gameActionType,
-          complete: playerId !== null &&
-            Number.isInteger(hookId) &&
-            Number.isInteger(gameActionType)
+          complete: missing.length === 0,
+          diagnostic: missing.length ? "HookAction unreadable fields: " + missing.join(", ") : null
         };
       }
 
       case 3: { // CombatReplayEventType.ResumeAction
-        const actionId = event.ActionId;
+        const actionId = safeReplay(() => event.ActionId, null);
         return {
           ...base,
           kind: "resume-action",
           actionId,
-          complete: Number.isInteger(actionId)
+          complete: actionId !== null,
+          diagnostic: actionId === null ? "ResumeAction unreadable field: actionId" : null
         };
       }
 
