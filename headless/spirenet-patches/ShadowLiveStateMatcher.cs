@@ -21,6 +21,22 @@ namespace SpireHost.Search;
 /// </summary>
 internal static class ShadowLiveStateMatcher
 {
+    internal const string JugglingCounterKey = "juggling_attacks_played_this_turn";
+
+    internal static int? ReadJugglingCounter(PowerModel power)
+    {
+        if (power.GetType().FullName != "MegaCrit.Sts2.Core.Models.Powers.JugglingPower") return null;
+        try
+        {
+            var data = typeof(PowerModel).GetField("_internalData",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(power);
+            return data?.GetType().GetField("attacksPlayedThisTurn")?.GetValue(data) is int count && count >= 0
+                ? count : null;
+        }
+        catch (System.Reflection.TargetException) { return null; }
+        catch (MemberAccessException) { return null; }
+    }
+
     private static void CompareFoolArrowSlots(JsonNode? node, IReadOnlyList<ArrowSlot> actual, List<string> mismatches, ref int compared)
     {
         const string label = "player.arrow_slots";
@@ -264,6 +280,15 @@ internal static class ShadowLiveStateMatcher
             }
             CheckString(item, "id", actual[i].Id.Entry, label + "[" + i + "].id", mismatches, ref compared);
             CheckInt(item, "amount", actual[i].Amount, label + "[" + i + "].amount", mismatches, ref compared);
+            if (actual[i].Id.Entry == "JUGGLING_POWER" || item.ContainsKey(JugglingCounterKey))
+            {
+                const string key = JugglingCounterKey;
+                string path = label + "[" + i + "]." + key;
+                if (ReadJugglingCounter(actual[i]) is not int attacks)
+                    mismatches.Add(path + " unavailable in host");
+                else
+                    CheckInt(item, key, attacks, path, mismatches, ref compared);
+            }
             // The lifecycle flag is optional in Scry. Compare it only when observed.
             bool? expectedTick = ReadBool(item, "skip_next_duration_tick");
             if (expectedTick.HasValue)

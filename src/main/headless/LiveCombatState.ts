@@ -4,6 +4,13 @@ import { isFoolCharacter, observedFoolArrowSlots, type FoolArrowSlot } from '../
 import type { RawCard, RawCombatPower, RawEnemiesState } from '../scry/readers'
 import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
+type HeadlessPower = {
+  id: string
+  amount: number
+  skip_next_duration_tick: boolean | null
+  juggling_attacks_played_this_turn?: number
+}
+
 export interface HeadlessLiveState {
   round_number: number
   current_side: number
@@ -15,11 +22,11 @@ export interface HeadlessLiveState {
     orb_queue?: DefectOrbQueue
     /** Ordered independently observed Fool arrow slots, not Impaled counters or melody state. */
     arrow_slots?: FoolArrowSlot[]
-    osty?: { observed: false } | { present: false } | { present: true; current_hp: number; max_hp: number; block: number; powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }> }
+    osty?: { observed: false } | { present: false } | { present: true; current_hp: number; max_hp: number; block: number; powers: HeadlessPower[] }
     current_hp: number
     max_hp: number
     block: number
-    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }>
+    powers: HeadlessPower[]
   }
   enemies: Array<{
     model_id: string
@@ -27,7 +34,7 @@ export interface HeadlessLiveState {
     current_hp: number
     max_hp: number
     block: number
-    powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }>
+    powers: HeadlessPower[]
   }>
   piles: {
     hand: HeadlessCard[]
@@ -89,9 +96,15 @@ function completePowers(powers: RawCombatPower[] | null, complete: boolean, labe
     if (!power.id || !Number.isFinite(power.amount)) {
       return { ok: false as const, reason: label + ' power ' + i + ' has an invalid identity or amount' }
     }
+    const attacks = power.jugglingAttacksPlayedThisTurn
+    if (power.id === 'JUGGLING_POWER' &&
+        (typeof attacks !== 'number' || !Number.isInteger(attacks) || attacks < 0 || attacks > 0x7fffffff)) {
+      return { ok: false as const, reason: label + ' Juggling attack count is unobserved or invalid' }
+    }
     normalized.push({
       id: power.id,
       amount: power.amount,
+      ...(power.id === 'JUGGLING_POWER' && typeof attacks === 'number' ? { juggling_attacks_played_this_turn: attacks } : {}),
       skip_next_duration_tick: power.skipNextDurationTick
     })
   }

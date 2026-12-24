@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.110 — Juggling attack-counter verification (test candidate)
+
+- The pinned v0.115 Juggling power tracks attacks separately from its stack amount. Compare the observed integer on each exact power instance and include the actual host value in the decision snapshot. Identical visible stacks are no longer sufficient to verify a state where the next attack may create a clone.
+- Preserve real zero; reject unreadable, malformed or changing native observations and missing/different host values. Older installed hosts cannot silently ignore the expectation. This does not independently prove transient `cardToClone` or nested-action state.
+- Source-backed reader, live projection, decision proof and compiled matcher/snapshot fixture coverage. Actual native game capture remains unverified. **Repair SpireNet** after installing this host-patch build.
+
 ## 0.10.109 — Combat Advisor revision identity (test candidate)
 
 - The main-process revision guard used to serialize and hash the full accumulated replay on each poll and async result check. Cache the exact immutable prefix digest and extend its hash state only for a proven append; reset/replacement or collected predecessor still hashes the entire payload. Weak references avoid retaining discarded replay history.

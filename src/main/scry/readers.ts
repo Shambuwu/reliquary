@@ -641,6 +641,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
 export interface RawCombatPower {
   id: string
   amount: number
+  jugglingAttacksPlayedThisTurn?: number | null
   /** Public PowerModel lifecycle getter, nullable when this field cannot be read. */
   skipNextDurationTick: boolean | null
 }
@@ -1314,6 +1315,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
           powers.push({
             id,
             amount,
+            ...(id === 'JUGGLING_POWER' ? { jugglingAttacksPlayedThisTurn: power.JugglingAttacksPlayedThisTurn } : {}),
             // Lifecycle remains optional; the wrapper reads the PowerModel backing field.
             skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
           })

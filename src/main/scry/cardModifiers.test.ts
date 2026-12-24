@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { CardModel, NCombatRoom, NRun } from './models'
+import { CardModel, CombatPowerModel, NCombatRoom, NRun } from './models'
 import { readPileState, toCardData } from './readers'
 import { buildHeadlessLiveState } from '../headless/LiveCombatState'
 import type { GodotContext } from './godot'
@@ -299,6 +299,31 @@ export function runRegentCardStateTests() {
 // Native get() -> real inventory reader -> real headless JSON; fields from
 // Flaaax/STS2-source @ 838dbced3bf16b02201c549e485af8ba032b5f57.
 export function runIroncladRelicStateTests() {
+  for (const count of [0, 2, 4, -1, 1.5, '2', null]) {
+    const power = new CombatPowerModel(new NativeObject({
+      _amount: 1, _internalData: new NativeObject({ attacksPlayedThisTurn: count })
+    }))
+    assert.equal(power.JugglingAttacksPlayedThisTurn, count === 0 || count === 2 || count === 4 ? count : null)
+  }
+  assert.equal(new CombatPowerModel(new NativeObject({ _amount: 1 })).JugglingAttacksPlayedThisTurn, null)
+  class ChangingCounter extends NativeObject {
+    private count = 0
+    override get(key: string): unknown {
+      return key === 'attacksPlayedThisTurn' ? this.count++ : super.get(key)
+    }
+  }
+  const changing = new CombatPowerModel(new NativeObject({ _internalData: new ChangingCounter({}) }))
+  assert.equal(changing.JugglingAttacksPlayedThisTurn, null, 'counter changes during the read')
+  class ReplacedData extends NativeObject {
+    private read = 0
+    override get(key: string): unknown {
+      return key === '_internalData'
+        ? new NativeObject({ attacksPlayedThisTurn: 0 }, 'JugglingData', 'address-' + this.read++)
+        : super.get(key)
+    }
+  }
+  assert.equal(new CombatPowerModel(new ReplacedData({})).JugglingAttacksPlayedThisTurn, null,
+    'internalData replacement is rejected even when the count stayed zero')
   const cases = [
     {id:'DEMON_TONGUE',field:'_triggeredThisTurn',key:'demon_tongue_triggered_this_turn'},
     {id:'RUINED_HELMET',field:'_usedThisCombat',key:'ruined_helmet_used_this_combat'},

@@ -399,6 +399,23 @@ export class CombatPowerModel extends AbstractModel {
   get SkipNextDurationTick(): boolean {
     return this.boolean('_skipNextDurationTick') as boolean
   }
+  get JugglingAttacksPlayedThisTurn(): number | null {
+    try {
+      const data = this.object('_internalData', true)
+      if (!data) return null
+      const first = new ScryObject(data)
+      const address = first.baseAddress
+      if (!address) return null
+      const count = first.number('attacksPlayedThisTurn', true)
+      const reread = this.object('_internalData', true)
+      if (!reread) return null
+      const second = new ScryObject(reread)
+      if (second.baseAddress !== address || second.number('attacksPlayedThisTurn', true) !== count) return null
+      const finalData = this.object('_internalData', true)
+      return finalData && new ScryObject(finalData).baseAddress === address &&
+        typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= 0x7fffffff ? count : null
+    } catch { return null }
+  }
 }
 
 // Native reader is a self-contained, separately unpacked bundle. Keep runtime

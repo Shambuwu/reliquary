@@ -12,8 +12,9 @@ export async function checkHostOsty() {
   const compare = matcher.slice(matcher.indexOf('    private static void CompareOsty('), matcher.indexOf('    private static void CompareCards('))
   const helpers = matcher.slice(matcher.indexOf('    private static int? ReadInt('), matcher.indexOf('    // Compare the exact SovereignBlade')) +
     matcher.slice(matcher.indexOf('    private static string? ReadString('), matcher.lastIndexOf('}'))
-  const serialize = snapshot.slice(snapshot.indexOf('    private static JsonObject OstyState('), snapshot.indexOf('    private static JsonObject CaptureOrbQueue('))
-  assert.ok(compare && helpers && serialize)
+  const counter = matcher.slice(matcher.indexOf('    internal const string JugglingCounterKey'), matcher.indexOf('    private static void CompareFoolArrowSlots('))
+  const serialize = snapshot.slice(snapshot.indexOf('    private static JsonObject WithJugglingCounter('), snapshot.indexOf('    private static JsonObject CaptureOrbQueue('))
+  assert.ok(compare.includes('ComparePowers(') && helpers && counter.includes('ReadJugglingCounter(') && serialize.includes('OstyState('))
   const sdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' })
   if (sdk.error || sdk.status !== 0) {
     if (process.platform === 'win32') throw Error('dotnet SDK required for host Osty verification')
@@ -30,11 +31,23 @@ using System.Text.Json.Nodes;
 class Player { public Creature? Osty; }
 class Creature { public Player? PetOwner; public int CurrentHp, MaxHp, Block; public List<PowerModel> Powers = new(); }
 class ModelId { public string Entry = "DIE_FOR_YOU_POWER"; }
-class PowerModel { public ModelId Id = new(); public int Amount; public bool SkipNextDurationTick; public string TypeForCurrentAmount = "Buff"; }
+class PowerModel {
+ public ModelId Id = new(); public int Amount; public bool SkipNextDurationTick; public string TypeForCurrentAmount = "Buff";
+ private readonly object? _internalData;
+ public PowerModel(object? data = null) { _internalData = data; }
+}
+namespace MegaCrit.Sts2.Core.Models.Powers {
+ sealed class JugglingPower : global::PowerModel {
+   private sealed class Data { public int attacksPlayedThisTurn; }
+   public JugglingPower(int count) : this(new Data { attacksPlayedThisTurn = count }) {}
+   public JugglingPower(object? data) : base(data) { Id.Entry = "JUGGLING_POWER"; Amount = 1; }
+ }
+}
 class Program {
 ${compare}
 ${helpers}
-${serialize}
+${counter}
+${serialize.replaceAll('ShadowLiveStateMatcher.', 'Program.')}
  static void Must(bool value,string label) { if (!value) throw new Exception(label); }
  static bool Matches(JsonNode? node, Player player) {
    var errors = new List<string>(); int compared = 0;
@@ -71,6 +84,32 @@ ${serialize}
    bad = alive.DeepClone().AsObject(); bad["powers"]![0]!["skip_next_duration_tick"]=true;
    Must(!Matches(bad,player),"mismatched lifecycle");
    bad=alive.DeepClone().AsObject(); bad.Remove("powers"); Must(!Matches(bad,player),"missing power list");
+   var ordinary = pet.Powers[0];
+   pet.Powers[0] = new MegaCrit.Sts2.Core.Models.Powers.JugglingPower(0);
+   var zero = OstyState(pet);
+   Must(zero["powers"]![0]![JugglingCounterKey]!.GetValue<int>() == 0 && Matches(zero,player),"exact zero");
+   pet.Powers[0] = new MegaCrit.Sts2.Core.Models.Powers.JugglingPower(2);
+   var two = OstyState(pet);
+   Must(Matches(two,player),"exact two");
+   pet.Powers[0] = new MegaCrit.Sts2.Core.Models.Powers.JugglingPower(3);
+   var three = OstyState(pet);
+   Must(three.ToJsonString() != two.ToJsonString() && !Matches(two,player),"counter alone changes serialized decision state");
+   bad = three.DeepClone().AsObject();
+   var power = bad["powers"]![0]!.AsObject();
+   power.Remove(JugglingCounterKey); Must(!Matches(bad,player),"missing expected counter");
+   power[JugglingCounterKey] = "3"; Must(!Matches(bad,player),"malformed expected counter");
+   power[JugglingCounterKey] = 3;
+   power["id"] = "OTHER_POWER"; Must(!Matches(bad,player),"wrong expected id");
+   foreach (var broken in new global::PowerModel[] {
+     new MegaCrit.Sts2.Core.Models.Powers.JugglingPower(null),
+     new MegaCrit.Sts2.Core.Models.Powers.JugglingPower(new { attacksPlayedThisTurn = "3" }),
+     new PowerModel { Id = new ModelId { Entry = "JUGGLING_POWER" }, Amount = 1 }
+   }) {
+     pet.Powers[0] = broken;
+     Must(OstyState(pet)["powers"]![0]![JugglingCounterKey] == null && !Matches(three,player),
+       "unavailable backing field or wrong runtime type");
+   }
+   pet.Powers[0] = ordinary;
    pet.PetOwner = new Player(); Must(!Matches(alive,player),"wrong owner");
    player.Osty = null; Must(!Matches(alive,player),"missing pet");
    Console.WriteLine("Compiled production local Osty matcher and snapshot checks passed.");

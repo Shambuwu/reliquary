@@ -9,6 +9,29 @@ function state(): HeadlessLiveState {
 const card = (values: Partial<HeadlessCard> = {}): HeadlessCard => ({id:'SOVEREIGN_BLADE',upgrade_level:0,enchantment:null,enchantment_amount:0,enchantment_status:0,affliction:null,affliction_amount:0,costs_x:false,current_cost:0,default_cost:0,...values})
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 export function runClassStateProofTests() {
+  const juggling = {id:'JUGGLING_POWER',amount:1,skip_next_duration_tick:false,juggling_attacks_played_this_turn:0}
+  const otherPower = {id:'OTHER_POWER',amount:1,skip_next_duration_tick:false}
+  for (const owner of ['player', 'enemy', 'osty'] as const) {
+    const live = state()
+    if (owner === 'player') live.player.powers = [otherPower, juggling]
+    if (owner === 'enemy') live.enemies = [{
+      model_id:'ENEMY',next_move_id:'ATTACK',current_hp:3,max_hp:3,block:0,powers:[otherPower,juggling]
+    }]
+    if (owner === 'osty') live.player.osty = {
+      present:true,current_hp:3,max_hp:3,block:0,powers:[otherPower,juggling]
+    }
+    const host = copy(live)
+    const powers = owner === 'player' ? host.player.powers : owner === 'enemy' ? host.enemies[0]!.powers
+      : (host.player.osty as {powers: typeof host.player.powers}).powers
+    assert.equal(classStateProofFailure(live,host),null, owner + ' real zero')
+    delete powers[1]!.juggling_attacks_played_this_turn
+    assert.match(classStateProofFailure(live,host)!, /Repair SpireNet.*Juggling/)
+    powers[1]!.juggling_attacks_played_this_turn = 2
+    assert.match(classStateProofFailure(live,host)!, /Juggling attack count differs/)
+    powers[1]!.juggling_attacks_played_this_turn = 0
+    powers.reverse()
+    assert.match(classStateProofFailure(live,host)!, /Juggling identity differs/)
+  }
   const expected = state()
   assert.equal(classStateProofFailure(expected, {}), null, 'no independent class observations: prior behavior')
   expected.player.arrow_slots = []

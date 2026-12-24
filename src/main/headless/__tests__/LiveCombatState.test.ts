@@ -87,6 +87,20 @@ export function snapshot(): RawSnapshot {
 }
 
 export function runHeadlessStateTests(): void {
+  for (const count of [0, 2, 4, null, undefined, -1, 1.5]) {
+    const raw = snapshot()
+    raw.enemies!.player!.powers = [{
+      id: 'JUGGLING_POWER', amount: 1, skipNextDurationTick: false,
+      jugglingAttacksPlayedThisTurn: count
+    }]
+    const live = buildHeadlessLiveState(raw)
+    if (count === 0 || count === 2 || count === 4) {
+      assert(live.ok && live.state.player.powers[0]?.juggling_attacks_played_this_turn === count,
+        'Juggling must preserve the exact attack count independently of Amount.')
+    } else {
+      assert(!live.ok, 'Juggling with an unproven attack count must reject verification.')
+    }
+  }
   const full = buildHeadlessLiveState(snapshot())
   assert(full.ok, 'Complete Scry combat snapshot should be accepted.')
   assert(full.state.player.energy === 3, 'Player energy must be preserved.')

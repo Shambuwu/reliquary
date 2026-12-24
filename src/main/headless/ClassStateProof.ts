@@ -11,12 +11,41 @@ const arr = (value: unknown): unknown[] | null => Array.isArray(value) ? value :
 const missing = (name: string) => 'Repair SpireNet to verify ' + name + ' (host decision snapshot omitted the observation).'
 const mismatch = (name: string) => name + ' differs from the host decision snapshot. Policy output was not requested.'
 
+function jugglingProof(
+  expected: HeadlessLiveState['player']['powers'], actual: unknown, owner: string
+): string | null {
+  const powers = arr(actual)
+  for (const [i, want] of expected.entries()) {
+    if (want.juggling_attacks_played_this_turn === undefined) continue
+    const got = obj(powers?.[i])
+    const label = owner + ' power ' + i + ' Juggling'
+    if (!got || got.id === undefined || got.amount === undefined) return missing(label + ' identity')
+    if (got.id !== want.id || got.amount !== want.amount) return mismatch(label + ' identity')
+    if (got.juggling_attacks_played_this_turn == null) return missing(label + ' attack count')
+    if (got.juggling_attacks_played_this_turn !== want.juggling_attacks_played_this_turn) {
+      return mismatch(label + ' attack count')
+    }
+  }
+  return null
+}
+
 /** An older host can report a match after ignoring newly introduced expected
  * fields. Corroborate only the actual independent observations in the root
  * decision; never make unknown/purely replay-inferred state a requirement. */
 export function classStateProofFailure(expected: HeadlessLiveState, actual: unknown): string | null {
   const state = obj(actual)
   const player = obj(state?.player)
+  const playerJuggling = jugglingProof(expected.player.powers, player?.powers, 'Player')
+  if (playerJuggling) return playerJuggling
+  const enemies = arr(state?.enemies)
+  for (const [i, enemy] of expected.enemies.entries()) {
+    if (!enemy.powers.some(power => power.juggling_attacks_played_this_turn !== undefined)) continue
+    const other = obj(enemies?.[i])
+    if (other?.model_id === undefined) return missing('enemy ' + i + ' identity for Juggling')
+    if (other.model_id !== enemy.model_id) return mismatch('Enemy ' + i + ' identity for Juggling')
+    const problem = jugglingProof(enemy.powers, other.powers, 'Enemy ' + i)
+    if (problem) return problem
+  }
   const slots = expected.player.arrow_slots
   if (slots !== undefined && !sameFoolArrowSlots(slots, player?.arrow_slots)) {
     return player?.arrow_slots === undefined ? missing('the observed Fool arrow slots') : mismatch('Fool arrow slots')
@@ -36,6 +65,8 @@ export function classStateProofFailure(expected: HeadlessLiveState, actual: unkn
         if (pet[key] !== osty[key]) return mismatch('Local Osty ' + key)
       }
       const powers = arr(pet.powers)
+      const ostyJuggling = jugglingProof(osty.powers, powers, 'Local Osty')
+      if (ostyJuggling) return ostyJuggling
       if (!powers) return missing('local Osty powers')
       if (powers.length !== osty.powers.length) return mismatch('Local Osty powers')
       for (let i = 0; i < osty.powers.length; i++) {

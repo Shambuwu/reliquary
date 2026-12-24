@@ -99,13 +99,13 @@ internal static class ShadowDecisionSnapshot
             JsonArray powers = new JsonArray();
             foreach (PowerModel power in enemy.Powers)
             {
-                powers.Add(new JsonObject
+                powers.Add(WithJugglingCounter(power, new JsonObject
                 {
                     ["id"] = power.Id.Entry,
                     ["amount"] = power.Amount,
                     ["type"] = power.TypeForCurrentAmount.ToString(),
                     ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
-                });
+                }));
             }
 
             enemies.Add(new JsonObject
@@ -126,13 +126,13 @@ internal static class ShadowDecisionSnapshot
             JsonArray powers = new JsonArray();
             foreach (PowerModel power in ally.Powers)
             {
-                powers.Add(new JsonObject
+                powers.Add(WithJugglingCounter(power, new JsonObject
                 {
                     ["id"] = power.Id.Entry,
                     ["amount"] = power.Amount,
                     ["type"] = power.TypeForCurrentAmount.ToString(),
                     ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
-                });
+                }));
             }
             allies.Add(new JsonObject
             {
@@ -155,13 +155,13 @@ internal static class ShadowDecisionSnapshot
         JsonArray playerPowers = new JsonArray();
         foreach (PowerModel power in player.Creature.Powers)
         {
-            playerPowers.Add(new JsonObject
+            playerPowers.Add(WithJugglingCounter(power, new JsonObject
             {
                 ["id"] = power.Id.Entry,
                 ["amount"] = power.Amount,
                 ["type"] = power.TypeForCurrentAmount.ToString(),
                 ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
-            });
+            }));
         }
         JsonArray potions = new JsonArray();
         foreach (PotionModel? potion in player.PotionSlots)
@@ -242,19 +242,26 @@ internal static class ShadowDecisionSnapshot
         return relics;
     }
 
+    private static JsonObject WithJugglingCounter(PowerModel power, JsonObject snapshot)
+    {
+        if (ShadowLiveStateMatcher.ReadJugglingCounter(power) is int count)
+            snapshot[ShadowLiveStateMatcher.JugglingCounterKey] = count;
+        return snapshot;
+    }
+
     private static JsonObject OstyState(Creature? osty)
     {
         if (osty == null) return new JsonObject { ["present"] = false };
         JsonArray powers = new JsonArray();
         foreach (PowerModel power in osty.Powers)
         {
-            powers.Add(new JsonObject
+            powers.Add(WithJugglingCounter(power, new JsonObject
             {
                 ["id"] = power.Id.Entry,
                 ["amount"] = power.Amount,
                 ["type"] = power.TypeForCurrentAmount.ToString(),
                 ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
-            });
+            }));
         }
         return new JsonObject
         {

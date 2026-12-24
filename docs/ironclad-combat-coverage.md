@@ -31,6 +31,26 @@ CI. The local Linux check can skip compilation if no .NET SDK is installed.
 No actual live game session or native game assembly has validated these fields.
 After installing a host-patch build, **Repair SpireNet** before live retest.
 
+## Juggling attack-counter verification (0.10.110)
+
+[Exact v0.115 source](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/Powers/JugglingPower.cs):
+`PowerModel._internalData` contains `JugglingPower.Data.attacksPlayedThisTurn`
+(an integer). It initializes from the owner's actual attack history when applied,
+increments for the owner's attacks, and resets at the end of a side turn in
+which the owner participated. The third attack sets a transient `cardToClone`.
+Visible power Amount alone cannot distinguish counts 2 and 3.
+
+Native observations require a stable data address and repeated valid integer,
+including zero. Missing/partial/malformed/torn reads fail closed because native
+unavailability has not been distinguished reliably from incomplete access.
+The C# matcher and decision snapshot use the same exact backing field; the
+main-process proof also checks the ordered power identity and actual count, and
+asks for Repair if an older installed host omits the observation. Fixtures cover
+zero, unequal counts, old host, wrong power identity and changing native data.
+The compiled host fixture is required on Windows CI; local Linux without a .NET
+SDK skips it. This is a counter parity test, not proof of the transient clone
+reference, a live game capture or all Ironclad interactions.
+
 ## Further source-grounded regression backlog
 
 The following scenarios and fields are not claims of currently failing engine
@@ -40,7 +60,7 @@ Paths are relative to the same pinned game source.
 | Mechanic | Cards, powers or relics | Required test/remaining observation |
 | --- | --- | --- |
 | Mutable card damage | `Cards/Rampage.cs`, `Cards/Thrash.cs` | Exact `_extraDamageFromPlays`/`_extraDamage` decimals, including downgrade reapplication and independently changing duplicate cards. Thrash can inherit hook-adjusted fractional damage; never round native decimal wrappers. |
-| Power-local history/counters | `Powers/JugglingPower.cs`, `Powers/DarkEmbracePower.cs`, `Powers/RupturePower.cs`, `Powers/HellraiserPower.cs` | Third-attack clone, end-turn ethereal draws, HP-loss aggregation within card plays, nested Strike autoplay cap. `_internalData` is separate from visible Amount; exact native contracts unverified. |
+| Power-local history/counters | `Powers/JugglingPower.cs`, `Powers/DarkEmbracePower.cs`, `Powers/RupturePower.cs`, `Powers/HellraiserPower.cs` | Juggling verifies the observed `_internalData.attacksPlayedThisTurn` counter at the decision boundary. Unreadable or changing data blocks verification because a live capture has not established a reliable unavailable classification. This check does not cover the transient `cardToClone` reference. The other counters still need independent observation. |
 | Power-local self damage | `Powers/CrimsonMantlePower.cs`, `Powers/InfernoPower.cs` | Stacked SelfDamage dynamic variable differs from visible power Amount; require proven `_dynamicVars._vars` dictionary/decimal shape and fresh per-power state, not inferred counter. |
 | Exact choices | Brand, Burning Pact, True Grit+, Armaments, Headbutt | Hand exhaust/upgrade and discard-pile duplicate selection; selected instance and original candidate list, ordered move to draw top; no inferred ordinal. |
 | Cost and exhaust hooks | Corruption, Unrelenting/FreeAttackPower, Stomp, Midnight, Expect a Fight | Distinguish global free-cost hooks from local cost modifiers, lifetime/expiry, exhaust and conditional release. Zero cost and X are distinct. |
