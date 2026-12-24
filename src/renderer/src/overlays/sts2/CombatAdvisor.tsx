@@ -432,29 +432,38 @@ export function RecommendedSequence({
   })
   const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
+  const projectedDefeat = (line: Recommendation): boolean => line.preview?.note === 'Projected defeat'
   const coverage = (line: Recommendation, fallback?: string): string => {
     const reason = line.preview?.note ?? fallback ?? 'Opening only · continuation not evaluated'
-    const label = reason === 'End turn' ? 'End turn planned · outcome not simulated' : reason
+    const label = reason === 'End turn' ? 'End turn planned · outcome not simulated'
+      : reason === 'Projected defeat' ? 'Projected defeat · do not follow this line' : reason
     return label + (line.sequence.length > 3 ? ' · showing 3 of ' + line.sequence.length + ' steps' : '')
   }
 
-  const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
+  const strip = (steps: SequenceStepView[], row: number, defeat: boolean): JSX.Element => (
     <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
-      aria-label={row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
+      aria-label={defeat ? 'Projected defeat, avoid this line' : row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
       {steps.map(({ key, name, upgrade, art, tag, action, target, selection, stars }, index) => (
-        <SequenceTile key={key} type="button" $active={index === 0} $compact={row > 0}
-          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}`}
+        <SequenceTile key={key} type="button" $active={index === 0 && !defeat} $compact={row > 0} $defeat={defeat}
+          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}${defeat ? ', projected defeat, avoid this line' : ''}`}
           onMouseEnter={event => showPreview(key, event.currentTarget)} onMouseLeave={() => setPreview(null)}
           onFocus={event => showPreview(key, event.currentTarget)} onBlur={() => setPreview(null)}
           onClick={event => showPreview(key, event.currentTarget)}>
           <Thumb $art={art}>
             {!art && <span>{action.kind === 'end-turn' ? '✓' : '◆'}</span>}
-            <SequenceNumber>{index === 0 ? row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
+            <SequenceNumber>{index === 0 ? defeat ? 'AVOID' : row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
           </Thumb>
           <StepText>
             <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
               {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
             {target || selection ? <small>{target ?? selection}</small> : null}
+            {action.kind === 'use-potion' && action.potionId === 'FOUL_POTION' ? (
+              <PotionRisk $danger={!!action.potionDefeat || !action.potionHp || action.potionHp.after < action.potionHp.before}>
+                {action.potionDefeat ? 'Projected defeat' : action.potionHp
+                  ? 'HP ' + action.potionHp.before + ' → ' + action.potionHp.after
+                  : 'Can harm you · HP outcome unknown'}
+              </PotionRisk>
+            ) : null}
             {row === 0 && action.energyBefore != null && action.energyAfter != null ? (
               <Energy $gain={action.energyAfter > action.energyBefore}>
                 {action.energyBefore} → {action.energyAfter} E
@@ -469,13 +478,13 @@ export function RecommendedSequence({
     </SequenceStrip>
   )
   return (
-    <RecommendedPanel aria-label="SpireNet recommended action sequence">
+    <RecommendedPanel aria-label={projectedDefeat(recommendation) ? 'SpireNet policy preview, projected defeat' : 'SpireNet recommended action sequence'}>
       <RecommendedHeader>
-        <span>{promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
-        <RecommendedConfidence>{coverage(recommendation, note)}</RecommendedConfidence>
+        <span>{projectedDefeat(recommendation) ? 'AVOID THIS LINE' : promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
+        <RecommendedConfidence $defeat={projectedDefeat(recommendation)}>{coverage(recommendation, note)}</RecommendedConfidence>
       </RecommendedHeader>
       <PreviewCoverage>Policy previews · outcomes not compared</PreviewCoverage>
-      {strip(lines[0]!, 0)}
+      {strip(lines[0]!, 0, projectedDefeat(recommendation))}
       {active && preview ? createPortal(
         <SequencePreview role="tooltip" style={{ top: preview.top, right: preview.right }}>
           {active.art ? <SequencePreviewArt $art={active.art}/> : null}
@@ -501,7 +510,7 @@ export function RecommendedSequence({
       ) : null}
       {alternatives.length > 0 && <>
         <OtherLines>Other plays</OtherLines>
-        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1)}<PreviewCoverage>{coverage(alternatives[index]!)}</PreviewCoverage></div>)}
+        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1, projectedDefeat(alternatives[index]!))}<PreviewCoverage>{coverage(alternatives[index]!)}</PreviewCoverage></div>)}
       </>}
     </RecommendedPanel>
   )
@@ -831,8 +840,8 @@ const RecommendedHeader = styled.div`
   color: #e9c987; font-size: 10px; font-weight: 800; letter-spacing: 0.8px;
   > span:first-child { white-space: nowrap; }
 `
-const RecommendedConfidence = styled.span`
-  color: #addcc7; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
+const RecommendedConfidence = styled.span<{ $defeat: boolean }>`
+  color: ${p => p.$defeat ? '#ffaaa1' : '#addcc7'}; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
 `
 // Translate a tile by exactly one column plus the gap. The strip stays
 // stationary, clipping the incoming third card without a scrollable track.
@@ -862,13 +871,13 @@ const SequenceStrip = styled.div<{ $from?: number }>`
     }
   }
 `
-const SequenceTile = styled.button<{ $active: boolean; $compact: boolean }>`
+const SequenceTile = styled.button<{ $active: boolean; $compact: boolean; $defeat: boolean }>`
   display: flex; flex-direction: column; text-align: left;
   min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; cursor: help;
   font: inherit; color: #fff1d2;
   --art-height: ${p => p.$compact ? '32px' : '76px'};
   --name-size: ${p => p.$compact ? '9px' : '11px'};
-  border: 1px solid ${p => p.$active ? p.$compact ? '#917c61' : '#f5cb7f' : '#ffffff29'};
+  border: 1px solid ${p => p.$defeat ? '#d0645b' : p.$active ? p.$compact ? '#917c61' : '#f5cb7f' : '#ffffff29'};
   background: ${p => p.$active && !p.$compact ? '#443126' : '#292338'};
   &:hover, &:focus-visible { border-color: #e8c992; }
 `
@@ -885,6 +894,9 @@ const StepText = styled.span`
   display: flex; flex-direction: column; gap: 3px; padding: 5px;
   font-size: var(--name-size); line-height: 1.2; overflow-wrap: anywhere;
   small { font-size: 9px; color: #ecdabe; }
+`
+const PotionRisk = styled.small<{ $danger: boolean }>`
+  && { color: ${p => p.$danger ? '#ffaaa1' : '#ecdabe'}; font-weight: 700; }
 `
 const Energy = styled.span<{ $gain: boolean }>`
   color: ${p => p.$gain ? '#a0ebca' : '#ebc985'};

@@ -664,6 +664,9 @@ export interface Sts2CombatAdvisorStep {
   energyBefore?: number | null
   /** Engine-reported available energy at the next decision after this action. */
   energyAfter?: number | null
+  /** Foul Potion HP observed around the verified engine branch. */
+  potionHp?: { before: number; after: number }
+  potionDefeat?: boolean
   /** Engine-reported star balance immediately before this action. */
   starsBefore?: number | null
   /** Engine-reported star balance at a verified same-turn next decision. Never inferred from card text. */

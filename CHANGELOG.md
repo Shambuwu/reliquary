@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.112 — Foul Potion HP and projected defeat warnings (test candidate)
+
+- Foul Potion can damage the player despite its AllEnemies target. Use actual verified branch HP before/after rather than estimating damage from the potion description. Preserve the observed HP even if the following policy inference fails; an unavailable/unverified outcome says it can harm the player and is unknown.
+- A verified wiped branch receives an explicit projected-defeat warning and an AVOID tile/line rather than a NOW instruction. This labels the policy preview; it does not invent a safer alternative or claim that all outcomes were compared.
+- Production planner/renderer fixture tests cover survived HP loss, victory, defeat, unknown/unverified results, and failed continuation. No new host patch or live game completion claim; no additional SpireNet repair if the 0.10.111 host was already repaired.
+
 ## 0.10.111 — Genetic Algorithm mutable block parity (test candidate)
 
 - Compare the separate source-defined integer current and accumulated Block fields of each Genetic Algorithm combat instance, preserving valid zero accumulated Block. Include the actual engine fields in its decision snapshot; an older installed host must not silently ignore the expectation. Duplicate cards are compared in pile order.

@@ -89,6 +89,48 @@ async function starFixture(values, {terminal=false,staleAt=0,unverifiedAt=0,newT
   return result
 }
 const starPlan=await starFixture([0,3,1,1])
+const foul = {...action(0),verb:'UsePotion',potion_id:'FOUL_POTION',fingerprint:'slot-0-foul-no-target'}
+async function foulFixture(status, {matched=true, ok=true, hp=8, rootHp=20, inferFails=false}={}) {
+  const root = frame(0)
+  root.decision_snapshot.actions = [foul]
+  root.decision_snapshot.state.player.current_hp = rootHp
+  let result
+  await planTurn({},root,foul,() => ({kind:'use-potion',label:'Foul Potion',verb:'UsePotion',potionId:'FOUL_POTION'}),
+    async request => {
+      assert.equal(request.branch_action_fingerprints[0], foul.fingerprint)
+      const next = frame(1)
+      next.live_state_match = matched
+      next.ok = ok
+      next.status = status
+      next.hp_after = hp
+      next.decision_snapshot.state.player.current_hp = hp
+      next.decision_snapshot.actions = [action(1,!inferFails)]
+      if (status !== 'decision') delete next.decision_snapshot
+      return next
+    },async()=>{throw Error(inferFails ? 'fixture inference unavailable' : 'unexpected policy call')},()=>true,
+    (sequence,note,complete)=>{result=withTurnPreview(base,sequence,note,complete)})
+  return result
+}
+const damaged = await foulFixture('decision')
+const renderFoul = recommendation => render({recommendation,alternatives:[]})
+assert.match(renderFoul(damaged), /HP 20 → 8/)
+const defeated = await foulFixture('wiped',{hp:0,rootHp:10})
+const defeatedHtml = renderFoul(defeated)
+assert.match(defeatedHtml, /Projected defeat · do not follow this line/)
+assert.match(defeatedHtml, /AVOID THIS LINE/)
+assert.doesNotMatch(defeatedHtml, />NOW</, 'a verified losing line is not a NOW instruction')
+const fatalAlternative = render({recommendation:damaged,alternatives:[defeated]})
+assert.match(fatalAlternative, /Projected defeat · do not follow this line/)
+assert.match(fatalAlternative, />AVOID</)
+assert.match(renderFoul(await foulFixture('won')), /HP 20 → 8/)
+const knownPartial = await foulFixture('decision', {inferFails:true})
+assert.match(knownPartial.preview.note, /Partial plan/)
+assert.match(renderFoul(knownPartial), /HP 20 → 8/, 'a failed next policy cannot erase verified immediate HP')
+for (const unknown of [await foulFixture('decision',{matched:false}), await foulFixture('turn_finished'),
+  await foulFixture('wiped',{ok:false,hp:0}), await foulFixture('decision',{hp:null})]) {
+  assert.match(renderFoul(unknown), /Can harm you · HP outcome unknown/)
+  assert.equal(unknown.sequence[0].potionHp, undefined)
+}
 assert.equal(JSON.stringify(starPlan.sequence.map(s=>[s.starsBefore,s.starsAfter])),JSON.stringify([[0,3],[3,1],[1,1],[1,null]]))
 assert.equal(JSON.stringify(starPlan.sequence.map(s=>[s.energyBefore,s.energyAfter])),JSON.stringify([[3,2],[2,1],[1,0],[0,null]]))
 const opening=policyStepAtSnapshot(action(0),{...frame(0).decision_snapshot,state:{player:{energy:0,stars:0}}},starStep)

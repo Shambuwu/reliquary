@@ -120,3 +120,25 @@ The real PR22 `readCombatReplay` fixture failed at event 0 for an explicitly abs
 6. **Belt and target edge cases:** automatic Fairy never issue manual-use advice; verify actual consumption and death prevention, Foul Potion self damage and pet exclusion, AoE not treated as an enemy-selected target, duplicate potion IDs in separate slots, discard then Entropic replacement, in-combat Anytime versus out-of-combat checkpoint. Fruit Juice/Blood/Ambergris need actual max-HP/heal comparisons and respect native hooks.
 
 No recommendation should claim a verified outcome merely because these source mechanics were cataloged or the decoder tests passed.
+
+## Foul Potion and verified HP outcome (0.10.112)
+
+The exact [v0.115 FoulPotion source](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/Potions/FoulPotion.cs)
+declares AllEnemies in combat but applies its engine damage command to all
+non-pet creatures, including the potion owner's creature. Outside combat only
+the separate merchant/fake-merchant path applies. Canonical damage is 12
+unpowered; it is **not** a prediction of realized HP loss through hooks or Block.
+
+The native replay still verifies the actual potion slot and target; no change
+to the game or simulator. The preview consumes only HP reported by a
+verified branch response (same-turn next decision or verified terminal combat
+outcome) and retains the actual value if later policy inference fails.
+Unavailable, unverified or non-same-turn observable outcomes remain unknown.
+A verified wiped preview is labeled AVOID / Projected defeat, not NOW, including
+an alternative line or a defeat past the visible first three steps. Policy
+probabilities remain ranked as before; neither a partial alternative nor an
+unverified outcome is claimed to be safe.
+
+Production planner and static renderer tests use source-shaped engine response
+fixtures, not fabricated damage arithmetic. The live potion throw and
+merchant targeting remain untested. No new host changes beyond 0.10.111.

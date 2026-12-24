@@ -39,6 +39,14 @@ function starsOf(snapshot: Snapshot): number | null {
   return observedStarBalance((snapshot.state.player as { stars?: unknown } | undefined)?.stars)
 }
 
+function observedHp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function hpOf(snapshot: Snapshot): number | null {
+  return observedHp((snapshot.state.player as { current_hp?: unknown } | undefined)?.current_hp)
+}
+
 /** Construct a policy action at an engine decision, including opening-only
  * previews. An unexecuted action has a before balance, never an after balance. */
 export function policyStepAtSnapshot(
@@ -125,9 +133,21 @@ export async function planTurn(
   const seen = new Set([start.state_signature])
   const indices: number[] = [], fingerprints: string[] = []
   let action = first
+  let before = start
   let parent = memory.key(root)
   const report = (note: string, complete = false): void => {
     if (current()) publish(steps.slice(), note, complete)
+  }
+  const recordPotionOutcome = (after: unknown, defeated = false): void => {
+    const step = steps[steps.length - 1]!
+    if (step.kind !== 'use-potion' || step.potionId !== 'FOUL_POTION') return
+    const hpBefore = hpOf(before)
+    const hpAfter = observedHp(after)
+    steps[steps.length - 1] = {
+      ...step,
+      ...(hpBefore !== null && hpAfter !== null ? { potionHp: { before: hpBefore, after: hpAfter } } : {}),
+      ...(defeated ? { potionDefeat: true } : {})
+    }
   }
   try {
     while (current()) {
@@ -144,6 +164,7 @@ export async function planTurn(
       if (cached) {
         snapshot = cached.snapshot
         prediction = cached.inference
+        recordPotionOutcome(hpOf(snapshot))
       } else {
         if (cachedOnly) return report('Cached preview · continuation not evaluated')
         report('Planning…')
@@ -153,7 +174,12 @@ export async function planTurn(
         if (!next.live_state_match || next.branch_depth !== indices.length) {
           throw new Error(next.detail || 'Unverified turn prefix')
         }
+        if (next.ok && next.status === 'wiped') {
+          recordPotionOutcome(next.hp_after, true)
+          return report('Projected defeat', true)
+        }
         if (next.status === 'turn_finished' || next.status === 'run_won' || next.status === 'won') {
+          if (next.ok && next.status !== 'turn_finished') recordPotionOutcome(next.hp_after)
           return report('Turn or combat ends', true)
         }
         if (!next.ok || next.status !== 'decision' || !next.decision_snapshot || !next.trailing_obs ||
@@ -164,6 +190,9 @@ export async function planTurn(
         snapshot = next.decision_snapshot
         if (snapshot.state.round_number !== start.state.round_number ||
             snapshot.state.current_side !== start.state.current_side) return report('Turn ends', true)
+        // The immediate verified HP outcome is already known, even if a
+        // subsequent policy inference fails or continuation is unavailable.
+        recordPotionOutcome(hpOf(snapshot))
         child = memory.key(next)
         if (!onlyEndTurn(snapshot)) {
           prediction = memory.get(child)?.inference ?? await infer(next)
@@ -189,6 +218,7 @@ export async function planTurn(
       memory.remember(child, snapshot, prediction)
       memory.link(parent, action, child, line)
       parent = child
+      before = snapshot
       action = best.action
       steps.push(policyStepAtSnapshot(action, snapshot, toStep))
     }
