@@ -18,7 +18,7 @@ function client(): any {
   c.state = 'ready'
   return c
 }
-const raw = (source = 'cardReward', ids = ['A', 'B']) => ({ source, items: ids.map(id => ({ id, kind: 'card', cx: 0.5, cy: 0.5, w: 0.2, h: 0.4, isHovered: true })) })
+const raw = (source = 'cardReward', ids = ['A', 'B']) => ({ source, ...(source === 'cardReward' ? { rewardCardCount: ids.length } : {}), items: ids.map(id => ({ id, kind: 'card', cx: 0.5, cy: 0.5, w: 0.2, h: 0.4, isHovered: true })) })
 function provider(c: any): any {
   const p: any = new Sts2ScryProvider({ emit: () => {}, onProcess: () => {} })
   p.codex = c
@@ -75,8 +75,10 @@ export async function runRecommendationTests(): Promise<void> {
   assert.equal(skip.bestCardScore, 93)
   assert.equal(skip.skipScore, null)
   assert.equal(skip.decision, 'UNAVAILABLE')
+  assert.equal(skip.guidanceReady, true)
   const partial = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'D'], advice)
   assert.equal(partial.decision, 'UNAVAILABLE', 'unknown alternative never yields a verdict')
+  assert.equal(partial.guidanceReady, false)
   assert.equal(partial.ratedOffers, 1)
   assert.equal(partial.totalOffers, 2)
   assert.equal(partial.bestCardScore, 93)
@@ -231,4 +233,67 @@ export async function runContextCoverageTests() {
   advice=await c.adviseForRun('IRONCLAD',decks.starter,[],['A'])
   const p=provider(c);p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
   return p.toLayoutState(raw('cardReward',['A'])).panels[0]
+}
+
+/** Exercise the settled real client/provider flow, including reward-holder count,
+ * pending result, and a cache hit for an offer that is no longer fully visible. */
+export async function runSkipGuidanceTests() {
+  async function fixture(scores: Array<number | undefined>, ids = ['A','B','C'], context = true) {
+    const c = client()
+    c.snap.metrics.cards = Object.fromEntries(ids.map((id,i)=>[id,{score:scores[i]}]))
+    c.snap.skip = {pick_rate:30.4,offered:54927791}
+    const p = provider(c)
+    const selection = raw('cardReward', ids)
+    selection.items.push({...readSkipFixture().items[0]} as any)
+    const advice = Object.fromEntries(ids.map(id=>[id,{pair:context?neutral:null,coach:null,target:null}]))
+    const key = p.ensureAdvise('cardReward', ids)
+    p.adviceCache.set(key,advice)
+    p.toLayoutState(selection)
+    const pending = p.toLayoutState(selection)
+    assert.equal(pending.skipRecommendationPending,true)
+    await Promise.resolve()
+    const layout = p.toLayoutState(selection)
+    assert.equal(layout.skipRecommendationPending,false)
+    const result = layout.skipRecommendation
+    assert.ok(result)
+    assert.equal(result.skipScore,null)
+    assert.equal(result.decision,'UNAVAILABLE')
+    // Unreadable/hidden card or invalid bounds must invalidate guidance even
+    // when the same visible IDs match a previously settled cache entry.
+    assert.equal(p.toLayoutState({...selection,rewardCardCount:ids.length+1}).skipRecommendation,null)
+    assert.equal(p.toLayoutState({...selection,items:selection.items.map((it:any,i:number)=>i===0?{...it,id:null}:it)}).skipRecommendation,null)
+    assert.equal(p.toLayoutState({...selection,items:selection.items.map((it:any,i:number)=>i===0?{...it,w:0}:it)}).skipRecommendation,null)
+    // A replacement batch for the same context key must not inherit the
+    // earlier guidance. This can happen when the bounded advice cache evicts.
+    p.adviceCache.set(key,{...advice})
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    await Promise.resolve()
+    p.toLayoutState(selection)
+    p.deckSnapshotComplete = false
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    p.deckSnapshotComplete = true
+    p.adviceCache.clear()
+    // Guard against reusing a result with an evicted or unready evidence batch.
+    p.adviceInFlight.add(key)
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    return { recommendation:result, pending:pending.skipRecommendationPending }
+  }
+  const low = await fixture([17,12,8])
+  assert.equal(low.recommendation.guidanceReady,true)
+  const strong = await fixture([78,65,35])
+  assert.equal(strong.recommendation.guidanceReady,true)
+  const mid = await fixture([77,35,0])
+  const weakBoundary = await fixture([35,17,0])
+  const belowBoundary = await fixture([34,17,0])
+  const zero = await fixture([0,0,0])
+  assert.equal(zero.recommendation.bestCardScore,0)
+  const partial = await fixture([17,undefined,0])
+  assert.equal(partial.recommendation.guidanceReady,false)
+  const noContext = await fixture([17,12,8],undefined,false)
+  assert.equal(noContext.recommendation.guidanceReady,false)
+  const duplicates = await fixture([17,17,0],['A','A','B'])
+  assert.equal(duplicates.recommendation.ratedOffers,3)
+  assert.equal(duplicates.recommendation.guidanceReady,true)
+  console.log('Skip guidance: settled production offer, missing/hidden/invalid/stale data, boundaries, zero and duplicates passed.')
+  return {low,strong,mid,weakBoundary,belowBoundary,zero,partial,noContext,duplicates}
 }

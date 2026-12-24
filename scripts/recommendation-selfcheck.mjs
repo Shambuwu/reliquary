@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -19,6 +19,7 @@ const mod = { exports: {} };
 runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, URLSearchParams, URL, setTimeout, clearTimeout });
 await mod.exports.runRecommendationTests();
 const sparseContextPanel = await mod.exports.runContextCoverageTests();
+const skipFixtures = await mod.exports.runSkipGuidanceTests();
 
 // Render the production badge component with provider-shaped evidence; no DOM geometry claims.
 const ui = await build({
@@ -52,13 +53,12 @@ for (const html of rendered.exports.hidden) assert.equal(html, '', 'invalid/offs
 console.log('Production card bounds rejection passed.');
 for (const html of rendered.exports.badSizes) assert.equal(html, '', 'invalid dimensions must not render badges');
 
-assert.ok(rendered.exports.skipHtml.includes('OFFER CONTEXT'));
-assert.ok(rendered.exports.skipHtml.includes('No independent Skip estimate'));
+assert.ok(rendered.exports.skipHtml.includes('>UNCERTAIN<'));
+assert.ok(rendered.exports.skipHtml.includes('>Ratings or deck evidence incomplete<'));
+assert.ok(!rendered.exports.skipHtml.includes('>No independent Skip estimate<'));
 assert.ok(!rendered.exports.skipHtml.includes('ARCHETYPE RUN WR'));
 assert.ok(!rendered.exports.skipHtml.includes('SKIP EVALUATION'));
-assert.ok(!rendered.exports.skipHtml.includes('TAKE A CARD'));
 assert.ok(!rendered.exports.skipHtml.includes('SKIP RECOMMENDED'));
-assert.ok(rendered.exports.skipHtml.includes('Highest rated'));
 assert.ok(rendered.exports.skipHtml.includes('1/2 cards rated'));
 assert.ok(rendered.exports.skipHtml.includes('100 offers'));
 assert.ok(!rendered.exports.skipHtml.includes('0.0%'));
@@ -71,6 +71,30 @@ assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100
 assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100}}).includes('100 offers'));
 assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:null,sample:null}}).includes('Community skip rate unavailable'));
 assert.ok(rendered.exports.renderSkip(skipPanel, {skipRecommendationPending:true}).includes('Loading card ratings'));
+for (const [name,headline,reason] of [
+  ['low','CONSIDER SKIP','Best card 17/100 · 3/3 rated'],
+  ['strong','CONSIDER A','Best card 78/100 · 3/3 rated'],
+  ['mid','UNCERTAIN','Best card 77/100 · 3/3 rated'],
+  ['weakBoundary','UNCERTAIN','Best card 35/100 · 3/3 rated'],
+  ['belowBoundary','CONSIDER SKIP','Best card 34/100 · 3/3 rated'],
+  ['zero','CONSIDER SKIP','Best card 0/100 · 3/3 rated'],
+  ['partial','UNCERTAIN','Ratings or deck evidence incomplete'],
+  ['noContext','UNCERTAIN','Ratings or deck evidence incomplete'],
+  ['duplicates','CONSIDER SKIP','Best card 17/100 · 3/3 rated']
+]) {
+  const html = rendered.exports.renderSkip(skipPanel,{skipRecommendation:skipFixtures[name].recommendation});
+  assert.ok(html.includes('>'+headline+'<'),name+' headline');
+  assert.ok(html.includes('>'+reason+'<'),name+' reason');
+  assert.ok(html.includes('>Based on card ratings<'),name+' qualifier');
+  assert.ok(!html.includes('>No independent Skip estimate<'));
+  assert.ok(!html.includes('>Community skipped '),'history is not primary UI text');
+}
+const early = rendered.exports.renderSkip(skipPanel,{skipRecommendation:skipFixtures.low.recommendation,earlyRun:true});
+assert.ok(early.includes('>Ratings only · build starters matter<'));
+const pendingGuidance = rendered.exports.renderSkip(skipPanel,{skipRecommendation:skipFixtures.low.recommendation,skipRecommendationPending:true});
+assert.ok(pendingGuidance.includes('>UNCERTAIN<'));
+assert.ok(!pendingGuidance.includes('>CONSIDER SKIP<'));
+
 console.log('Skip reader → provider → renderer: button centre/bottom, scaling, visibility, guards and zero/missing context passed.');
 
 await import('./badge-readability-selfcheck.mjs');
