@@ -18,7 +18,8 @@
 import { ScryConnection } from './connection'
 import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
-import { readSeatProbe, SeatProbeGate } from './seatProbe'
+import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext } from './seatProbe'
+import { GuestCheckpointGate, readGuestNativeCheckpoint } from './nativeCheckpoint'
 import { MapProbeGate, mapProbeAvailability, readMapProbe, readMapProbeBuild, supportsMapProbe, type MapProbeBuild } from './mapProbe'
 import {
   readEnemiesState,
@@ -44,6 +45,7 @@ const REDETECT_AFTER_ERRORS = 40
 const conn = new ScryConnection()
 const mapProbe = new MapProbeGate()
 const seatProbe = new SeatProbeGate()
+const guestCheckpointGate = new GuestCheckpointGate()
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 let errorStreak = 0
@@ -224,8 +226,11 @@ function poll(): void {
       diag: 'readCombatReplay threw'
     })
   }
-  const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
   const replay = snapshot.combatReplay
+  const multiplayerContext = replay.status === 'recording' &&
+    snapshot.nGame?.playerCount === 2 && snapshot.enemies?.isCombatInProgress === true
+    ? readMultiplayerCheckpointContext(context, replay) : null
+  const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
   const replayFenceStable =
     replayFenceBefore?.token === replayFenceAfter?.token &&
     replayFenceBefore?.eventCount === replayFenceAfter?.eventCount &&
@@ -246,7 +251,23 @@ function poll(): void {
     }
   }
 
-  send({ type: 'snapshot', ...snapshot, readFailures })
+  // Exact private roster evidence is discarded if the corresponding core
+  // local values or the shared replay fence disagree. It never enters RawSnapshot.
+  const localMetrics = multiplayerContext?.metrics[multiplayerContext.localSeat]
+  const local = snapshot.enemies?.player
+  const matchedContext = replayFenceStable && localMetrics && local &&
+    localMetrics.currentHp === local.currentHp && localMetrics.maxHp === local.maxHp &&
+    localMetrics.block === local.block && localMetrics.energy === local.energy &&
+    localMetrics.maxEnergy === local.maxEnergy && localMetrics.stars === local.stars
+    ? multiplayerContext : null
+  // A full MCR checkpoint graph may take longer than a normal poll. Only
+  // guests need this path; retry no more often than every three seconds.
+  if (replay.status === 'inactive' || replay.replayReset) guestCheckpointGate.reset()
+  const guestToken = matchedContext?.saveOwner === 'guest' ? matchedContext.replayToken : null
+  const guestCheckpoint = matchedContext && guestCheckpointGate.shouldRead(guestToken, Date.now())
+    ? readGuestNativeCheckpoint(context, replay, matchedContext) : null
+  if (guestCheckpoint) guestCheckpointGate.accept(guestCheckpoint.replayToken)
+  send({ type: 'snapshot', ...snapshot, readFailures, multiplayerContext: matchedContext, guestCheckpoint })
   // Debug-only, read-only capture. Never a core read failure or a source for
   // actionable advice; no probe at all on the normal retail poll path.
   if (seatProbe.shouldSample(process.env['SPECTRA_SEAT_PROBE'] === '1',

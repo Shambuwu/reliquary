@@ -2,6 +2,14 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.117 — two-player Combat Advisor beta (test candidate)
+
+- Implement a separate, isolated game MCR prefix replayer for the exact v0.115.0 profile. Historical actions, hooks, resumes and choices are reconstructed as the game's actual network event types. Before comparing cards, the original game-generated checksums, both players' seat-bound metrics and full local observed state must match.
+- Host mode uses only a matching ordered-roster multiplayer save. Guest mode attempts the gameplay checkpoint directly from the native MCR's authored SerializableRun, with strict source-derived field metadata and lossless 64-bit numbers. Presentation map drawings are excluded. Incomplete/unsupported data is refused; no guest disk-save fallback.
+- Compare immediate effects of only the local player's legal card plays in an isolated replay, stopping before any unresolved choice or turn change. Show measured damage, block, HP and energy effects as a clearly labeled co-op beta; no multiplayer pretrained probabilities, teammate advice, potion comparisons or full-turn prediction. Unsettled/random branches are omitted. Initial scope: two players.
+- Separate private co-op host workers suppress game stderr and do not send checkpoint data to logs, journal, renderer or telemetry. No live game writes or automated plays. Stale state invalidates comparisons.
+- **Repair SpireNet after installation**. Source-shaped compiled .NET contracts and native/transport/UI regression fixtures are included; the actual game-backed host must still be validated on the user's installation. The public workflow remains source-only.
+
 ## 0.10.116 — multiplayer identity foundation and choice diagnostics (test candidate)
 
 - Resolve the local player through an exact unsigned 64-bit identity, including distinct IDs that would round to the same JavaScript number. Require a unique match in a stable, complete roster; never choose a contradictory or ambiguous seat. The one-player fallback remains limited to explicit absence of the local identity.

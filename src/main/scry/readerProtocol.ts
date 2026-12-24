@@ -1,5 +1,6 @@
 import type { WindowBounds } from '@shared/types'
-import type { SeatObservation } from './seatProbe'
+import type { SeatObservation, MultiplayerCheckpointContext } from './seatProbe'
+import type { GuestNativeCheckpoint } from './nativeCheckpoint'
 import type { MapProbeResult } from './mapProbe'
 import type {
   RawEnemiesState,
@@ -64,7 +65,7 @@ export type ReaderToHost =
   | { type: 'connect'; ok: boolean; pid: number; error: string | null }
   | { type: 'processGone' }
   | { type: 'gameVersion'; version: string | null }
-  | ({ type: 'snapshot' } & RawSnapshot)
+  | ({ type: 'snapshot'; multiplayerContext?: MultiplayerCheckpointContext | null; guestCheckpoint?: GuestNativeCheckpoint | null } & RawSnapshot)
   | {
       type: 'readFailed'
       message: string

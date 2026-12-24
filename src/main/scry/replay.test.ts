@@ -1,3 +1,4 @@
+import { replayRecordedSeats, type ReplayHost } from '../headless/multiplayerReplay'
 import assert from 'node:assert/strict';
 import { readCombatReplay } from './readers';
 import { CombatReplayAccumulator } from './combatReplayAccumulator';
@@ -105,7 +106,7 @@ function choiceEvent(choiceId: number, indexes: number[], combatCardIndexes: num
   }, 'CombatReplayEvent');
 }
 
-function makeReplay(address: string, events: FakeList): FakeObject {
+function makeReplay(address: string, events: FakeList, players = ['123']): FakeObject {
   return new FakeObject({}, {
     _replay: new FakeObject({}, {
       version: 'v0.113.1',
@@ -114,7 +115,7 @@ function makeReplay(address: string, events: FakeList): FakeObject {
       serializableRun: new FakeObject({
         StartTime: 123456,
         CurrentActIndex: 1,
-        Players: new FakeList([new FakeObject({}, {}, 'SerializablePlayer')]),
+        Players: new FakeList(players.map(NetId => new FakeObject({NetId}, {}, 'SerializablePlayer'))),
         PreFinishedRoom: null
       }, {}, 'SerializableRun'),
       choiceIds: new FakeList([2, 4]),
@@ -151,8 +152,79 @@ export function runCombatReplayTests(): void {
     choiceEvent(91, [1, 3], [17, 18])
   ]);
   const replay = makeReplay('replay-1', events);
-  const first = readCombatReplay(contextWithReplay(replay));
 
+  // Feed the production reader's event schema to an isolated two-seat host double.
+  {
+    const other = '18446744073709551615'
+    const saved = ['123', other]
+    const observed = readCombatReplay(contextWithReplay(makeReplay('mp-events', new FakeList([
+      gameActionEvent(play),
+      new FakeObject({eventType:1, playerId:BigInt(other), action:netAction('NetUsePotionAction',
+        {potionIndex:0,targetId:0,targetPlayerId:123,enqueuedInCombat:true})}),
+      new FakeObject({eventType:4, playerId:BigInt(other), choiceId:0,
+        playerChoiceResult:new FakeObject({type:6,indexes:new FakeList([0])})}),
+      resumeEvent(0)
+    ]), saved)))
+    assert.ok(observed.deltaComplete, observed.diag ?? '')
+    const raw = {...observed, choiceIds:[2,0]}
+    const expected = raw.events.map((e,i) => ({...e,
+      playerId:['1','1001','1001',null][i], targetPlayerId:i===1?'1':null}))
+    const trace:string[] = []
+    function fixture(): ReplayHost<number> {
+      let index = 0
+      return {
+        seats:saved.map((saved,i)=>({saved,restored:i?'1001':'1'})),
+        counters:{nextActionId:10,nextChecksumId:12,nextHookId:14,choiceIds:[2,0],rewardIds:[]},
+        boundary() {
+          const rows = [{event:expected[index], handle:index}]
+          if (index===4) return {kind:'prompt',owner:'1',choiceId:2,rows:[]}
+          if (index===3) return {kind:'engine',event:expected[index]}
+          if (index===2) return {kind:'prompt',owner:'1001',choiceId:0,rows}
+          return {kind:'actions',rows}
+        },
+        local:h=>trace.push('host-'+h),
+        client:seat=>({sendAction:h=>trace.push('client-'+seat+'-'+h),
+          sendChoice:(id,h)=>trace.push('choice-'+seat+'-'+id+'-'+h)}),
+        emitted:()=>expected[index++]
+      }
+    }
+    const run = (host=fixture(), input=raw, local=other) =>
+      replayRecordedSeats(input,saved,[other,'123'],local,host)
+    assert.deepEqual(run(), {localSeat:1, consumed:4, stop:'remote-prompt'})
+    assert.deepEqual(trace,['host-0','client-1-1','choice-1-0-2'])
+    assert.equal(run(fixture(),raw,'123').stop,'local-prompt')
+    trace.length=0
+    for (const patch of [{playerId:'999'}, {playerId:null}, {targetPlayerId:'42'},
+      {playerId:'18446744073709551616'}, {index:0}, {complete:false}]) {
+      assert.throws(()=>run(fixture(),{...raw,events:raw.events.map((e,i)=>i===1?{...e,...patch}:e)}))
+    }
+    assert.throws(()=>run(fixture(),raw,'42'))
+    assert.throws(()=>run(fixture(),{...raw,nextHookId:99}))
+    assert.throws(()=>replayRecordedSeats(raw,saved,['123','123'],other,fixture()))
+    assert.throws(()=>run({...fixture(),seats:fixture().seats.slice().reverse()}))
+    assert.deepEqual(trace,[])
+    for (const patch of [{targetPlayerId:other},{playerId:'123'},{targetId:1}]) {
+      assert.throws(()=>run(fixture(),{...raw,events:raw.events.map((e,i)=>i===1?{...e,...patch}:e)}))
+    }
+    const preserved = fixture()
+    preserved.seats = saved.map(saved=>({saved, restored:saved}))
+    const before = expected.slice()
+    expected.splice(0, expected.length, ...raw.events)
+    // A restored roster alone cannot justify a prompt for a synthetic owner.
+    assert.throws(()=>run(preserved))
+    expected.splice(0, expected.length, ...before)
+    const waiting = fixture()
+    const readBoundary = waiting.boundary
+    waiting.boundary = () => {
+      const b = readBoundary()
+      return b.kind==='prompt' ? {...b, choiceId:99} : b
+    }
+    assert.throws(()=>run(waiting))
+    assert.throws(()=>run({...fixture(), emitted:()=>expected[1]}))
+    assert.throws(()=>run({...fixture(), boundary:()=>({kind:'actions',rows:[0,1].map(handle=>({handle,event:expected[0]}))})}))
+  }
+
+  const first = readCombatReplay(contextWithReplay(replay));
   assert.equal(first.status, 'recording', first.diag ?? undefined);
   assert.equal(first.replayReset, true);
   assert.equal(first.deltaComplete, true, first.diag ?? undefined);

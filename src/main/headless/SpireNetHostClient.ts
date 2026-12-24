@@ -25,11 +25,31 @@ export interface SpireNetShadowSummary {
   hp_after?: number
   max_hp?: number
   potions_after?: number
+  root_signature?: string
+  candidate_fingerprint?: string
+  local_seat?: number
+  round?: number
+  candidates?: Array<{index:number;seat:number;fingerprint:string;card_id:string;card_upgrade:number;
+    card_cost:number;hand_index:number;target_id:number|null;target_name:string|null;target_side:'ally'|'enemy'|null}>
+  checksums_matched?: number
+  enemy_hp_removed?: number
+  enemy_block_removed?: number
+  local_hp_delta?: number
+  local_block_delta?: number
+  local_energy_delta?: number
+  teammate_hp_delta?: number
+  teammate_block_delta?: number
+  rng_unchanged?: boolean
   decision_snapshot?: {
+    // Optional for legacy solo hosts. Multiplayer admission requires all seat fields.
+    seat_count?: number
+    acting_seat?: number
+    seat_mask?: number
     decision_kind: string
     action_count: number
     actions: Array<{
       index: number
+      seat?: number
       fingerprint: string
       verb: string
       decision_kind: string
@@ -90,6 +110,17 @@ export interface SpireNetShadowRequest {
   max_steps: number
 }
 
+export interface SpireNetMultiplayerRequest {
+  op:'mp_prefix'
+  plan: unknown
+  replayEvents: unknown[]
+  expectedChecksums: {id:number;checksum:number}[]
+  expectedLiveState: unknown
+  candidate_fingerprint?: string
+  root_signature?: string
+}
+type HostRequest = SpireNetShadowRequest | SpireNetMultiplayerRequest
+
 interface PendingRequest {
   resolve: (value: SpireNetShadowSummary) => void
   reject: (error: Error) => void
@@ -114,14 +145,15 @@ export class SpireNetHostClient {
     private readonly timeoutMs = 45_000,
     private readonly gameDirectory?: string,
     private readonly dotnetRoot?: string,
-    private readonly onStateChange?: () => void
+    private readonly onStateChange?: () => void,
+    private readonly privateOutput = false
   ) {}
 
   get isRunning(): boolean {
     return this.child !== null && !this.child.killed && !this.closed
   }
 
-  verifyReplay(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+  verifyReplay(request: HostRequest): Promise<SpireNetShadowSummary> {
     if (this.closed) return Promise.reject(new Error('SpireNet host client is closed.'))
     if (this.pending) return Promise.reject(new Error('SpireNet host already has an outstanding request.'))
     const child = this.ensureProcess()
@@ -188,6 +220,7 @@ export class SpireNetHostClient {
       this.readFrames()
     })
     child.stderr.on('data', (chunk: Buffer) => {
+      if (this.privateOutput) return // no game-authored state in console/telemetry
       const text = chunk.toString('utf8').trim()
       if (text) {
         this.stderrTail = (this.stderrTail + text + '\n').slice(-6_000)
@@ -292,6 +325,7 @@ export class SpireNetHostPool {
       gameDirectory?: string
       dotnetRoot?: string
       onWorkerCount?: (count: number) => void
+      privateOutput?: boolean
     } = {}
   ) {
     const count = Math.max(1, Math.min(8, Math.floor(size)))
@@ -305,14 +339,15 @@ export class SpireNetHostPool {
           timeoutMs,
           options.gameDirectory,
           options.dotnetRoot,
-          changed
+          changed,
+          options.privateOutput ?? false
         )
     )
     this.tails = this.clients.map(() => Promise.resolve())
     options.onWorkerCount?.(0)
   }
 
-  run(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+  run(request: HostRequest): Promise<SpireNetShadowSummary> {
     const index = this.next++ % this.clients.length
     const result = this.tails[index].then(() => this.clients[index]!.verifyReplay(request))
     this.tails[index] = result.then(() => undefined, () => undefined)

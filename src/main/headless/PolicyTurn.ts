@@ -6,7 +6,24 @@ import { observedStarBalance } from '../../shared/starBalance'
 type Snapshot = NonNullable<SpireNetShadowSummary['decision_snapshot']>
 export type PolicyLegalAction = Snapshot['actions'][number]
 
+function isSoloPolicySnapshot(snapshot: Snapshot): boolean {
+  if (snapshot.seat_count === undefined) {
+    return snapshot.acting_seat === undefined && snapshot.seat_mask === undefined &&
+      snapshot.actions.every(action => action.seat === undefined)
+  }
+  // Decision.Seal sets the mask from the legal rows; an empty solo decision
+  // has mask zero. Preserve the existing no-unmasked-legal-action behavior.
+  const expectedMask = snapshot.actions.length === 0 ? 0 : 1
+  return snapshot.seat_count === 1 && snapshot.acting_seat === 0 && snapshot.seat_mask === expectedMask &&
+    snapshot.actions.every(action => action.seat === 0)
+}
+
 export function rankActions(inference: SpireAdvisorInference, snapshot: Snapshot) {
+  if (!isSoloPolicySnapshot(snapshot)) throw new Error('Multiplayer policy is not enabled.')
+  return rankPolicyRows(inference, snapshot)
+}
+
+function rankPolicyRows(inference: SpireAdvisorInference, snapshot: Snapshot) {
   const rows = inference.actions
   const legal = new Map(snapshot.actions.map(action => [action.index, action]))
   if (!rows || rows.length !== snapshot.action_count || inference.n_actions !== snapshot.action_count ||
@@ -23,9 +40,48 @@ export function rankActions(inference: SpireAdvisorInference, snapshot: Snapshot
     .sort((a,b) => b.probability - a.probability || a.action.index - b.action.index)
 }
 
+interface VerifiedLocalSeat {
+  seat: number
+  decisionSignature: string
+}
+
+/** Inactive multiplayer adapter. Proof must come from verified replay/roster
+ * correspondence outside the snapshot. Call before inference or a forced step. */
+export function admitLocalSeatActions(snapshot: Snapshot, proof: VerifiedLocalSeat | null): ReadonlySet<number> | null {
+  const { seat_count: count, acting_seat: acting, seat_mask: mask, decision_kind: kind, actions } = snapshot
+  if (!proof || !proof.decisionSignature || proof.decisionSignature !== snapshot.state_signature ||
+      typeof count !== 'number' || !Number.isInteger(count) || count < 2 || count > 4 ||
+      (kind !== 'Combat' && kind !== 'CardSelect') ||
+      !Array.isArray(actions) || actions.length !== snapshot.action_count || !actions.length) return null
+  const validSeat = (seat: unknown): seat is number =>
+    typeof seat === 'number' && Number.isInteger(seat) && seat >= 0 && seat < count
+  if (!validSeat(proof.seat) || (acting !== -1 && acting !== proof.seat) ||
+      (kind === 'CardSelect' && acting === -1)) return null
+
+  let observedMask = 0
+  const local = new Set<number>()
+  for (const [index, action] of actions.entries()) {
+    if (!action || action.index !== index || action.decision_kind !== kind || !validSeat(action.seat)) return null
+    observedMask |= 1 << action.seat
+    if (action.seat === proof.seat) local.add(index)
+  }
+  if (!local.size || observedMask !== mask ||
+      (acting === -1 ? observedMask === (1 << proof.seat) : observedMask !== (1 << proof.seat))) return null
+  return local
+}
+
+/** Used only once a compatible co-op policy and the caller's proof are available.
+ * Validate inference against the full sealed decision and preserve its scores. */
+export function rankLocalSeatActions(
+  inference: SpireAdvisorInference, snapshot: Snapshot, proof: VerifiedLocalSeat | null
+) {
+  const admitted = admitLocalSeatActions(snapshot, proof)
+  return admitted ? rankPolicyRows(inference, snapshot).filter(row => admitted.has(row.action.index)) : null
+}
+
 export function onlyEndTurn(snapshot: Snapshot): PolicyLegalAction | undefined {
   const action = snapshot.actions[0]
-  return snapshot.action_count === 1 && snapshot.actions.length === 1 && action?.verb === 'EndTurn'
+  return isSoloPolicySnapshot(snapshot) && snapshot.action_count === 1 && snapshot.actions.length === 1 && action?.verb === 'EndTurn'
     ? action : undefined
 }
 
@@ -200,6 +256,10 @@ export async function planTurn(
   memory = new TurnMemory(), line = 0, cachedOnly = false
 ): Promise<void> {
   const start = root.decision_snapshot!
+  if (!isSoloPolicySnapshot(start)) {
+    if (current()) publish([], 'Multiplayer policy is not enabled.', false)
+    return
+  }
   const steps = [policyStepAtSnapshot(first, start, toStep)]
   const seen = new Set([start.state_signature])
   const indices: number[] = [], fingerprints: string[] = []
@@ -239,6 +299,7 @@ export async function planTurn(
       let prediction: SpireAdvisorInference | undefined
       if (cached) {
         snapshot = cached.snapshot
+        if (!isSoloPolicySnapshot(snapshot)) return report('Multiplayer policy is not enabled.')
         prediction = cached.inference
         recordPotionOutcome(hpOf(snapshot))
         recordFairyOutcome(snapshot)
@@ -265,6 +326,7 @@ export async function planTurn(
           throw new Error(next.detail || 'Incomplete branch observation')
         }
         snapshot = next.decision_snapshot
+        if (!isSoloPolicySnapshot(snapshot)) return report('Multiplayer policy is not enabled.')
         if (snapshot.state.round_number !== start.state.round_number ||
             snapshot.state.current_side !== start.state.current_side) return report('Turn ends', true)
         // The immediate verified HP outcome is already known, even if a

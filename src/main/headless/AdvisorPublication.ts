@@ -50,7 +50,7 @@ export function mergeHeadlessAdvisorState(
     update.recommendation === undefined
   const next = {
     ...previous,
-    ...(update.status !== undefined ? { diagnosticKind: undefined } : {}),
+    ...(update.status !== undefined ? { diagnosticKind: undefined, ...(previous.multiplayerComparison ? { multiplayerComparison: null } : {}) } : {}),
     ...update,
     ...(clearOldRecommendation ? {
       turnNote: undefined,

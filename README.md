@@ -70,8 +70,14 @@ rebuilt from scratch on Electron + React.
   displays SpireNet policy suggestions and bounded action previews. Each preview identifies
   its stopping reason or hidden steps; planned End Turn does not simulate the enemy phase.
   A rejected or incomplete state deliberately withholds advice rather than guessing.
-  Multiplayer Combat Advisor is not yet enabled; local ownership and replay seat evidence are
-  being validated. See [the opt-in local seat probe](docs/multiplayer-seat-probe.md).
+  **Two-player co-op beta (v0.115.0)** uses the game's own MCR replay to
+  reconstruct both players' observed actions and compare original combat checksums.
+  It attempts immediate, settled card-effect comparisons for **your player only**
+  as host or guest. This is not a multiplayer pretrained policy, does not advise
+  teammates, does not simulate their future decisions, and withholds unresolved
+  or random outcomes. Potions and full-turn previews are not supported in this beta.
+  Repair SpireNet after installing this build. Actual game validation is still required.
+  See [multiplayer replay boundaries](docs/multiplayer-replay-boundary.md).
 - **Living Spire home** — the companion window opens on a living title scene: four relic gems
   orbit the spire's crown carrying Game / Overlay / Advisor / Live-data health, and one line
   under the title names what is happening (and what to do next, when something is needed).

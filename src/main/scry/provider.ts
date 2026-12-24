@@ -22,6 +22,9 @@ import {
 } from './cardData'
 import { GamePack } from './gamePack'
 import { routeSeatProbe } from './seatProbeLog'
+import type { MultiplayerCheckpointContext } from './seatProbe'
+import type { GuestNativeCheckpoint } from './nativeCheckpoint'
+import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
 import { CombatReplayAccumulator } from './combatReplayAccumulator'
 import { CurrentRunSaveReader, type LiveRunSaveResult } from './currentRunSaveReader'
 // Types only: the reads themselves now happen in the forked reader process.
@@ -105,6 +108,8 @@ export interface RawTapContext {
 export interface RawCombatReplayTap {
   replay: Sts2CombatReplayState
   save: LiveRunSaveResult | null
+  /** Private headless input, intentionally excluded from the journal RawSnapshot. */
+  multiplayerContext?: MultiplayerCheckpointContext | null
 }
 
 /**
@@ -388,7 +393,7 @@ export class Sts2ScryProvider {
 
       case 'snapshot':
         this.errorStreak = 0
-        if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay)
+        if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay, msg.multiplayerContext ?? null, msg.guestCheckpoint ?? null)
         // Pair the accumulated replay and matched save with this exact raw
         // reader message. The separate onCombatReplay callback can also fire
         // asynchronously when the save-file read completes, so its mutable
@@ -396,7 +401,9 @@ export class Sts2ScryProvider {
         const replayState = this.replayAccumulator.current
         const replayCheckpoint: RawCombatReplayTap | null = replayState.status === 'inactive'
           ? null
-          : { replay: replayState, save: this.currentRunSave }
+          : { replay: replayState, save: this.currentRunSave,
+            multiplayerContext: msg.multiplayerContext?.eventCount === replayState.eventCount &&
+              msg.multiplayerContext.replayToken === replayState.replayToken ? msg.multiplayerContext : null }
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a
@@ -539,7 +546,7 @@ export class Sts2ScryProvider {
     }
   }
 
-  private publishCombatReplay(delta: import('./readers').RawCombatReplay): void {
+  private publishCombatReplay(delta: import('./readers').RawCombatReplay, mp: MultiplayerCheckpointContext | null = null, native: GuestNativeCheckpoint | null = null): void {
     const update = this.replayAccumulator.apply(delta)
     if (delta.status === 'inactive') {
       this.currentRunSave = null
@@ -553,7 +560,19 @@ export class Sts2ScryProvider {
         this.currentRunSaveReadInFlightToken = null
         this.currentRunSaveNextAttemptAt = 0
       }
-      this.readCurrentRunSave(delta)
+      if (mp?.saveOwner === 'guest' && native && native.replayToken === delta.replayToken &&
+          native.eventCount === delta.eventCount && native.startTime === delta.checkpointStartTime &&
+          native.json.length <= 16 * 1024 * 1024 && delta.modelIdHash !== null) {
+        try {
+          const plan = twoSeatCheckpoint(native.json, delta, mp.savedRoster, mp.localId, delta.modelIdHash)
+          this.currentRunSave = {
+            status:'matched',startTime:plan.start,actIndex:plan.act,playerCount:2,
+            hasPreFinishedRoom:false,saveJson:plan.json,sizeBytes:Buffer.byteLength(plan.json),
+            mtimeMs:null,diag:null,origin:'native-checkpoint'
+          }
+        } catch { /* reject projection, no local file substitution or logging */ }
+      }
+      this.readCurrentRunSave(delta, mp)
     }
     if (update.changed || !this.replayStatePublished) {
       this.replayStatePublished = true
@@ -562,10 +581,15 @@ export class Sts2ScryProvider {
     this.cb.onCombatReplay?.(update.state, this.currentRunSave)
   }
 
-  private readCurrentRunSave(delta: import('./readers').RawCombatReplay): void {
+  private readCurrentRunSave(delta: import('./readers').RawCombatReplay, mp: MultiplayerCheckpointContext | null): void {
     const reader = this.currentRunSaveReader
     const token = delta.replayToken
     if (!reader || !token || !delta.headerComplete) return
+    const multiplayer = delta.checkpointPlayerCount !== 1
+    // A guest has no authoritative local multiplayer save in the pinned game.
+    // Do not open the solo file or guess that an old host file is current.
+    if (multiplayer && (delta.checkpointPlayerCount !== 2 || mp?.saveOwner !== 'host' ||
+        mp.replayToken !== token || mp.eventCount !== delta.eventCount)) return
     if (this.currentRunSaveReadInFlightToken === token) return
     if (this.currentRunSave?.status === 'matched' || this.currentRunSave?.status === 'mismatch') return
     if (Date.now() < this.currentRunSaveNextAttemptAt) return
@@ -593,7 +617,9 @@ export class Sts2ScryProvider {
     this.currentRunSaveReadInFlightToken = token
     this.currentRunSaveNextAttemptAt = Date.now() + 2_000
 
-    void reader.read(checkpointStartTime).then((result) => {
+    const read = multiplayer && mp ? reader.readMultiplayer(checkpointStartTime, mp.savedRoster)
+      : reader.read(checkpointStartTime)
+    void read.then((result) => {
       if (!this.running || this.currentRunSaveToken !== token) return
 
       let verified = result
@@ -616,7 +642,7 @@ export class Sts2ScryProvider {
             ...result,
             status: 'mismatch',
             saveJson: null,
-            diag: 'current_run.save does not match the in-memory MCR checkpoint: ' +
+            diag: 'The current run save does not match the in-memory MCR checkpoint: ' +
               mismatches.join(', ')
           }
         }
@@ -638,7 +664,7 @@ export class Sts2ScryProvider {
           saveJson: null,
           sizeBytes: null,
           mtimeMs: null,
-          diag: error instanceof Error ? error.message : String(error)
+          diag: multiplayer ? 'Multiplayer checkpoint read failed.' : error instanceof Error ? error.message : String(error)
         }
         this.currentRunSaveNextAttemptAt = Date.now() + 2_000
       }

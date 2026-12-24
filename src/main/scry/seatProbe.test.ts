@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import type { GodotContext } from './godot'
 import { findLocalPlayer, NRun, readPlayers } from './models'
 import { readNGameState, type RawCombatReplay } from './readers'
-import { readSeatProbe, SeatProbeGate } from './seatProbe'
+import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext } from './seatProbe'
 import { routeSeatProbe } from './seatProbeLog'
 
 let address = 0
@@ -25,7 +25,9 @@ function fixture() {
   const guest = 76561198000000000n
   const local = new Native({NetId: guest})
   const player = (NetId: unknown, Entry: string) => new Native({
-    NetId, Character: new Native({Id: new Native({Entry})})
+    NetId, Character: new Native({Id: new Native({Entry})}),
+    Creature: new Native({_currentHp: Entry === 'SILENT' ? 23 : 55, _maxHp: 70, _block: 2}),
+    PlayerCombatState: new Native({_energy: Entry === 'SILENT' ? 1 : 3, _stars: 0}), MaxEnergy: 3
   })
   const live = [player(String(host), 'DEFECT'), player(guest, 'SILENT')]
   const liveRoster = list(live)
@@ -41,8 +43,8 @@ function fixture() {
     new Native({eventType: 2, playerId: 9n, hookId: 0, gameActionType: 0})
   ]
   const eventList = list(entries)
-  const replay = new Native({serializableRun: checkpoint, events: eventList, version: 'v0.115.0', gitCommit: '5b7e59a8'})
-  const manager = new Native({_startTime: 1, CombatReplayWriter: new Native({_replay: replay})})
+  const replay = new Native({serializableRun: checkpoint, events: eventList, checksumData:list([new Native({checksumData:new Native({id:9,checksum:0xffffffff})})]), version: 'v0.115.0', gitCommit: '5b7e59a8'})
+  const manager = new Native({_startTime: 1, NetService:new Native({Type:2}), CombatReplayWriter: new Native({_replay: replay})})
   const run = new Native({
     _state: new Native({_players: liveRoster}), _roomContainer: null,
     GlobalUi: new Native({Overlays: new Native({_overlays: list([])})})
@@ -54,11 +56,11 @@ function fixture() {
     return local
   }} as unknown as GodotContext
   const raw: Pick<RawCombatReplay, 'version' | 'gitCommit' | 'headerComplete' | 'replayToken' |
-    'runStartTime' | 'checkpointStartTime' | 'eventCount' | 'checkpointPlayerCount'> = {
+    'runStartTime' | 'checkpointStartTime' | 'eventCount' | 'checkpointPlayerCount' | 'nextChecksumId' | 'checksumCount'> = {
     version: 'v0.115.0', gitCommit: '5b7e59a8', headerComplete: true, replayToken: replay.getBaseAddress(),
-    runStartTime: 1, checkpointStartTime: 1, eventCount: entries.length, checkpointPlayerCount: 2
+    runStartTime: 1, checkpointStartTime: 1, eventCount: entries.length, checkpointPlayerCount: 2, nextChecksumId:9,checksumCount:1
   }
-  return {context, raw, host, guest, local, live, liveRoster, run: new NRun(run), checkpoint, eventList, entries}
+  return {context, raw, host, guest, local, manager, live, liveRoster, run: new NRun(run), checkpoint, eventList, entries}
 }
 
 export function runSeatProbeTests() {
@@ -70,6 +72,25 @@ export function runSeatProbeTests() {
   assert.equal(readNGameState(f.context)?.characterId, 'SILENT')
   f.local.fields.NetId = new Native({hasValue: true, value: String(f.guest)})
   assert.equal(readNGameState(f.context)?.characterId, 'SILENT')
+  const proof = readMultiplayerCheckpointContext(f.context,f.raw)
+  assert.deepEqual(proof, { localId:String(f.guest), saveOwner:'host', savedRoster:[String(f.guest),String(f.host)],
+    localSeat:0, liveOrder:[1,0], replayToken:f.raw.replayToken, eventCount:f.raw.eventCount,checksums:[{id:9,checksum:0xffffffff}],
+    metrics:[{seat:0,currentHp:23,maxHp:70,block:2,energy:1,maxEnergy:3,stars:0},
+      {seat:1,currentHp:55,maxHp:70,block:2,energy:3,maxEnergy:3,stars:0}] })
+  const guestSeatOne = fixture()
+  guestSeatOne.checkpoint.fields.Players = list([new Native({NetId:guestSeatOne.host}),new Native({NetId:guestSeatOne.guest})])
+  guestSeatOne.manager.fields.NetService = new Native({Type:3})
+  assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.localSeat,1)
+  assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.saveOwner,'guest')
+  assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,eventCount:f.raw.eventCount+1}),null)
+  assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,gitCommit:'not-pinned'}),null)
+  const missingMetrics=fixture()
+  missingMetrics.live[0].fields.Creature=null
+  assert.equal(readMultiplayerCheckpointContext(missingMetrics.context,missingMetrics.raw),null)
+  const changingMetrics=fixture()
+  let block=0
+  Object.defineProperty((changingMetrics.live[0].fields.Creature as Native).fields, '_block', {get:()=>block++})
+  assert.equal(readMultiplayerCheckpointContext(changingMetrics.context,changingMetrics.raw),null)
   const observed = readSeatProbe(f.context, f.raw)
   assert.deepEqual(observed, {
     status: 'multiplayer', localSeat: 0, liveOrder: [1, 0], truncated: false,

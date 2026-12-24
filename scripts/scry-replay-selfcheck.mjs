@@ -31,7 +31,8 @@ try {
   await writeFile(
     entry,
     'export { runCombatReplayTests } from ' + JSON.stringify(test) + '\n' +
-    'export { runCurrentRunSaveReaderTests } from ' + JSON.stringify(join(repo, 'src/main/scry/currentRunSaveReader.test.ts').replace(/\\/g, '/')) + '\n',
+    'export { runCurrentRunSaveReaderTests } from ' + JSON.stringify(join(repo, 'src/main/scry/currentRunSaveReader.test.ts').replace(/\\/g, '/')) + '\n' +
+    'export { runNativeCheckpointTests } from ' + JSON.stringify(join(repo, 'src/main/scry/nativeCheckpoint.test.ts').replace(/\\/g, '/')) + '\n',
     'utf8'
   );
   await build({
@@ -47,7 +48,8 @@ try {
   const tests = await import(pathToFileURL(outFile).href);
   tests.runCombatReplayTests();
   await tests.runCurrentRunSaveReaderTests();
-  console.log('2 Scry combat replay and live-save self-check groups passed.');
+  tests.runNativeCheckpointTests();
+  console.log('3 Scry combat replay, live-save and native checkpoint self-check groups passed.');
 } catch (error) {
   console.error(error && error.stack ? error.stack : error);
   process.exitCode = 1;

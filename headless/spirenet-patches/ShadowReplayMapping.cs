@@ -235,6 +235,93 @@ internal static class ShadowReplayMapping
         }
     }
 
+    // Historical replay only. The caller has attested the restored roster
+    // and translated the original recorded IDs to the restored host IDs.
+    // Return the original sealed legal row; never substitute a teammate's
+    // equivalent card, potion slot or EndTurn. No row is executed here.
+    internal static int FindCombatActionForSeat(Decision decision, RunContext ctx,
+        JsonObject step, int seat, ulong restoredOwner)
+    {
+        if (decision.Kind != DecisionKind.Combat || String(step, "kind") != "game-action" ||
+            Int32(step, "complete") != 1 || ExactRecordedId(step, "playerId") != restoredOwner)
+            return -1;
+        Player actor = ShadowDecisionSnapshot.ResolveRestoredSeat(ctx, seat, restoredOwner);
+        string? kind = String(step, "actionType");
+        int found = -1;
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            LegalAction row = decision.Actions[i];
+            if (row.Seat != seat) continue;
+            bool matched = false;
+            switch (kind)
+            {
+                case "NetPlayCardAction":
+                    matched = row.Verb == Verb.PlayCard && row.Source.Kind == RefKind.Card &&
+                        UInt32(step, "cardIndex") is uint cardIndex &&
+                        String(step, "modelId") == row.Source.Card.Id.Entry &&
+                        NetCombatCardDb.Instance.TryGetCardId(row.Source.Card, out uint hostIndex) &&
+                        hostIndex == cardIndex && step.ContainsKey("targetId") &&
+                        (step["targetId"] == null || UInt32(step, "targetId").HasValue) &&
+                        TargetMatches(row, UInt32(step, "targetId"));
+                    break;
+                case "NetUsePotionAction":
+                    if (row.Verb != Verb.UsePotion || row.Source.Kind != RefKind.PotionSlot ||
+                        !ReferenceEquals(row.Source.Object, actor) ||
+                        UInt32(step, "potionIndex") != row.Source.Index ||
+                        !step.ContainsKey("targetPlayerId") || !step.ContainsKey("targetId") ||
+                        (step["targetPlayerId"] != null && !ExactRecordedId(step, "targetPlayerId").HasValue) ||
+                        (step["targetId"] != null && !UInt32(step, "targetId").HasValue)) break;
+                    ulong? playerId = ExactRecordedId(step, "targetPlayerId");
+                    uint? targetId = UInt32(step, "targetId");
+                    var target = row.Target.IsNone ? null : row.Target.Creature;
+                    if (playerId.HasValue)
+                    {
+                        var targetPlayers = ctx.Seats.Where(p => p.NetId == playerId.Value).ToList();
+                        if (targetPlayers.Count != 1) break;
+                        var expected = targetPlayers[0].Creature;
+                        bool sameActor = ReferenceEquals(expected, actor.Creature);
+                        matched = (ReferenceEquals(target, expected) || (target == null && sameActor)) &&
+                            (!targetId.HasValue || targetId == expected.CombatId);
+                    }
+                    else
+                    {
+                        // Explicit creature targets match exactly; only a
+                        // null target may be completed to the actor's self.
+                        matched = targetId.HasValue
+                            ? target != null && target.CombatId == targetId
+                            : target == null || ReferenceEquals(target, actor.Creature);
+                    }
+                    break;
+                case "NetDiscardPotionGameAction":
+                    matched = row.Verb == Verb.DiscardPotion && row.Source.Kind == RefKind.PotionSlot &&
+                        ReferenceEquals(row.Source.Object, actor) &&
+                        UInt32(step, "potionSlotIndex") == row.Source.Index;
+                    break;
+                case "NetEndPlayerTurnAction":
+                    matched = row.Verb == Verb.EndTurn;
+                    break;
+                case "NetUndoEndPlayerTurnAction":
+                    matched = row.Verb == Verb.UndoEndTurn;
+                    break;
+            }
+            if (!matched) continue;
+            if (found >= 0)
+                throw new InvalidOperationException("Historical multiplayer action matched multiple legal rows.");
+            found = i;
+        }
+        return found;
+    }
+
+    private static ulong? ExactRecordedId(JsonObject step, string field)
+    {
+        string? text = String(step, field);
+        if (!ulong.TryParse(text, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out ulong value) ||
+            value.ToString(System.Globalization.CultureInfo.InvariantCulture) != text)
+            return null;
+        return value;
+    }
+
     private static bool TargetMatches(in LegalAction action, uint? targetId)
     {
         if (!targetId.HasValue)
@@ -257,6 +344,25 @@ internal static class ShadowReplayMapping
     }
 
     internal static ShadowReplaySelection CreateSelection(Decision decision, RunContext ctx, JsonObject step)
+    {
+        if (ctx.SeatCount != 1)
+            throw new InvalidOperationException("Multiplayer choice requires an explicit restored owner.");
+        return CreateSelectionForPlayer(decision, ctx.LocalPlayer, step, null);
+    }
+
+    internal static ShadowReplaySelection CreateSelectionForSeat(Decision decision, RunContext ctx,
+        JsonObject step, int seat, ulong restoredOwner)
+    {
+        Player actor = ShadowDecisionSnapshot.ResolveRestoredSeat(ctx, seat, restoredOwner);
+        if (decision.ActingSeat != seat || decision.SeatMask != (1 << seat) ||
+            decision.Actions.Any(row => row.Seat != seat) ||
+            String(step, "kind") != "player-choice" || Int32(step, "complete") != 1 ||
+            ExactRecordedId(step, "playerId") != restoredOwner)
+            throw new InvalidOperationException("Historical choice does not belong to the acting seat.");
+        return CreateSelectionForPlayer(decision, actor, step, seat);
+    }
+
+    private static ShadowReplaySelection CreateSelectionForPlayer(Decision decision, Player actor, JsonObject step, int? seat)
     {
         if (decision.Kind != DecisionKind.CardSelect ||
             decision.Source is not ICardSelectHostView view ||
@@ -308,7 +414,7 @@ internal static class ShadowReplayMapping
 
             case 3: // DeckCard: index into the restored player's persistent deck.
             {
-                IReadOnlyList<CardModel> deck = ctx.LocalPlayer.Deck.Cards;
+                IReadOnlyList<CardModel> deck = actor.Deck.Cards;
                 foreach (int index in IntArray(step, "choiceDeckCardIndexes"))
                 {
                     if (index < 0 || index >= deck.Count)
@@ -350,7 +456,7 @@ internal static class ShadowReplayMapping
                 throw new InvalidOperationException("Unsupported player-choice type " + choiceType.Value + ".");
         }
 
-        return new ShadowReplaySelection(view, context, picks);
+        return new ShadowReplaySelection(view, context, picks, seat);
     }
 
     private static string? String(JsonObject obj, string name)
@@ -441,24 +547,28 @@ internal sealed class ShadowReplaySelection
     private readonly ICardSelectHostView _view;
     private readonly CardSelectContext _context;
     private readonly IReadOnlyList<CardModel> _picks;
+    private readonly int? _seat;
     private int _next;
 
     public bool AllPicksApplied => _next == _picks.Count;
     public bool Completed { get; private set; }
     public bool CanCloseFrame => Completed || AllPicksApplied;
     public bool IsCurrentFrame(Decision decision) =>
-        decision.Kind == DecisionKind.CardSelect && ReferenceEquals(decision.Source, _view);
+        decision.Kind == DecisionKind.CardSelect && ReferenceEquals(decision.Source, _view) &&
+        (!_seat.HasValue || (decision.ActingSeat == _seat.Value &&
+            decision.SeatMask == (1 << _seat.Value) && decision.Actions.All(row => row.Seat == _seat.Value)));
 
-    public ShadowReplaySelection(ICardSelectHostView view, CardSelectContext context, IReadOnlyList<CardModel> picks)
+    public ShadowReplaySelection(ICardSelectHostView view, CardSelectContext context, IReadOnlyList<CardModel> picks, int? seat = null)
     {
         _view = view;
         _context = context;
         _picks = picks;
+        _seat = seat;
     }
 
     public int Next(Decision decision)
     {
-        if (decision.Kind != DecisionKind.CardSelect || !ReferenceEquals(decision.Source, _view))
+        if (!IsCurrentFrame(decision))
         {
             throw new InvalidOperationException("The host changed card-selection frames while a recorded choice was being applied.");
         }

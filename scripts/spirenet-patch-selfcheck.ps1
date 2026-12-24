@@ -564,3 +564,18 @@ Write-Host "OK: SpireNet v2.2 compatibility and exact policy-history patches pas
 
 Write-Host "OK: SpireNet v1.1 legacy and v2.2 pretrained-policy source adapters passed for STS2 public v0.111.1 and public-beta v0.115.0."
 
+
+# Multiplayer prefix uses the pinned game's full MCR replay, not solo policy.
+$v22PrefixReplay = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Replay\McrReplayer.cs")
+foreach ($needle in @('RunPrefix(McrFile file','_prefixLocalId ?? runState.Players[0].NetId',
+    'saveProperty.SetValue(rm, false)', '_prefixChecksums.TryGetValue(d.id, out uint digest)',
+    '_r.ChecksumsGenerated != _prefixChecksums!.Count', 'ReadyForPlayerAction(local)',
+    'public void SettlePrefixBranch()', 'prefix_verified')) {
+    if (-not $v22PrefixReplay.Contains($needle)) { throw "Missing exact multiplayer MCR prefix: $needle" }
+}
+if (-not $v22Shadow.Contains('if (op == "mp_prefix")')) { throw "Missing private multiplayer prefix wire operation." }
+foreach ($name in @("MultiplayerPrefixInput.cs","MultiplayerPrefixAdvisor.cs")) {
+    if (-not (Test-Path (Join-Path $v22HostRoot ("SpireHost.Search\" + $name)))) {
+        throw "Missing multiplayer prefix source: $name"
+    }
+}

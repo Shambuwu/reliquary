@@ -784,19 +784,6 @@ function replayBooleanField(owner: ScryObject, name: string): ReplayFieldRead<bo
   }
 }
 
-function replayIdField(owner: ScryObject, name: string): ReplayFieldRead<string> {
-  try {
-    const value = owner.field(name, true);
-    if (value === null || value === undefined) return { ok: true, value: null };
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
-      return { ok: false, value: null };
-    }
-    return { ok: true, value: String(value) };
-  } catch {
-    return { ok: false, value: null };
-  }
-}
-
 /**
  * NetUsePotionAction represents combat target and player target independently
  * as CLR Nullable<uint>/Nullable<ulong>. A native get() may expose either the
@@ -895,7 +882,7 @@ export function replayEvent(event: CombatReplayEventModel, index: number): RawCo
         if (actionType === "NetPlayCardAction") {
           const cardRead = replayObjectField(action, "card");
           const modelRead = replayObjectField(action, "modelId");
-          const targetRead = replayNumberField(action, "targetId");
+          const targetRead = replayNullableTarget(action, "targetId", replayPotionTargetId);
           const missing: string[] = [];
           let cardIndex: number | null = null;
           let modelId: string | null = null;
@@ -1029,7 +1016,7 @@ export function replayEvent(event: CombatReplayEventModel, index: number): RawCo
         const choiceCombatCardIndexes = choiceType === 2 ? choice!.ChoiceCombatCardIndexes : null;
         const choiceDeckCardIndexes = choiceType === 3 ? choice!.ChoiceDeckCardIndexes : null;
         const choiceCanonicalCardIds = choiceType === 1 ? choice!.ChoiceCanonicalCardIds : null;
-        const choicePlayerId = choice && choiceType === 5 ? replayIdField(choice, "playerId").value : null;
+        const choicePlayerId = choice && choiceType === 5 ? replayNullableTarget(choice, "playerId", replayPotionPlayerId).value : null;
         const missing = !playerId ? "playerId" :
           choiceId === null || choiceId < 0 || choiceId > 0xffffffff ? "choiceId" :
           !choice ? (result.diagnostic ?? "playerChoiceResult") :

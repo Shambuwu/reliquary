@@ -40,12 +40,36 @@ internal static class ShadowDecisionSnapshot
 
     public static JsonObject Capture(RunContext ctx, Decision decision)
     {
+        if (ctx.SeatCount != 1)
+            throw new InvalidOperationException("Multiplayer projection requires an explicit restored seat.");
+        return CapturePlayer(ctx, decision, ctx.LocalPlayer, null);
+    }
+
+    // The caller must first attest the ordered roster using the restored
+    // checkpoint and live native sample. Never infer a seat from character ID.
+    // The ulong is the actual restored host ID (not an unchecked live ID).
+    internal static Player ResolveRestoredSeat(RunContext ctx, int seat, ulong restoredNetId)
+    {
+        if (ctx.SeatCount < 2 || ctx.SeatCount > 4 || seat < 0 || seat >= ctx.SeatCount ||
+            ctx.Seats.Count != ctx.SeatCount ||
+            ctx.Seats.Select(p => p.NetId).Distinct().Count() != ctx.SeatCount ||
+            ctx.Seats[seat].NetId != restoredNetId)
+            throw new InvalidOperationException("Restored local seat identity is not proven.");
+        return ctx.Seats[seat];
+    }
+
+    internal static JsonObject CaptureForSeat(RunContext ctx, Decision decision, int seat, ulong restoredNetId)
+    {
+        return CapturePlayer(ctx, decision, ResolveRestoredSeat(ctx, seat, restoredNetId), seat);
+    }
+
+    private static JsonObject CapturePlayer(RunContext ctx, Decision decision, Player player, int? projectionSeat)
+    {
         if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
         {
             throw new InvalidOperationException("Decision snapshots are only available during active combat.");
         }
 
-        Player player = ctx.LocalPlayer;
         var pcs = player.PlayerCombatState ?? throw new InvalidOperationException("PlayerCombatState is unavailable.");
         var combat = room.CombatState;
         CardSelectContext? selectionContext = decision.Context as CardSelectContext;
@@ -57,10 +81,8 @@ internal static class ShadowDecisionSnapshot
             Creature? target = action.Target.IsNone ? null : action.Target.Creature;
             CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
             string fingerprint = Fingerprint(action, ctx);
-            var potion = action.Source.Kind == RefKind.PotionSlot &&
-                action.Source.Index >= 0 && action.Source.Index < player.PotionSlots.Count
-                ? player.PotionSlots[action.Source.Index]
-                : null;
+            Player actor = ActionOwner(action, ctx);
+            var potion = ActionPotion(action, actor, ctx.SeatCount > 1);
             string? sourceId = card?.Id.Entry ?? potion?.Id.Entry;
             string? targetType = action.Verb == Verb.PlayCard ? card?.TargetType.ToString()
                 : action.Verb == Verb.UsePotion ? potion?.TargetType.ToString()
@@ -68,6 +90,7 @@ internal static class ShadowDecisionSnapshot
             JsonObject item = new JsonObject
             {
                 ["index"] = i,
+                ["seat"] = action.Seat,
                 ["fingerprint"] = fingerprint,
                 ["verb"] = action.Verb.ToString(),
                 ["decision_kind"] = decision.Kind.ToString(),
@@ -101,7 +124,7 @@ internal static class ShadowDecisionSnapshot
                 ["target_model_id"] = target?.ModelId.Entry,
                 ["target_name"] = target?.Name,
                 ["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally",
-                ["target_is_self"] = target != null && ReferenceEquals(target, player.Creature),
+                ["target_is_self"] = target != null && ReferenceEquals(target, actor.Creature),
                 ["target_type"] = targetType,
                 ["target_hp"] = target?.CurrentHp,
                 ["target_block"] = target?.Block,
@@ -218,14 +241,48 @@ internal static class ShadowDecisionSnapshot
             state["player"]!["orb_queue"] = CaptureOrbQueue(pcs.OrbQueue);
         if (player.Character.Id.Entry is "FOOL" or "THE_FOOL")
             state["player"]!["arrow_slots"] = CaptureFoolArrowSlots(pcs.Arrows);
+        // Per-seat metrics are not a completed hypothetical outcome. They
+        // identify each present player independently of character/class and
+        // never infer that a missing enemy was killed.
+        if (projectionSeat.HasValue)
+        {
+            state["projected_seat"] = projectionSeat.Value;
+            JsonArray seats = new JsonArray();
+            for (int i = 0; i < ctx.SeatCount; i++)
+            {
+                Player seatPlayer = ctx.Seats[i];
+                Creature creature = seatPlayer.Creature;
+                var seatState = seatPlayer.PlayerCombatState
+                    ?? throw new InvalidOperationException("A restored seat has no combat state.");
+                seats.Add(new JsonObject
+                {
+                    ["seat"] = i,
+                    ["combat_id"] = creature.CombatId,
+                    ["current_hp"] = creature.CurrentHp,
+                    ["max_hp"] = creature.MaxHp,
+                    ["block"] = creature.Block,
+                    ["energy"] = seatState.Energy,
+                    ["max_energy"] = seatPlayer.MaxEnergy,
+                    ["stars"] = seatState.Stars,
+                    ["alive"] = creature.IsAlive
+                });
+            }
+            state["seat_metrics"] = seats;
+        }
         // StateSignature adds hidden RNG and run internals. The serialized
         // live projection adds modifiers and lifecycle fields omitted by that hash.
         string stateSignature = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
             "|" + decision.Kind + "|" + state.ToJsonString() + "|" +
             string.Join(";", decision.Actions.Select(action => Fingerprint(action, ctx)));
 
+        if (ctx.SeatCount > 1)
+            stateSignature += "|seats:" + ctx.SeatCount + ":" + decision.ActingSeat + ":" + decision.SeatMask;
+
         return new JsonObject
         {
+            ["seat_count"] = ctx.SeatCount,
+            ["acting_seat"] = decision.ActingSeat,
+            ["seat_mask"] = decision.SeatMask,
             ["decision_kind"] = decision.Kind.ToString(),
             ["action_count"] = decision.Actions.Count,
             ["actions"] = actions,
@@ -403,15 +460,15 @@ internal static class ShadowDecisionSnapshot
     {
         Creature? target = action.Target.IsNone ? null : action.Target.Creature;
         CardModel? card = action.Source.Kind == RefKind.Card ? action.Source.Card : null;
+        Player? actor = ctx == null ? null : ActionOwner(action, ctx);
         string sourceId = "-";
         if (card != null)
         {
             sourceId = card.Id.Entry;
         }
-        else if (ctx != null && action.Source.Kind == RefKind.PotionSlot &&
-                 action.Source.Index >= 0 && action.Source.Index < ctx.LocalPlayer.PotionSlots.Count)
+        else if (ctx != null && actor != null)
         {
-            sourceId = ctx.LocalPlayer.PotionSlots[action.Source.Index]?.Id.Entry ?? "-";
+            sourceId = ActionPotion(action, actor, ctx.SeatCount > 1)?.Id.Entry ?? "-";
         }
 
         string cardPart = card == null
@@ -422,7 +479,28 @@ internal static class ShadowDecisionSnapshot
               card.EnergyCost.GetResolved() + ":" + card.EnergyCost.CostsX;
         string targetPart = target?.CombatId?.ToString() ?? "-";
         string targetModel = target?.ModelId.Entry ?? "-";
-        return action.Verb + "|" + action.Source.Kind + "|" + action.Source.Index + "|" +
+        string fingerprint = action.Verb + "|" + action.Source.Kind + "|" + action.Source.Index + "|" +
                sourceId + "|" + cardPart + "|" + targetPart + "|" + targetModel;
+        return ctx != null && ctx.SeatCount > 1 ? action.Seat + "|" + fingerprint : fingerprint;
+    }
+
+    private static Player ActionOwner(LegalAction action, RunContext ctx)
+    {
+        if (ctx.SeatCount == 1)
+            return ctx.LocalPlayer;
+        if (action.Seat < 0 || action.Seat >= ctx.SeatCount)
+            throw new InvalidOperationException("Decision action has no valid actor seat.");
+        return ctx.Seats[action.Seat];
+    }
+
+    private static PotionModel? ActionPotion(LegalAction action, Player actor, bool multiSeat)
+    {
+        if (action.Source.Kind != RefKind.PotionSlot)
+            return null;
+        // GameRef.OfPotionSlot carries the actual owning Player as its Object.
+        if (multiSeat && !ReferenceEquals(action.Source.Object, actor))
+            throw new InvalidOperationException("Decision potion owner differs from the action seat.");
+        int slot = action.Source.Index;
+        return slot >= 0 && slot < actor.PotionSlots.Count ? actor.PotionSlots[slot] : null;
     }
 }

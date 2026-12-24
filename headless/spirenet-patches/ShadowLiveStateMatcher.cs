@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Orbs;
@@ -72,16 +74,80 @@ internal static class ShadowLiveStateMatcher
 
     public static (bool Matched, string Detail, int ComparedFields) Compare(RunContext ctx, JsonObject expected)
     {
+        if (ctx.SeatCount != 1)
+            return (false, "Multiplayer projection requires an explicit restored seat.", 0);
+        return ComparePlayer(ctx.Run, ctx.CombatManager, expected, ctx.LocalPlayer);
+    }
+
+    internal static (bool Matched, string Detail, int ComparedFields) CompareForSeat(
+        RunContext ctx, JsonObject expected, int seat, ulong restoredNetId)
+    {
+        Player player;
+        try { player = ShadowDecisionSnapshot.ResolveRestoredSeat(ctx, seat, restoredNetId); }
+        catch (InvalidOperationException) { return (false, "Restored local seat identity is not proven.", 0); }
+        return CompareTeamPlayer(ctx.Run, ctx.CombatManager, expected, seat, player);
+    }
+
+    // The game's own MCR replayer obtains a RunState without a RunDriver.
+    internal static (bool Matched, string Detail, int ComparedFields) CompareReplayPrefix(
+        RunState run, JsonObject expected, int seat, ulong restoredId)
+    {
+        if (run.Players.Count != 2 || seat < 0 || seat >= run.Players.Count ||
+            run.Players.Select(p=>p.NetId).Distinct().Count()!=run.Players.Count ||
+            run.Players[seat].NetId!=restoredId)
+            return (false,"Restored replay seat identity is not proven.",0);
+        return CompareTeamPlayer(run, CombatManager.Instance, expected, seat, run.Players[seat]);
+    }
+
+    private static (bool Matched, string Detail, int ComparedFields) CompareTeamPlayer(
+        RunState run, CombatManager manager, JsonObject expected, int seat, Player player)
+    {
+        // Independently observed seat-indexed metrics accompany the full
+        // local projection. This still does not attest teammate piles/powers
+        // or RNG; those require exact observed replay and further parity.
+        List<string> errors = new List<string>();
+        int compared = 0;
+        CheckInt(expected, "projected_seat", seat, errors, ref compared);
+        if (expected["seat_metrics"] is not JsonArray metrics || metrics.Count != run.Players.Count)
+            errors.Add("Complete ordered team metrics are missing.");
+        else
+        {
+            for (int i = 0; i < run.Players.Count; i++)
+            {
+                Player peer = run.Players[i];
+                var pcs = peer.PlayerCombatState;
+                string prefix = "seat_metrics[" + i + "].";
+                if (pcs == null || metrics[i] is not JsonObject row)
+                {
+                    errors.Add(prefix + "state missing");
+                    continue;
+                }
+                CheckInt(row, "seat", i, prefix + "seat", errors, ref compared);
+                CheckInt(row, "current_hp", peer.Creature.CurrentHp, prefix + "current_hp", errors, ref compared);
+                CheckInt(row, "max_hp", peer.Creature.MaxHp, prefix + "max_hp", errors, ref compared);
+                CheckInt(row, "block", peer.Creature.Block, prefix + "block", errors, ref compared);
+                CheckInt(row, "energy", pcs.Energy, prefix + "energy", errors, ref compared);
+                CheckInt(row, "max_energy", peer.MaxEnergy, prefix + "max_energy", errors, ref compared);
+                CheckInt(row, "stars", pcs.Stars, prefix + "stars", errors, ref compared);
+            }
+        }
+        if (errors.Count != 0) return (false, string.Join("; ", errors), compared);
+        var local = ComparePlayer(run, manager, expected, player);
+        return (local.Matched, local.Detail, compared + local.ComparedFields);
+    }
+
+    private static (bool Matched, string Detail, int ComparedFields) ComparePlayer(
+        RunState run, CombatManager manager, JsonObject expected, Player player)
+    {
         List<string> mismatches = new List<string>();
         int compared = 0;
         bool ostyUnobserved = false;
-        if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
+        if (run.CurrentRoom is not CombatRoom room || !manager.IsInProgress)
         {
             return (false, "The restored host is not in an active combat room.", 0);
         }
 
         var combat = room.CombatState;
-        Player player = ctx.LocalPlayer;
         var pcs = player.PlayerCombatState;
         if (pcs == null)
         {

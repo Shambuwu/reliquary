@@ -1,5 +1,5 @@
 import type { GodotContext } from './godot'
-import { LocalContext, NGame, NRun, RunManager } from './models'
+import { LocalContext, NGame, NRun, RunManager, Player } from './models'
 import { List, ScryObject } from './scryObject'
 import { replayEvent, type RawCombatReplay } from './readers'
 import { exactNetId, readPlayerNetId } from './playerNetId'
@@ -45,6 +45,121 @@ function address(object: ScryObject): string {
   return String(value)
 }
 
+type ReplaySeatFence = Pick<RawCombatReplay, 'version' | 'gitCommit' | 'headerComplete' |
+  'replayToken' | 'runStartTime' | 'checkpointStartTime' | 'eventCount' | 'checkpointPlayerCount'> &
+  Partial<Pick<RawCombatReplay, 'checksumCount' | 'nextChecksumId'>>
+
+const uint32 = (value:unknown):number|null => {
+  const n=typeof value==='bigint'?Number(value):value
+  return typeof n==='number'&&Number.isInteger(n)&&n>=0&&n<=0xffffffff?n:null
+}
+function sampleChecksums(replay:ScryObject,delta:ReplaySeatFence){
+  const list=new List(replay.object('checksumData'),ScryObject)
+  const count=list.length,version=list.version
+  if(!Number.isInteger(count)||count<0||count>16384||!Number.isInteger(version)||
+     count!==delta.checksumCount||uint32(delta.nextChecksumId)===null)throw new MalformedSeatProof()
+  const result:{id:number;checksum:number}[]=[]
+  for(let i=0;i<count;i++){
+    const item=list.at(i)
+    if(!item)throw new MalformedSeatProof()
+    const data=new ScryObject(item.object('checksumData'))
+    const id=uint32(data.unsafe('id')),checksum=uint32(data.unsafe('checksum'))
+    if(id===null||checksum===null||id!==delta.nextChecksumId!+i)throw new MalformedSeatProof()
+    result.push({id,checksum})
+  }
+  if(list.version!==version||list.field('_size')!==count)throw new MalformedSeatProof()
+  return result
+}
+
+function sampleSeatContext(context: GodotContext, delta: ReplaySeatFence, includeMetrics = false) {
+  const scene = NGame.getInstance(context).getCurrentScene()
+  if (scene?.className !== NRun.ClassName) return null
+  const state = (scene as NRun)._state
+  const manager = RunManager.getInstance(context)
+  const replay = manager?.CombatReplayWriter?.Replay
+  const checkpoint = replay?.Checkpoint
+  if (!state || !manager || !replay || !checkpoint) return null
+  if (manager._startTime !== delta.runStartTime ||
+      checkpoint.number('StartTime', true) !== delta.checkpointStartTime ||
+      replay.Version !== delta.version || replay.GitCommit !== delta.gitCommit) {
+    throw new MalformedSeatProof()
+  }
+  const local = LocalContext.NetId(context)
+  if (local === null) return null
+  if (local === undefined) throw new MalformedSeatProof()
+  let saveOwner: 'host' | 'guest' | 'unknown' = 'unknown'
+  if (includeMetrics) {
+    // NetGameType: None=0, Singleplayer=1, Host=2, Client=3, Replay=4.
+    // Only the real host writes current_run_mp.save on this pinned build.
+    try {
+      const type = new ScryObject(manager.object('NetService')).number('Type')
+      saveOwner = type === 2 ? 'host' : type === 3 ? 'guest' : 'unknown'
+    } catch { /* a missing role is not a host */ }
+  }
+  const eventList = replay.Events
+  const eventVersion = eventList.version
+  if (!Number.isInteger(eventVersion) || !Number.isSafeInteger(eventList.length) || eventList.length < 0) {
+    throw new MalformedSeatProof()
+  }
+  const liveList = new List(state.object('_players'), ScryObject)
+  const live = roster(liveList)
+  const saved = roster(new List(checkpoint.object('Players'), ScryObject))
+  const metrics = includeMetrics ? live.ids.map((id, i) => {
+    const raw = liveList.at(i)
+    if (!raw) throw new MalformedSeatProof()
+    const player = new Player(raw.obj)
+    if (player.NetId !== id) throw new MalformedSeatProof()
+    const creature = player.Creature
+    const pcs = player.PlayerCombatState
+    if (!pcs) throw new MalformedSeatProof()
+    const row = { seat: saved.ids.indexOf(id), currentHp: creature._currentHp,
+      maxHp: creature._maxHp, block: creature._block, energy: pcs._energy,
+      maxEnergy: player.MaxEnergy, stars: pcs.Stars }
+    if (row.seat < 0 || !Object.values(row).every(v => Number.isInteger(v) && v >= 0 && v <= 0x7fffffff) ||
+      row.currentHp > row.maxHp) throw new MalformedSeatProof()
+    return row
+  }).sort((a,b) => a.seat-b.seat) : null
+  return {
+    eventList, local,
+    fence: [address(state),address(replay),address(checkpoint),address(eventList),eventList.length,eventVersion],
+    live, saved, metrics, saveOwner, checksums:includeMetrics?sampleChecksums(replay,delta):null
+  }
+}
+
+/** Private in-memory proof for headless replay. Never forward to the renderer,
+ * recorder, console or telemetry. Raw UInt64 strings are used exclusively to
+ * bind the real saved roster and local actor; metrics are in saved seat order. */
+export interface MultiplayerCheckpointContext {
+  localId: string
+  saveOwner: 'host' | 'guest' | 'unknown'
+  savedRoster: string[]
+  liveOrder: number[]
+  localSeat: number
+  replayToken: string
+  eventCount: number
+  checksums: {id:number;checksum:number}[]
+  metrics: {seat:number; currentHp:number; maxHp:number; block:number; energy:number; maxEnergy:number; stars:number}[]
+}
+
+export function readMultiplayerCheckpointContext(context: GodotContext, delta: ReplaySeatFence): MultiplayerCheckpointContext | null {
+  if (delta.version !== 'v0.115.0' || delta.gitCommit !== '5b7e59a8' ||
+      !delta.headerComplete || !delta.replayToken || delta.runStartTime === null ||
+      delta.runStartTime !== delta.checkpointStartTime || delta.checkpointPlayerCount !== 2) return null
+  try {
+    const first = sampleSeatContext(context, delta, true)
+    if (!first || !first.metrics || !first.checksums || first.fence[1] !== delta.replayToken ||
+        first.eventList.length !== delta.eventCount || first.saved.ids.length !== 2 ||
+        first.live.ids.length !== 2 || !first.saved.ids.includes(first.local) ||
+        first.live.ids.some(id => !first.saved.ids.includes(id))) return null
+    const second = sampleSeatContext(context, delta, true)
+    if (!second || JSON.stringify([first.local,first.fence,first.live,first.saved,first.metrics,first.saveOwner,first.checksums]) !==
+        JSON.stringify([second.local,second.fence,second.live,second.saved,second.metrics,second.saveOwner,second.checksums])) return null
+    return {localId:first.local, saveOwner:first.saveOwner, savedRoster:first.saved.ids.slice(), localSeat:first.saved.ids.indexOf(first.local),
+      liveOrder:first.live.ids.map(id=>first.saved.ids.indexOf(id)), replayToken:delta.replayToken,
+      eventCount:delta.eventCount, metrics:first.metrics,checksums:first.checksums}
+  } catch { return null }
+}
+
 /** Read only the pinned schema, entirely inside the reader. The one return
  * type contains no identifiers, addresses, model names, paths or raw payloads. */
 export function readSeatProbe(context: GodotContext, delta: Pick<RawCombatReplay,
@@ -54,35 +169,7 @@ export function readSeatProbe(context: GodotContext, delta: Pick<RawCombatReplay
       !delta.headerComplete || !delta.replayToken ||
       delta.runStartTime === null || delta.runStartTime !== delta.checkpointStartTime) return {status:'unavailable'}
   try {
-    const sample = () => {
-      const scene = NGame.getInstance(context).getCurrentScene()
-      if (scene?.className !== NRun.ClassName) return null
-      const state = (scene as NRun)._state
-      const manager = RunManager.getInstance(context)
-      const replay = manager?.CombatReplayWriter?.Replay
-      const checkpoint = replay?.Checkpoint
-      if (!state || !manager || !replay || !checkpoint) return null
-      if (manager._startTime !== delta.runStartTime ||
-          checkpoint.number('StartTime', true) !== delta.checkpointStartTime ||
-          replay.Version !== delta.version || replay.GitCommit !== delta.gitCommit) {
-        throw new MalformedSeatProof()
-      }
-      const local = LocalContext.NetId(context)
-      if (local === null) return null
-      if (local === undefined) throw new MalformedSeatProof()
-      const eventList = replay.Events
-      const eventVersion = eventList.version
-      if (!Number.isInteger(eventVersion) || !Number.isSafeInteger(eventList.length) || eventList.length < 0) {
-        throw new MalformedSeatProof()
-      }
-      return {
-        eventList, local,
-        fence: [address(state),address(replay),address(checkpoint),address(eventList),eventList.length,eventVersion],
-        live: roster(new List(state.object('_players'), ScryObject)),
-        saved: roster(new List(checkpoint.object('Players'), ScryObject))
-      }
-    }
-    const first = sample()
+    const first = sampleSeatContext(context, delta)
     if (!first) return {status:'unavailable'}
     const {local, live, saved, eventList} = first
     if (first.fence[1] !== delta.replayToken || eventList.length !== delta.eventCount ||
@@ -119,7 +206,7 @@ export function readSeatProbe(context: GodotContext, delta: Pick<RawCombatReplay
         choiceType:Number.isInteger(event.choiceType) && event.choiceType! >= 1 && event.choiceType! <= 6 ? event.choiceType : null
       })
     }
-    const second = sample()
+    const second = sampleSeatContext(context, delta)
     if (!second || JSON.stringify([local,first.fence,live,saved]) !==
       JSON.stringify([second.local,second.fence,second.live,second.saved])) return {status:'malformed'}
     return {status:'multiplayer',localSeat:saved.ids.indexOf(local),liveOrder:live.ids.map(id => saved.ids.indexOf(id)),

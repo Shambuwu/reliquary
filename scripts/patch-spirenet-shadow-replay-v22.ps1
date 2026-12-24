@@ -588,3 +588,170 @@ $shadow = Replace-ExactOnce $shadow $cacheAnchor $headerMethods "typed replay he
 
 Set-Content -Path $shadowPath -Value $shadow -NoNewline -Encoding utf8
 Write-Host "SpireNet v2.2 exact MCR replay and policy observation history adapter installed."
+
+# Multiplayer uses SpireNet's actual game MCR replay facility, not a
+# manufactured co-op lobby or the single-player policy-row replay path.
+# This isolated prefix request returns only after game-generated checksums
+# and the local/teammate live projection all agree.
+foreach ($name in @("MultiplayerPrefixInput.cs", "MultiplayerPrefixAdvisor.cs")) {
+    $source = Join-Path $PatchRoot $name
+    if (-not (Test-Path $source)) { throw "Missing multiplayer prefix source: $name" }
+    Copy-Item -Force $source (Join-Path $HostRoot ("SpireHost.Search\" + $name))
+}
+$searchProjectPath = Join-Path $HostRoot "SpireHost.Search\SpireHost.Search.csproj"
+$searchProject = Get-Content -Raw -Path $searchProjectPath
+$searchProject = Replace-ExactOnce $searchProject '    <SpireHostRef Include="Obs" />' ('    <SpireHostRef Include="Obs" />' + [string][char]10 + '    <SpireHostRef Include="Replay" />') "isolated multiplayer replay library reference"
+Set-Content -Path $searchProjectPath -Value $searchProject -NoNewline -Encoding utf8
+
+$mcrPath = Join-Path $HostRoot "SpireHost.Replay\McrReplayer.cs"
+$mcr = Get-Content -Raw -Path $mcrPath
+$prefixFieldsBefore = '    public McrReplayResult Run(McrFile file, ReplayOptions? options = null)'
+$prefixFieldsAfter = @'
+    private IReadOnlyDictionary<uint,uint>? _prefixChecksums;
+    private ulong? _prefixLocalId;
+    private Func<RunState,JsonObject>? _prefixCallback;
+    private JsonObject? _prefixOutput;
+    private bool _insidePrefixCallback;
+
+    // Run the real multi-client game replay up to the exact observed prefix,
+    // with an in-engine callback before teardown. Existing .mcr full-combat
+    // tools remain unchanged. No file read/write or live-client action.
+    public (McrReplayResult Result, JsonObject? Output) RunPrefix(McrFile file,
+        ulong localId, IReadOnlyDictionary<uint,uint> checksums,
+        Func<RunState,JsonObject> callback)
+    {
+        if (_prefixCallback != null) throw new InvalidOperationException("Prefix replay already active.");
+        _prefixChecksums = checksums;
+        _prefixLocalId = localId;
+        _prefixCallback = callback;
+        _prefixOutput = null;
+        _insidePrefixCallback = false;
+        try
+        {
+            var result = Run(file, new ReplayOptions { ContinueAfterDivergence = false });
+            return (result, result.Status == "prefix_verified" && result.NetworkAttempts == 0 ? _prefixOutput : null);
+        }
+        finally
+        {
+            _prefixChecksums = null;
+            _prefixLocalId = null;
+            _prefixCallback = null;
+            _prefixOutput = null;
+            _insidePrefixCallback = false;
+        }
+    }
+
+    public void SettlePrefixBranch()
+    {
+        if (!_insidePrefixCallback) throw new InvalidOperationException("No verified replay prefix.");
+        WaitQuiet(() => false);
+    }
+
+    public McrReplayResult Run(McrFile file, ReplayOptions? options = null)
+'@
+$mcr = Replace-ExactOnce $mcr $prefixFieldsBefore $prefixFieldsAfter "MCR prefix API"
+$mcr = Replace-ExactOnce $mcr '            ChecksumsRecorded = replay.checksumData.Count,' '            ChecksumsRecorded = _prefixChecksums?.Count ?? replay.checksumData.Count,' "MCR expected live checksum count"
+$setupBefore = @'
+            ulong netId = runState.Players[0].NetId;          // the anonymised id of the save: keep it (oracle-mod.md 10.2)
+            rm.SetUpReplay(runState, replay, netId);
+            rm.CombatStateSynchronizer.IsDisabled = true;
+'@
+$setupAfter = @'
+            ulong netId = _prefixLocalId ?? runState.Players[0].NetId;
+            if (_prefixCallback != null && (!MegaCrit.Sts2.Core.TestSupport.TestMode.IsOn ||
+                runState.Players.Count != 2 || !runState.Players.Any(p => p.NetId == netId)))
+                throw new InvalidOperationException("Prefix requires the isolated test engine and exact local identity.");
+            rm.SetUpReplay(runState, replay, netId);
+            if (_prefixCallback != null)
+            {
+                // SetUpReplay initializes saved state using the transport-free
+                // NetReplayGameService, but sets ShouldSave=true in the game.
+                // Turn it off before Launch, while the headless profile and
+                // network guard remain in force. No real game save is opened.
+                var saveProperty = typeof(RunManager).GetProperty("ShouldSave",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+                if (saveProperty == null || !saveProperty.CanWrite) throw new InvalidOperationException("Cannot disable replay saves.");
+                saveProperty.SetValue(rm, false);
+                if (rm.ShouldSave) throw new InvalidOperationException("Replay saving is not disabled.");
+            }
+            rm.CombatStateSynchronizer.IsDisabled = true;
+'@
+$mcr = Replace-ExactOnce $mcr $setupBefore $setupAfter "MCR actual local player and save isolation"
+$mcr = Replace-ExactOnce $mcr '            rm.ChecksumTracker.LoadReplayChecksums(replay.checksumData, replay.nextChecksumId);' '            rm.ChecksumTracker.LoadReplayChecksums(_prefixChecksums == null ? replay.checksumData : null!, replay.nextChecksumId);' "MCR prefix digest comparison uses original live IDs"
+$endBefore = @'
+            // let the last actions finish (the recording ends with the combat or the death)
+            WaitQuiet(() => !CombatManager.Instance.IsInProgress);
+            _r.CombatEnded = !CombatManager.Instance.IsInProgress;
+            _r.HostPlayerDead = runState.Players[0].Creature.IsDead;
+            _r.PlayersDead = runState.Players.Count(p => p.Creature.IsDead);
+            Classify();
+'@
+$endAfter = @'
+            if (_prefixCallback != null)
+            {
+                Player local = runState.GetPlayer(_prefixLocalId!.Value)
+                    ?? throw new InvalidOperationException("Replay local player is absent.");
+                WaitQuiet(() => ReadyForPlayerAction(local));
+                if (!ReadyForPlayerAction(local) || !CollectorDecision(local))
+                    throw new ReplayStepException("not_ready", "The local combat decision has not settled.", null);
+                if (_r.EventsInjected != replay.events.Count || _r.Mismatched != 0 ||
+                    _r.MissingInReplay != 0 || _r.Matched == 0 ||
+                    _r.ChecksumsGenerated != _prefixChecksums!.Count)
+                    throw new ReplayStepException("diverged", "The original multiplayer replay checksums did not match.", null);
+                if (SpireHost.Patches.NetworkGuard.NetworkAttempts != networkBefore || rm.ShouldSave)
+                    throw new ReplayStepException("error", "The isolated replay guard failed.", null);
+                _insidePrefixCallback = true;
+                // Hypothetical local work, if any, is after the proven
+                // prefix; no new checksum is mistaken for a historical one.
+                rm.ChecksumTracker.IsEnabled = false;
+                _prefixOutput = _prefixCallback(runState);
+                _r.Status = "prefix_verified";
+            }
+            else
+            {
+                // let the last actions finish (the recording ends with the combat or the death)
+                WaitQuiet(() => !CombatManager.Instance.IsInProgress);
+                _r.CombatEnded = !CombatManager.Instance.IsInProgress;
+                _r.HostPlayerDead = runState.Players[0].Creature.IsDead;
+                _r.PlayersDead = runState.Players.Count(p => p.Creature.IsDead);
+                Classify();
+            }
+'@
+$mcr = Replace-ExactOnce $mcr $endBefore $endAfter "MCR prefix stop instead of combat-end rollout"
+$checksumBefore = @'
+    private void OnChecksum(NetChecksumData d, string context, NetFullCombatState state)
+    {
+        _r.ChecksumsGenerated++;
+'@
+$checksumAfter = @'
+    private void OnChecksum(NetChecksumData d, string context, NetFullCombatState state)
+    {
+        if (_insidePrefixCallback) return;
+        _r.ChecksumsGenerated++;
+        if (_prefixChecksums != null)
+        {
+            // These are numeric checksums from the un-anonymized LIVE MCR.
+            // Every original NetId is retained in the restored save.
+            if (!_prefixChecksums.TryGetValue(d.id, out uint digest)) _r.MissingInReplay++;
+            else if (digest == d.checksum) _r.Matched++;
+            else _r.Mismatched++;
+            return;
+        }
+'@
+$mcr = Replace-ExactOnce $mcr $checksumBefore $checksumAfter "MCR original live checksum validation"
+Set-Content -Path $mcrPath -Value $mcr -NoNewline -Encoding utf8
+
+# Retain the existing framed protocol. This operation is distinct from
+# shadow_run; it never enters the single-player model/planner.
+$prefixOpBefore = '            if (op == "shadow_run")'
+$prefixOpAfter = @'
+            if (op == "mp_prefix")
+            {
+                SendDone(output, MultiplayerPrefixAdvisor.Run(session, req), null);
+                continue;
+            }
+            if (op == "shadow_run")
+'@
+$shadow = Replace-ExactOnce $shadow $prefixOpBefore $prefixOpAfter "multiplayer prefix operation"
+Set-Content -Path $shadowPath -Value $shadow -NoNewline -Encoding utf8
+Write-Host "SpireNet v2.2 isolated multiplayer MCR prefix operation installed."

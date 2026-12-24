@@ -686,7 +686,33 @@ export interface Sts2CombatAdvisorStep {
   starsAfter?: number | null
 }
 
+export interface Sts2MultiplayerCardComparison {
+  cardId: string
+  upgrade: number
+  handIndex: number
+  targetName: string | null
+  targetSide: 'ally' | 'enemy' | null
+  enemyHpRemoved: number
+  enemyBlockRemoved: number
+  localHpDelta: number
+  localBlockDelta: number
+  localEnergyDelta: number
+  teammateHpDelta: number
+  teammateBlockDelta: number
+  bestDamage: boolean
+  bestBlock: boolean
+}
+export interface Sts2MultiplayerComparison {
+  cards: Sts2MultiplayerCardComparison[]
+  checked: number
+  total: number
+  pending: boolean
+  localSeat: number
+}
+
 export interface Sts2HeadlessAdvisorState {
+  /** Measured local immediate co-op card outcomes; not a trained policy. */
+  multiplayerComparison?: Sts2MultiplayerComparison | null
   diagnosticKind?: 'replay-retrying' | 'state-mismatch' | 'host-repair' | 'multiplayer'
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null

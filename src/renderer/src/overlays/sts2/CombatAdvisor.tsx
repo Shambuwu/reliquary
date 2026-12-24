@@ -207,7 +207,41 @@ export function CombatAdvisor({
             </Warnings>
           )}
 
-          {headlessState?.recommendation ? (
+          {headlessState?.multiplayerComparison ? (
+            <>
+              <SectionHeading>
+                <span>CO-OP · YOUR CARD PLAYS</span>
+                <Coverage $partial={true}>BETA</Coverage>
+              </SectionHeading>
+              <EmptyNote>
+                {headlessState.multiplayerComparison.checked}/{headlessState.multiplayerComparison.total} card targets checked
+                {headlessState.multiplayerComparison.pending ? ' · testing…' : ''}
+                {' · Immediate effects only; no full-turn prediction.'}
+              </EmptyNote>
+              {headlessState.multiplayerComparison.cards.length === 0 ? (
+                <EmptyNote>{headlessState.multiplayerComparison.pending
+                  ? 'Simulating your valid local actions…'
+                  : 'No completed deterministic card effect to compare.'}</EmptyNote>
+              ) : headlessState.multiplayerComparison.cards.slice().sort((a,b)=>
+                Number(b.bestDamage||b.bestBlock)-Number(a.bestDamage||a.bestBlock)).map((row,i)=>(
+                <Action key={row.handIndex+'-'+row.targetName+'-'+i}>
+                  <ActionTop>
+                    <Order>{row.handIndex+1}</Order>
+                    <ActionName>{cardData?.[row.cardId]?.name ?? humanizeId(row.cardId)}{row.upgrade>0?'+':''}</ActionName>
+                    <Cost>{-row.localEnergyDelta}E</Cost>
+                  </ActionTop>
+                  {row.targetName ? <Target>{row.targetSide==='ally'?'Ally: ':'Target: '}{humanizeId(row.targetName)}</Target> : null}
+                  {row.bestDamage || row.bestBlock ? <Target>{[row.bestDamage?'Most immediate damage':null,row.bestBlock?'Most immediate block':null].filter(Boolean).join(' · ')}</Target> : null}
+                  <Explanation>
+                    {row.enemyHpRemoved} HP dmg · {row.enemyBlockRemoved} enemy block · {row.localBlockDelta>=0?'+':''}{row.localBlockDelta} block
+                    {row.localHpDelta!==0?' · '+(row.localHpDelta>0?'+':'')+row.localHpDelta+' HP':''}
+                    {row.teammateHpDelta!==0?' · ally HP '+(row.teammateHpDelta>0?'+':'')+row.teammateHpDelta:''}
+                    {row.teammateBlockDelta!==0?' · ally block '+(row.teammateBlockDelta>0?'+':'')+row.teammateBlockDelta:''}
+                  </Explanation>
+                </Action>
+              ))}
+            </>
+          ) : headlessState?.recommendation ? (
             <RecommendedSequence
               key={headlessState.replayEvents}
               recommendation={headlessState.recommendation}
@@ -263,7 +297,7 @@ export function CombatAdvisor({
           ) : null}
           {!isStub ? (
             <Disclosure open={['error', 'unavailable', 'rejected'].includes(headlessState?.status ?? '')}>
-              <summary>{headlessState?.recommendation ? 'Engine details' :
+              <summary>{headlessState?.recommendation || headlessState?.multiplayerComparison ? 'Engine details' :
                 headlessState?.detail === 'Drawing cards…' ? 'Drawing cards…' :
                 headlessState?.diagnosticKind === 'replay-retrying' ? 'Retrying replay read' :
                 headlessState?.diagnosticKind === 'state-mismatch' ? 'Replay mismatch' :
@@ -280,7 +314,8 @@ export function CombatAdvisor({
                   {headlessState?.diagnosticKind === 'replay-retrying' ? 'RETRYING READ' :
                     headlessState?.diagnosticKind === 'state-mismatch' ? 'STATE MISMATCH' :
                     headlessState?.diagnosticKind === 'host-repair' ? 'REPAIR NEEDED' :
-                    headlessState?.status === 'recommended'
+                    headlessState?.multiplayerComparison ? 'CO-OP LOCAL EFFECTS' :
+                  headlessState?.status === 'recommended'
                     ? headlessState.confidence === 'policy' ? 'POLICY READY' : 'ONLY LEGAL MOVE'
                     : headlessState?.status === 'inferring'
                       ? 'RUNNING PRETRAINED POLICY'
