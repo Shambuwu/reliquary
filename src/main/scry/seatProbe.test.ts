@@ -82,6 +82,26 @@ export function runSeatProbeTests() {
   guestSeatOne.manager.fields.NetService = new Native({Type:3})
   assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.localSeat,1)
   assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.saveOwner,'guest')
+  for(const count of [3,4]){
+    const team=fixture()
+    const ids=[team.host,team.guest,9007199254740993n,18446744073709551615n].slice(0,count)
+    for(let i=2;i<count;i++){
+      team.live.push(new Native({NetId:ids[i],Character:new Native({Id:new Native({Entry:'SILENT'})}),
+        Creature:new Native({_currentHp:12+i,_maxHp:70,_block:i}),
+        PlayerCombatState:new Native({_energy:i,_stars:0}),MaxEnergy:3}))
+    }
+    const teamList=list(team.live)
+    Object.assign(team.liveRoster.fields,teamList.fields)
+    // Unique local seat is the last player even with same-class teammates.
+    team.local.fields.NetId=ids[count-1]
+    team.manager.fields.NetService=new Native({Type:3})
+    team.checkpoint.fields.Players=list(ids.map(NetId=>new Native({NetId})))
+    const multi=readMultiplayerCheckpointContext(team.context,{...team.raw,checkpointPlayerCount:count})
+    assert.equal(multi?.localSeat,count-1)
+    assert.equal(multi?.metrics.length,count)
+    assert.equal(multi?.savedRoster[count-1],String(ids[count-1]))
+    assert.equal(multi?.metrics[count-1]?.currentHp,12+count-1)
+  }
   assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,eventCount:f.raw.eventCount+1}),null)
   assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,gitCommit:'not-pinned'}),null)
   const missingMetrics=fixture()

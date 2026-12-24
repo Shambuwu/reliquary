@@ -235,8 +235,8 @@ export function CombatAdvisor({
                   <Explanation>
                     {row.enemyHpRemoved} HP dmg · {row.enemyBlockRemoved} enemy block · {row.localBlockDelta>=0?'+':''}{row.localBlockDelta} block
                     {row.localHpDelta!==0?' · '+(row.localHpDelta>0?'+':'')+row.localHpDelta+' HP':''}
-                    {row.teammateHpDelta!==0?' · ally HP '+(row.teammateHpDelta>0?'+':'')+row.teammateHpDelta:''}
-                    {row.teammateBlockDelta!==0?' · ally block '+(row.teammateBlockDelta>0?'+':'')+row.teammateBlockDelta:''}
+                    {row.teammateHpDelta!==0?' · allies HP '+(row.teammateHpDelta>0?'+':'')+row.teammateHpDelta:''}
+                    {row.teammateBlockDelta!==0?' · allies block '+(row.teammateBlockDelta>0?'+':'')+row.teammateBlockDelta:''}
                   </Explanation>
                 </Action>
               ))}

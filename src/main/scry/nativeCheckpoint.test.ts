@@ -109,6 +109,22 @@ export function runNativeCheckpointTests(){
   },ids,ids[1],42)
   assert.equal(plan.localSeat,1)
   assert.equal(plan.json,trial.json)
+  for(const count of [3,4]){
+    const idsN=[18446744073709551612n,18446744073709551613n,18446744073709551614n,18446744073709551615n].slice(0,count)
+    const group=fullFixture()
+    group.run.values.Players=list(idsN.map((id,i)=>makePlayer(id,20+i)))
+    const projected=projectNativeCheckpoint(group.run)
+    assert.equal(projected.status,'observed')
+    if(projected.status!=='observed')continue
+    const planN=twoSeatCheckpoint(projected.json,{
+      status:'recording',headerComplete:true,checkpointPresent:true,version:'v0.115.0',gitCommit:'5b7e59a8',
+      modelIdHash:42,runStartTime:77,checkpointStartTime:77,checkpointActIndex:0,checkpointPlayerCount:count,
+      checkpointHasPreFinishedRoom:false,nextActionId:1,nextHookId:0,nextChecksumId:0,choiceIds:Array(count).fill(0),rewardIds:Array(count).fill(0)
+    },idsN.map(String),String(idsN.at(-1)),42)
+    assert.equal(planN.localSeat,count-1)
+    assert.equal(planN.roster.length,count)
+    assert.equal(planN.header.rewardIds.length,count)
+  }
   // Exact field even when getter missing and pinned CLR backing field is present.
   delete p1.values.NetId;p1.values['<NetId>k__BackingField']=18446744073709551614n
   assert.equal(projectNativeCheckpoint(run).status,'observed')

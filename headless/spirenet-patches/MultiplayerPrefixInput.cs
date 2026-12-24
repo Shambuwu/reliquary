@@ -35,11 +35,11 @@ internal sealed record MultiplayerPrefixInput(McrFile File, ulong LocalId, int L
                 .Equals(Str(plan,"sha256"),StringComparison.OrdinalIgnoreCase)) throw Invalid();
         var roster = Arr(plan["roster"]).Select(Id).ToArray();
         int seat = I32(plan,"localSeat");
-        if (roster.Length!=2 || roster[0]==roster[1] || seat<0 || seat>=roster.Length ||
+        if (roster.Length<2 || roster.Length>4 || roster.Distinct().Count()!=roster.Length || seat<0 || seat>=roster.Length ||
             roster[seat]!=Id(plan["local"])) throw Invalid();
         SerializableRun save = JsonSerializer.Deserialize(json, JsonSerializationUtility.GetTypeInfo<SerializableRun>())
             ?? throw Invalid();
-        if (save.PreFinishedRoom!=null || save.Players.Count!=2 ||
+        if (save.PreFinishedRoom!=null || save.Players.Count!=roster.Length ||
             !save.Players.Select(p=>p.NetId).SequenceEqual(roster) ||
             save.StartTime!=plan["start"]?.GetValue<long>() ||
             save.CurrentActIndex!=I32(plan,"act") || save.Modifiers.Count!=0 ||
@@ -53,7 +53,7 @@ internal sealed record MultiplayerPrefixInput(McrFile File, ulong LocalId, int L
             rewardIds=Arr(h["rewardIds"]).Select(v=>checked((int)U32(v))).ToList(),
             nextActionId=U32(h,"nextActionId"),nextHookId=U32(h,"nextHookId"),nextChecksumId=U32(h,"nextChecksumId"),
         };
-        if (replay.choiceIds.Count>2 || replay.rewardIds.Count!=2) throw Invalid();
+        if (replay.choiceIds.Count>roster.Length || replay.rewardIds.Count!=roster.Length) throw Invalid();
         JsonArray events=Arr(req["replayEvents"]);
         if(events.Count>16384) throw Invalid();
         for(int i=0;i<events.Count;i++)

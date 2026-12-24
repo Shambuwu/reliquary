@@ -281,7 +281,7 @@ export class GuestCheckpointGate {
 export function readGuestNativeCheckpoint(context:GodotContext, raw:RawCombatReplay,
     proof:MultiplayerCheckpointContext):GuestNativeCheckpoint|null{
   if(proof.saveOwner!=='guest'||raw.version!=='v0.115.0'||raw.gitCommit!=='5b7e59a8'||
-    raw.status!=='recording'||!raw.headerComplete||raw.checkpointPlayerCount!==2||
+    raw.status!=='recording'||!raw.headerComplete||raw.checkpointPlayerCount===null||raw.checkpointPlayerCount<2||raw.checkpointPlayerCount>4||
     raw.checkpointHasPreFinishedRoom!==false||raw.checkpointStartTime===null||
     raw.checkpointStartTime!==raw.runStartTime||raw.replayToken!==proof.replayToken||
     raw.eventCount!==proof.eventCount) return null

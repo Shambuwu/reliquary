@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.118 — three- and four-player co-op beta (test candidate)
+
+- Extend the exact original MCR replay, guest native checkpoint and host save admission to 2–4 players. Verify the complete ordered roster, full per-seat metrics, reward/choice counters and original combat checksums for every recorded participant. Retain the local player identity even for identical characters and guest seat 2 or 3.
+- Only the local player's legal card rows are compared; all other players' historical inputs are replay context. Ally HP/block changes are aggregated for the immediate local action, without suggesting another player's moves.
+- Tests for 2-, 3- and 4-player native checkpoints, source-shaped compiled C# replay contracts and local-only result routing. Still an experimental same-turn deterministic comparison; no pretrained multi-player model, potions, human follow-up choices or live game certification. Repair SpireNet after installation.
+
 ## 0.10.117 — two-player Combat Advisor beta (test candidate)
 
 - Implement a separate, isolated game MCR prefix replayer for the exact v0.115.0 profile. Historical actions, hooks, resumes and choices are reconstructed as the game's actual network event types. Before comparing cards, the original game-generated checksums, both players' seat-bound metrics and full local observed state must match.

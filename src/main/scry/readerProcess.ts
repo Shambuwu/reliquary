@@ -228,7 +228,7 @@ function poll(): void {
   }
   const replay = snapshot.combatReplay
   const multiplayerContext = replay.status === 'recording' &&
-    snapshot.nGame?.playerCount === 2 && snapshot.enemies?.isCombatInProgress === true
+    snapshot.nGame?.playerCount!=null && snapshot.nGame.playerCount>=2 && snapshot.nGame.playerCount<=4 && snapshot.enemies?.isCombatInProgress === true
     ? readMultiplayerCheckpointContext(context, replay) : null
   const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
   const replayFenceStable =

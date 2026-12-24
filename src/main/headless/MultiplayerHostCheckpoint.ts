@@ -8,8 +8,9 @@ import { twoSeatCheckpoint } from './twoSeatCheckpoint'
 // observed native checkpoint, never a stale solo/host file.
 export function prepareMultiplayerHostCheckpoint(raw: RawSnapshot, checkpoint: RawCombatReplayTap, hostModelHash: number) {
   const { replay, save, multiplayerContext: proof } = checkpoint
+  const seats=proof?.savedRoster.length??0
   if (!proof || !((proof.saveOwner === 'host' && save?.origin !== 'native-checkpoint') ||
-      (proof.saveOwner === 'guest' && save?.origin === 'native-checkpoint')) || raw.nGame?.playerCount !== 2 ||
+      (proof.saveOwner === 'guest' && save?.origin === 'native-checkpoint')) || seats<2||seats>4||raw.nGame?.playerCount!==seats ||
       proof.replayToken !== replay.replayToken || proof.eventCount !== replay.eventCount ||
       raw.combatReplay?.replayToken !== replay.replayToken || raw.combatReplay.eventCount !== replay.eventCount ||
       !raw.combatReplay.deltaComplete ||
@@ -21,10 +22,10 @@ export function prepareMultiplayerHostCheckpoint(raw: RawSnapshot, checkpoint: R
       replay.status !== 'recording' || !replay.complete || !replay.eventsComplete ||
       replay.events.length !== replay.eventCount || save?.status !== 'matched' || !save.saveJson ||
       save.startTime !== replay.checkpointStartTime || save.actIndex !== replay.checkpointActIndex ||
-      save.playerCount !== 2 || save.hasPreFinishedRoom !== replay.checkpointHasPreFinishedRoom ||
-      proof.savedRoster[proof.localSeat] !== proof.localId || proof.metrics.length !== 2 ||
-      proof.liveOrder.length !== 2 || new Set(proof.liveOrder).size !== 2 ||
-      !proof.liveOrder.every(seat => seat === 0 || seat === 1)) return null
+      save.playerCount !== seats || save.hasPreFinishedRoom !== replay.checkpointHasPreFinishedRoom ||
+      proof.savedRoster[proof.localSeat] !== proof.localId || proof.metrics.length !== seats ||
+      proof.liveOrder.length !== seats || new Set(proof.liveOrder).size !== seats ||
+      !proof.liveOrder.every(seat => Number.isInteger(seat)&&seat>=0&&seat<seats)) return null
   const live = buildHeadlessLiveState(raw)
   if (!live.ok) return null
   const team = proof.metrics.map((row,i) => {

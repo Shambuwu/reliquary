@@ -41,3 +41,10 @@ assert.equal(badBranches.result.cards.length,0)
 const stale=await evaluateMultiplayer(prepared,async()=>root,()=>false,()=>assert.fail('stale result not published'))
 assert.equal(stale.ok,false)
 console.log('Co-op local comparisons: exact prefix/seat/card/checksum, no stale or unresolved branch, separate damage/block results.')
+
+for(const seat of [2,3]){
+ const group={...prepared,plan:{localSeat:seat}};
+ const groupRoot={...root,local_seat:seat,candidates:rows.map(r=>({...r,seat}))};
+ const outcome=await evaluateMultiplayer(group,async req=>!req.candidate_fingerprint?groupRoot:{...branch(req),local_seat:seat},()=>true,()=>{});
+ assert.equal(outcome.ok,true);assert.equal(outcome.result.localSeat,seat);assert.equal(outcome.result.cards.length,3);
+}

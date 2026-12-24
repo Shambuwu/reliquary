@@ -144,12 +144,13 @@ export interface MultiplayerCheckpointContext {
 export function readMultiplayerCheckpointContext(context: GodotContext, delta: ReplaySeatFence): MultiplayerCheckpointContext | null {
   if (delta.version !== 'v0.115.0' || delta.gitCommit !== '5b7e59a8' ||
       !delta.headerComplete || !delta.replayToken || delta.runStartTime === null ||
-      delta.runStartTime !== delta.checkpointStartTime || delta.checkpointPlayerCount !== 2) return null
+      delta.runStartTime !== delta.checkpointStartTime || delta.checkpointPlayerCount === null ||
+      delta.checkpointPlayerCount < 2 || delta.checkpointPlayerCount > MAX_SEATS) return null
   try {
     const first = sampleSeatContext(context, delta, true)
     if (!first || !first.metrics || !first.checksums || first.fence[1] !== delta.replayToken ||
-        first.eventList.length !== delta.eventCount || first.saved.ids.length !== 2 ||
-        first.live.ids.length !== 2 || !first.saved.ids.includes(first.local) ||
+        first.eventList.length !== delta.eventCount || first.saved.ids.length !== delta.checkpointPlayerCount ||
+        first.live.ids.length !== first.saved.ids.length || !first.saved.ids.includes(first.local) ||
         first.live.ids.some(id => !first.saved.ids.includes(id))) return null
     const second = sampleSeatContext(context, delta, true)
     if (!second || JSON.stringify([first.local,first.fence,first.live,first.saved,first.metrics,first.saveOwner,first.checksums]) !==

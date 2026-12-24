@@ -170,6 +170,35 @@ class Program {
   Must(branch["status"]?.GetValue<string>()=="mp_branch","local branch code path fixture");
   req["candidate_fingerprint"]="other-player";
   Must(MultiplayerPrefixAdvisor.Run(new HostSession(),req)["ok"]?.GetValue<bool>()==false,"reject wrong branch identity");
-  Console.WriteLine("Compiled multiplayer prefix source-shaped contracts passed; not a real game test.");
+  // The actual replayer supports 2-4 players. Verify that even two
+  // same-class teammates cannot substitute their action rows for the local seat.
+  foreach(int count in new[]{3,4}){
+   var group=new[]{9007199254740993UL,18446744073709551613UL,18446744073709551614UL,ulong.MaxValue}.Take(count).ToArray();
+   save.Players=group.Select(x=>new SerializablePlayer{NetId=x}).ToList();
+   json=JsonSerializer.Serialize(save);
+   var plan=(JsonObject)req["plan"]!;
+   plan["json"]=json;plan["sha256"]=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json)));
+   plan["roster"]=new JsonArray(group.Select(x=>(JsonNode?)JsonValue.Create(x.ToString())).ToArray());
+   plan["localSeat"]=count-1;plan["local"]=group[^1].ToString();
+   var header=(JsonObject)plan["header"]!;
+   header["choiceIds"]=new JsonArray(Enumerable.Repeat(0,count).Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
+   header["rewardIds"]=new JsonArray(Enumerable.Repeat(0,count).Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
+   req["expectedLiveState"]=new JsonObject{["projected_seat"]=count-1};
+   req["replayEvents"]=new JsonArray(group.Take(count-1).Select((id,i)=>(JsonNode?)new JsonObject{
+      ["index"]=i,["complete"]=true,["kind"]="game-action",["actionType"]="NetEndPlayerTurnAction",
+      ["playerId"]=id.ToString(),["combatRound"]=1}).ToArray());
+   req.Remove("candidate_fingerprint");req.Remove("root_signature");
+   req=(JsonNode.Parse(req.ToJsonString()) as JsonObject)!;
+   var multiInput=MultiplayerPrefixInput.Parse(req);
+   Must(multiInput.LocalSeat==count-1&&multiInput.File.Replay.serializableRun.Players.Count==count,"group restore local seat");
+   var multiRoot=MultiplayerPrefixAdvisor.Run(new HostSession(),req);
+   Must(multiRoot["status"]?.GetValue<string>()=="mp_decision","group prefix");
+   var multiRows=(JsonArray)multiRoot["candidates"]!;
+   Must(multiRows.Count==1&&multiRows[0]!["seat"]?.GetValue<int>()==count-1,"group strictly local rows");
+   req["root_signature"]=multiRoot["root_signature"]?.GetValue<string>();
+   req["candidate_fingerprint"]=multiRows[0]!["fingerprint"]?.GetValue<string>();
+   Must(MultiplayerPrefixAdvisor.Run(new HostSession(),req)["status"]?.GetValue<string>()=="mp_branch","group local branch");
+  }
+  Console.WriteLine("Compiled two-, three-, four-player prefix source-shaped contracts passed; not a real game test.");
  }
 }

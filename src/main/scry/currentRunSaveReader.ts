@@ -60,7 +60,7 @@ export class CurrentRunSaveReader {
   /** Only a proven local host may request the distinct multiplayer file.
    * Candidate IDs are compared exactly in game-authored checkpoint order. */
   async readMultiplayer(startTime: number | null, roster: readonly string[]): Promise<LiveRunSaveResult> {
-    if (roster.length !== 2 || roster[0] === roster[1] ||
+    if (roster.length < 2 || roster.length > 4 || new Set(roster).size !== roster.length ||
         !roster.every(isCanonicalUInt64))
       return this.result('mismatch', startTime ?? 0, null, 'Multiplayer checkpoint roster is incomplete.');
     return this.readCandidate(startTime, roster);

@@ -566,7 +566,7 @@ export class Sts2ScryProvider {
         try {
           const plan = twoSeatCheckpoint(native.json, delta, mp.savedRoster, mp.localId, delta.modelIdHash)
           this.currentRunSave = {
-            status:'matched',startTime:plan.start,actIndex:plan.act,playerCount:2,
+            status:'matched',startTime:plan.start,actIndex:plan.act,playerCount:plan.roster.length,
             hasPreFinishedRoom:false,saveJson:plan.json,sizeBytes:Buffer.byteLength(plan.json),
             mtimeMs:null,diag:null,origin:'native-checkpoint'
           }
@@ -588,7 +588,8 @@ export class Sts2ScryProvider {
     const multiplayer = delta.checkpointPlayerCount !== 1
     // A guest has no authoritative local multiplayer save in the pinned game.
     // Do not open the solo file or guess that an old host file is current.
-    if (multiplayer && (delta.checkpointPlayerCount !== 2 || mp?.saveOwner !== 'host' ||
+    if (multiplayer && (delta.checkpointPlayerCount === null || delta.checkpointPlayerCount<2 ||
+        delta.checkpointPlayerCount>4 || mp?.savedRoster.length!==delta.checkpointPlayerCount || mp.saveOwner !== 'host' ||
         mp.replayToken !== token || mp.eventCount !== delta.eventCount)) return
     if (this.currentRunSaveReadInFlightToken === token) return
     if (this.currentRunSave?.status === 'matched' || this.currentRunSave?.status === 'mismatch') return

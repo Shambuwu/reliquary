@@ -659,7 +659,7 @@ $setupBefore = @'
 $setupAfter = @'
             ulong netId = _prefixLocalId ?? runState.Players[0].NetId;
             if (_prefixCallback != null && (!MegaCrit.Sts2.Core.TestSupport.TestMode.IsOn ||
-                runState.Players.Count != 2 || !runState.Players.Any(p => p.NetId == netId)))
+                runState.Players.Count < 2 || runState.Players.Count > 4 || !runState.Players.Any(p => p.NetId == netId)))
                 throw new InvalidOperationException("Prefix requires the isolated test engine and exact local identity.");
             rm.SetUpReplay(runState, replay, netId);
             if (_prefixCallback != null)

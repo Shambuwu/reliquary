@@ -137,7 +137,8 @@ internal static class MultiplayerPrefixAdvisor
         var beforeHealth=before.ToDictionary(c=>c.CombatId!.Value,c=>c.CurrentHp);
         var beforeBlocks=before.ToDictionary(c=>c.CombatId!.Value,c=>c.Block);
         int hp=local.Creature.CurrentHp,block=local.Creature.Block,energy=local.PlayerCombatState!.Energy;
-        int peerHp=run.Players[1-seat].Creature.CurrentHp,peerBlock=run.Players[1-seat].Creature.Block;
+        int peerHp=run.Players.Where(p=>p.NetId!=local.NetId).Sum(p=>p.Creature.CurrentHp),
+            peerBlock=run.Players.Where(p=>p.NetId!=local.NetId).Sum(p=>p.Creature.Block);
         string rng=RngFingerprint(run,cs);
         // Game replay receives historical actions by this exact queue path.
         // Our hypothetical card is the only extra action injected. We never
@@ -167,8 +168,8 @@ internal static class MultiplayerPrefixAdvisor
             ["enemy_hp_removed"]=damage,["enemy_block_removed"]=enemyBlockDamage,
             ["local_hp_delta"]=local.Creature.CurrentHp-hp,["local_block_delta"]=local.Creature.Block-block,
             ["local_energy_delta"]=local.PlayerCombatState.Energy-energy,
-            ["teammate_hp_delta"]=run.Players[1-seat].Creature.CurrentHp-peerHp,
-            ["teammate_block_delta"]=run.Players[1-seat].Creature.Block-peerBlock,
+            ["teammate_hp_delta"]=run.Players.Where(p=>p.NetId!=local.NetId).Sum(p=>p.Creature.CurrentHp)-peerHp,
+            ["teammate_block_delta"]=run.Players.Where(p=>p.NetId!=local.NetId).Sum(p=>p.Creature.Block)-peerBlock,
             ["rng_unchanged"]=true
         };
     }

@@ -92,7 +92,7 @@ internal static class ShadowLiveStateMatcher
     internal static (bool Matched, string Detail, int ComparedFields) CompareReplayPrefix(
         RunState run, JsonObject expected, int seat, ulong restoredId)
     {
-        if (run.Players.Count != 2 || seat < 0 || seat >= run.Players.Count ||
+        if (run.Players.Count < 2 || run.Players.Count > 4 || seat < 0 || seat >= run.Players.Count ||
             run.Players.Select(p=>p.NetId).Distinct().Count()!=run.Players.Count ||
             run.Players[seat].NetId!=restoredId)
             return (false,"Restored replay seat identity is not proven.",0);

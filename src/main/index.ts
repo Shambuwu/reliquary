@@ -582,7 +582,7 @@ function buildPolicyAdvisorUpdate(
 function multiplayerRevision(): string | null {
   const raw = latestRawCombatSnapshot, cp = latestLiveCombatCheckpoint
   const proof = cp?.multiplayerContext
-  if (raw?.nGame?.playerCount !== 2 || raw.nGame.roomType !== 'combat' ||
+  if (raw?.nGame?.playerCount==null||raw.nGame.playerCount<2||raw.nGame.playerCount>4||raw.nGame.roomType !== 'combat' ||
       !proof || cp?.save?.status !== 'matched' || cp.replay.status !== 'recording') return null
   const base = currentHeadlessRevisionKey()
   if (!base) return null
@@ -684,7 +684,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
     lastHeadlessAttemptKey = null
     headlessStabilityCandidateKey = null
     headlessStabilityCandidatePolls = 0
-    if(raw?.nGame?.playerCount === 2) tryVerifyMultiplayer(raw,checkpoint,pollSeq)
+    if(raw?.nGame?.playerCount!=null&&raw.nGame.playerCount>=2&&raw.nGame.playerCount<=4) tryVerifyMultiplayer(raw,checkpoint,pollSeq)
     else { resetMultiplayer();publishHeadlessAdvisor(multiplayer) }
     return
   }

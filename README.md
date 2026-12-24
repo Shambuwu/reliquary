@@ -70,7 +70,7 @@ rebuilt from scratch on Electron + React.
   displays SpireNet policy suggestions and bounded action previews. Each preview identifies
   its stopping reason or hidden steps; planned End Turn does not simulate the enemy phase.
   A rejected or incomplete state deliberately withholds advice rather than guessing.
-  **Two-player co-op beta (v0.115.0)** uses the game's own MCR replay to
+  **2–4-player co-op beta (v0.115.0)** uses the game's own MCR replay to
   reconstruct both players' observed actions and compare original combat checksums.
   It attempts immediate, settled card-effect comparisons for **your player only**
   as host or guest. This is not a multiplayer pretrained policy, does not advise

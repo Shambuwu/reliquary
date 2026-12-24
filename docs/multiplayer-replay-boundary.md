@@ -1,6 +1,6 @@
 # Offline multiplayer replay boundary
 
-**0.10.117 beta:** the implementation now uses upstream SpireNet v2.2's
+**0.10.118 beta (2–4 players):** the implementation now uses upstream SpireNet v2.2's
 real MCR replay facility (including its multi-player event injection) in a
 separate prefix mode. The earlier saved-lobby prototype described below was
 superseded, not enabled. The prefix mode compares the original un-anonymized
@@ -10,7 +10,7 @@ card in a separate headless replay. Only a settled same-turn result with
 unchanged tracked run/player/monster/chaotic RNG is shown. No additional
 human choice, teammate input, model win probability or full-turn outcome
 is inferred. Tests are source and simulator contracts, not actual live co-op
-certification. The beta intentionally admits only two players for now.
+certification. The beta now admits exactly 2–4 consistently observed players.
 
 
 Run `npm run scry:replay:selfcheck`. The fixture exercises the production reader
