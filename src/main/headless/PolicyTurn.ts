@@ -1,6 +1,7 @@
 import type { SpireNetShadowRequest, SpireNetShadowSummary } from './SpireNetHostClient'
 import type { SpireAdvisorInference } from './SpireAdvisorRuntime'
 import type { Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
+import { observedStarBalance } from '../../shared/starBalance'
 
 type Snapshot = NonNullable<SpireNetShadowSummary['decision_snapshot']>
 export type PolicyLegalAction = Snapshot['actions'][number]
@@ -32,6 +33,20 @@ export function energyOf(snapshot: Snapshot): number {
   const energy = (snapshot.state.player as { energy?: unknown } | undefined)?.energy
   if (typeof energy !== 'number' || !Number.isFinite(energy) || energy < 0) throw new Error('Invalid engine energy.')
   return energy
+}
+
+function starsOf(snapshot: Snapshot): number | null {
+  return observedStarBalance((snapshot.state.player as { stars?: unknown } | undefined)?.stars)
+}
+
+/** Construct a policy action at an engine decision, including opening-only
+ * previews. An unexecuted action has a before balance, never an after balance. */
+export function policyStepAtSnapshot(
+  action: PolicyLegalAction,
+  snapshot: Snapshot,
+  toStep: (action: PolicyLegalAction, energy: number) => Sts2CombatAdvisorStep
+): Sts2CombatAdvisorStep {
+  return { ...toStep(action, energyOf(snapshot)), starsBefore: starsOf(snapshot), starsAfter: null }
 }
 
 /** Scope to one replay and one round. Keep compact decisions, never OBS buffers.
@@ -106,7 +121,7 @@ export async function planTurn(
   memory = new TurnMemory(), line = 0, cachedOnly = false
 ): Promise<void> {
   const start = root.decision_snapshot!
-  const steps = [toStep(first, energyOf(start))]
+  const steps = [policyStepAtSnapshot(first, start, toStep)]
   const seen = new Set([start.state_signature])
   const indices: number[] = [], fingerprints: string[] = []
   let action = first
@@ -160,22 +175,22 @@ export async function planTurn(
         memory.remember(child, snapshot)
         memory.link(parent, action, child, line)
         const energy = energyOf(snapshot)
-        steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy }
-        steps.push(toStep(forced, energy))
+        steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy, starsAfter: starsOf(snapshot) }
+        steps.push(policyStepAtSnapshot(forced, snapshot, toStep))
         return report('End turn', true)
       }
       if (!prediction) throw new Error('Missing policy for nonterminal decision')
       if (seen.has(snapshot.state_signature)) return report('Repeated state · partial plan')
       seen.add(snapshot.state_signature)
       const energy = energyOf(snapshot)
-      steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy }
+      steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy, starsAfter: starsOf(snapshot) }
       const best = rankActions(prediction, snapshot)[0]
       if (!best) return report('No further policy choice')
       memory.remember(child, snapshot, prediction)
       memory.link(parent, action, child, line)
       parent = child
       action = best.action
-      steps.push(toStep(action, energy))
+      steps.push(policyStepAtSnapshot(action, snapshot, toStep))
     }
   } catch (error) {
     if (current()) {

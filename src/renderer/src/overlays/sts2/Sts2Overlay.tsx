@@ -114,6 +114,7 @@ export function Sts2Overlay(): JSX.Element {
             drawPileCount={pileState?.draw.length ?? 0}
             cardData={cardData}
             enemiesState={enemiesState}
+            characterId={nGameState?.localPlayer?.characterId ?? null}
             currentSide={enemiesState.currentSide ?? undefined}
             mode={diagnostics?.mode ?? 'live'}
             headlessState={headlessAdvisor}

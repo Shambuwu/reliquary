@@ -181,6 +181,8 @@ export interface RawCard {
   costsX: boolean | null
   cost: number | null
   defaultCost: number | null
+  /** Optional direct Regent observations, separate from required pile completeness. */
+  regentState?: import('./models').RegentCardObservation
   isPermanent: boolean
   baseAddress: any
   /**
@@ -231,7 +233,7 @@ function stableInstanceAddress(value: any): string {
   return address
 }
 
-export function toCardData(card: CardModel | null | undefined): RawCard | null {
+export function toCardData(card: CardModel | null | undefined, observeRegent = false): RawCard | null {
   if (!card) return null
   try {
     const energyCost = card._energyCost
@@ -252,6 +254,7 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
       costsX: energyCost ? energyCost.CostsX : null,
       cost: energyCost?.getCurrentCost() ?? null,
       defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
+      ...(observeRegent ? { regentState: card.observeRegentState(id) } : {}),
       isPermanent: card._deckVersion !== null,
       baseAddress: card.baseAddress
     }
@@ -360,7 +363,8 @@ export function readPileState(context: GodotContext): RawPileState | null {
   }
 
   const readPileCards = (
-    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null
+    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null,
+    observeRegent = false
   ): { cards: RawCard[]; count: number | null; complete: boolean } => {
     if (!list) return { cards: [], count: null, complete: false }
     try {
@@ -373,7 +377,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       const result: RawCard[] = []
       for (let index = 0; index < count; index++) {
         try {
-          const card = toCardData(items.at(index))
+          const card = toCardData(items.at(index), observeRegent)
           if (card) result.push(card)
         } catch {
           // Keep the readable prefix/slots. Composition will be marked incomplete.
@@ -572,11 +576,15 @@ export function readPileState(context: GodotContext): RawPileState | null {
   const exhaust = combatState?.ExhaustPile._cards ?? null
   const play = combatState?.PlayPile._cards ?? null
 
-  const drawRead = readPileCards(draw)
-  const handRead = readPileCards(hand)
-  const discardRead = readPileCards(discard)
-  const exhaustRead = readPileCards(exhaust)
-  const playRead = readPileCards(play)
+  // Scope additional native reads to the Regent's active combat piles.
+  // Class detection failure must not make an otherwise readable pile vanish.
+  const character = safeReplay(() => localPlayer?.Character.Id.Entry ?? '', '').replace(/^THE_/, '').toUpperCase()
+  const observeRegent = character === 'REGENT'
+  const drawRead = readPileCards(draw, observeRegent)
+  const handRead = readPileCards(hand, observeRegent)
+  const discardRead = readPileCards(discard, observeRegent)
+  const exhaustRead = readPileCards(exhaust, observeRegent)
+  const playRead = readPileCards(play, observeRegent)
   const drawCards = drawRead.cards
   const handCards = handRead.cards
   const discardCards = discardRead.cards

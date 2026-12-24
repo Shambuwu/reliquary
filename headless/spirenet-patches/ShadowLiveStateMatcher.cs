@@ -180,6 +180,18 @@ internal static class ShadowLiveStateMatcher
             // Apply the same normalization before comparing the reconstructed host state.
             CheckInt(item, "current_cost", Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)), prefix + ".current_cost", mismatches, ref compared);
             CheckInt(item, "default_cost", card.EnergyCost.Canonical, prefix + ".default_cost", mismatches, ref compared);
+            // Additional Regent observations are compared when present, not
+            // replaced with zero when the native lazy/unreadable field is absent.
+            if (item.ContainsKey("base_star_cost"))
+                CheckInt(item, "base_star_cost", card.BaseStarCost, prefix + ".base_star_cost", mismatches, ref compared);
+            if (item.ContainsKey("local_star_cost"))
+                CheckInt(item, "local_star_cost", card.CurrentStarCost, prefix + ".local_star_cost", mismatches, ref compared);
+            if (item.ContainsKey("last_stars_spent"))
+                CheckInt(item, "last_stars_spent", card.LastStarsSpent, prefix + ".last_stars_spent", mismatches, ref compared);
+            if (item.ContainsKey("forge_damage"))
+                CheckObservedForgeInt(item, "forge_damage", card, "_currentDamage", prefix, mismatches, ref compared);
+            if (item.ContainsKey("forge_repeats"))
+                CheckObservedForgeInt(item, "forge_repeats", card, "_currentRepeats", prefix, mismatches, ref compared);
         }
     }
 
@@ -251,6 +263,28 @@ internal static class ShadowLiveStateMatcher
         if (value.TryGetValue(out int number)) return number;
         if (value.TryGetValue(out long wide) && wide >= int.MinValue && wide <= int.MaxValue) return (int)wide;
         return null;
+    }
+
+    // Compare the exact SovereignBlade mutable decimal fields documented in
+    // v0.115. Do not equate final damage or a displayed value to this base state.
+    private static void CheckObservedForgeInt(JsonObject item, string key, CardModel card, string field, string prefix, List<string> mismatches, ref int compared)
+    {
+        if (card.Id.Entry != "SOVEREIGN_BLADE")
+        {
+            mismatches.Add(prefix + "." + key + ": observation requires SovereignBlade");
+            return;
+        }
+        try
+        {
+            var member = card.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (member?.GetValue(card) is decimal value && value == decimal.Truncate(value) && value >= 0 && value <= int.MaxValue)
+            {
+                CheckInt(item, key, (int)value, prefix + "." + key, mismatches, ref compared);
+                return;
+            }
+        }
+        catch { }
+        mismatches.Add(prefix + "." + key + ": host observation unavailable");
     }
 
     private static string? ReadString(JsonObject obj, string key)

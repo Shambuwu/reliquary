@@ -4,6 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { createPortal } from 'react-dom'
 import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
+import { isRegentCharacter, observedStarBalance } from '@shared/starBalance'
 import { useHudPanel, PanelCorner } from './PanelChrome'
 import { planCombat } from './combatPlanner'
 import {
@@ -34,6 +35,7 @@ export function CombatAdvisor({
   drawPileCount,
   cardData,
   enemiesState,
+  characterId,
   currentSide,
   mode,
   headlessState
@@ -42,6 +44,7 @@ export function CombatAdvisor({
   drawPileCount: number
   cardData: Sts2CardData | null
   enemiesState: Sts2EnemiesState
+  characterId: string | null
   currentSide?: number
   mode: 'live' | 'stub'
   headlessState: Sts2HeadlessAdvisorState | null
@@ -57,6 +60,14 @@ export function CombatAdvisor({
   const cardRules = isStub ? STUB_COMBAT_CARD_RULES : VERIFIED_COMBAT_CARD_RULES
   const powerRules = VERIFIED_COMBAT_POWER_RULES
   const player = enemiesState.player ?? null
+  const showStars = !isStub && isRegentCharacter(characterId)
+  const liveStars = showStars ? observedStarBalance(player?.stars) : null
+  // The main planner already rejects stale replay/state revisions. Do not
+  // attach a star preview to an unverified root or an explicitly different
+  // policy character, and the sequence checks its starting balance again.
+  const previewStars = headlessState?.status === 'recommended' && headlessState.liveStateMatch === true &&
+    (headlessState.policyCharacter == null || isRegentCharacter(headlessState.policyCharacter))
+    ? liveStars : null
   const supportedCardCount = hand.filter((card) => cardRules[card.id]?.supported).length
 
   const plan = useMemo(() => {
@@ -149,11 +160,15 @@ export function CombatAdvisor({
 
       {!collapsed ? (
         <Body>
-          <StateGrid>
+          <StateGrid $showStars={showStars}>
             <StateValue>
               <StateLabel>ENERGY</StateLabel>
               <strong>{player?.energy ?? '—'}</strong>
             </StateValue>
+            {showStars && <StateValue aria-label="Live star balance">
+              <StateLabel>STARS</StateLabel>
+              <strong>{liveStars ?? '—'}</strong>
+            </StateValue>}
             <StateValue>
               <StateLabel>PLAYER HP</StateLabel>
               <strong>
@@ -178,6 +193,7 @@ export function CombatAdvisor({
               cardData={cardData}
               note={headlessState.turnNote}
               advancedFrom={headlessState.advancedFrom}
+              currentStars={previewStars}
             />
           ) : isStub && plan && plan.actions.length > 0 ? (
             <>
@@ -306,6 +322,7 @@ interface SequenceStepView {
   tag: string
   target: string | null
   selection: string | null
+  stars: { before: number; after: number } | null
 }
 
 function humanizeId(id: string | null | undefined): string {
@@ -347,7 +364,9 @@ function targetLabel(step: Sts2CombatAdvisorStep): string | null {
     default: return null
   }
 }
-function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: string,cardData: Sts2CardData | null): SequenceStepView {
+function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: string,cardData: Sts2CardData | null,showStars: boolean): SequenceStepView {
+  const before = observedStarBalance(action.starsBefore)
+  const after = observedStarBalance(action.starsAfter)
   const info = action.cardId ? cardData?.[action.cardId] : undefined
   const name = info?.name ?? (action.cardId ? humanizeId(action.cardId)
     : action.potionId ? humanizeId(action.potionId) : action.label)
@@ -356,6 +375,8 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
     action, name, upgrade: action.cardUpgrade ?? 0, info,
     art: action.cardId ? getCardArtUrl(info?.color ?? 'colorless', action.cardId) : null,
     tag: actionTag(action), target: targetLabel(action),
+    stars: showStars && action.kind !== 'end-turn' && action.verb !== 'EndTurn' &&
+      before !== null && after !== null ? { before, after } : null,
     selection: action.selectionKind
       ? humanizeId(action.selectionKind) + (action.selectionPile ? ' · ' + humanizeId(action.selectionPile) : '')
       : null
@@ -364,13 +385,15 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
 
 /** Visual SpireNet action order, including targets, potions and card-selection choices. */
 export function RecommendedSequence({
-  recommendation, alternatives, cardData, note, advancedFrom
+  recommendation, alternatives, cardData, note, advancedFrom, currentStars
 }: {
   recommendation: Recommendation
   alternatives: SequenceAlternative[]
   cardData: Sts2CardData | null
   note?: string
   advancedFrom?: number
+  /** Live Regent balance, supplied only for a verified root. */
+  currentStars?: number | null
 }): JSX.Element {
   const [preview, setPreview] = useState<{ key: string; top: number; right: number } | null>(null)
   const showPreview = (key: string, tile: HTMLButtonElement): void => {
@@ -379,8 +402,12 @@ export function RecommendedSequence({
     setPreview({ key, top: Math.max(8, Math.min(rect.top, window.innerHeight - 230)),
       right: Math.min(window.innerWidth - 258, window.innerWidth - edge + 8) })
   }
-  const lines = [recommendation, ...alternatives].map((line, row) =>
-    line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData)))
+  const liveStars = observedStarBalance(currentStars)
+  const lines = [recommendation, ...alternatives].map((line, row) => {
+    const rootStars = observedStarBalance(line.sequence[0]?.starsBefore)
+    const showStars = liveStars !== null && rootStars === liveStars
+    return line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData, showStars))
+  })
   const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
   const coverage = (line: Recommendation, fallback?: string): string => {
@@ -392,9 +419,9 @@ export function RecommendedSequence({
   const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
     <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
       aria-label={row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
-      {steps.map(({ key, name, upgrade, art, tag, action, target, selection }, index) => (
+      {steps.map(({ key, name, upgrade, art, tag, action, target, selection, stars }, index) => (
         <SequenceTile key={key} type="button" $active={index === 0} $compact={row > 0}
-          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}`}
+          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}`}
           onMouseEnter={event => showPreview(key, event.currentTarget)} onMouseLeave={() => setPreview(null)}
           onFocus={event => showPreview(key, event.currentTarget)} onBlur={() => setPreview(null)}
           onClick={event => showPreview(key, event.currentTarget)}>
@@ -411,6 +438,9 @@ export function RecommendedSequence({
                 {action.energyBefore} → {action.energyAfter} E
               </Energy>
             ) : null}
+            {stars ? <StarChange $gain={stars.after > stars.before} title="Engine-observed star balance">
+              ★ {stars.before} → {stars.after}
+            </StarChange> : null}
           </StepText>
         </SequenceTile>
       ))}
@@ -433,6 +463,7 @@ export function RecommendedSequence({
             {typeof active.action.energyBefore === 'number' && typeof active.action.energyAfter === 'number' ? (
               <SequencePreviewMeta>Energy: {active.action.energyBefore} → {active.action.energyAfter}</SequencePreviewMeta>
             ) : null}
+            {active.stars ? <SequencePreviewMeta>Engine stars: {active.stars.before} → {active.stars.after}</SequencePreviewMeta> : null}
             {active.target ? <SequencePreviewMeta>Target: {active.target}</SequencePreviewMeta> : null}
             {active.selection ? <SequencePreviewMeta>Choice: {active.selection}</SequencePreviewMeta> : null}
             {active.action.selectionPrompt ? <SequencePreviewMeta>Prompt: {humanizeId(active.action.selectionPrompt.split('/').pop())}</SequencePreviewMeta> : null}
@@ -597,9 +628,9 @@ const EngineStatusDetail = styled.div`
   line-height: 1.35;
 `
 
-const StateGrid = styled.div`
+const StateGrid = styled.div<{ $showStars: boolean }>`
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(${p => p.$showStars ? 2 : 3}, minmax(0, 1fr));
   gap: 5px;
 `
 
@@ -835,6 +866,10 @@ const StepText = styled.span`
 `
 const Energy = styled.span<{ $gain: boolean }>`
   color: ${p => p.$gain ? '#a0ebca' : '#ebc985'};
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+`
+const StarChange = styled.span<{ $gain: boolean }>`
+  color: ${p => p.$gain ? '#b7eee8' : '#9ad9ef'};
   font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
 `
 const OtherLines = styled.div`

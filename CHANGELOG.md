@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.99 — Regent star and Forge parity (test candidate)
+
+- Show live Regent stars and actual engine-observed before/after star balances for verified policy previews; no estimated star cost or imagined result.
+- Add source-backed optional local-star, last-stars-spent and Sovereign Blade mutable damage/repeats observations to the live matcher and Regent decision snapshots. Missing optional observations remain unknown, not zero. Host patch changes require **SpireNet → Repair SpireNet** after updating to this candidate.
+- Document the exact v0.115 Regent high-risk card and relic regression backlog. Synthetic decoder, projection and host contract tests are not a live game verification.
+
 ## 0.10.98 — nullable replay hook fields (test candidate)
 
 - Normalize exact CLR scalar values from replay event 2 (HookAction), including nullable unsigned IDs and boxed action enums. Preserve zero and full 64-bit player identity. A truly incomplete or malformed event still pauses, with the unreadable field named.
