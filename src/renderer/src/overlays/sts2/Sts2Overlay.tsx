@@ -150,6 +150,7 @@ export function Sts2Overlay(): JSX.Element {
           <WatchlistPanel
             items={layout.watchlist.items}
             pending={layout.watchlist.pending}
+            retrying={layout.watchlist.retrying}
             smithing={layout.smithing}
             cardData={cardData}
             topPx={

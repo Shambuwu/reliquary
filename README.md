@@ -51,7 +51,10 @@ rebuilt from scratch on Electron + React.
   current character, owned deck, relic IDs and complete reward are freshly readable
   and settled. It never presents an independently calculated Skip outcome. During a
   held or partial read, global ratings remain available but contextual guidance is
-  withheld until the current evidence recovers.
+  withheld until the current evidence recovers. Run Intelligence keeps valid
+  community-only or coach-only recommendations visible and labels incomplete
+  network responses while retrying with backoff; an actual empty result is not
+  a network failure.
 - **Attack forecast** — total incoming damage and hit count from enemy intents, in combat.
 - **The Codex** — a full in-app compendium of every card, relic, and potion, powered by
   Spire Codex community data (1M+ runs). Four views per kind — art grid, reading list,

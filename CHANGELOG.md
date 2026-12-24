@@ -2,6 +2,11 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.104 — Run Intelligence recovery (test candidate)
+
+- A failed watchlist request previously settled the current deck key as empty indefinitely. Distinguish a valid empty result or explicit no nearby evidence from null/rejected/malformed/partially failed requests. Retry only the active fresh context after 60s, then 120s/240s, capped at five minutes, respecting the shared endpoint cooldown. Keep usable partial evidence visible with a retry label; old responses cannot settle a new key.
+- Render valid community-only and coach-only watchlist scores (including zero) without requiring a fabricated baseline or pairwise lift; malformed numeric rows remain excluded. No changes to the rating formula or SpireNet host. Regression tests exercise actual client parsing, provider polling/settlement and static production renderer output. The independently proposed interrupted HTTP-stream patch remains in PR #18 and is not included here.
+
 ## 0.10.103 — fresh recommendation evidence (test candidate)
 
 - On a held, missing or incomplete character, deck, relic or offer read, retain the tracker data where appropriate but withhold contextual card/Skip guidance. Watchlist and Smith recommendations require current authoritative deck and relic IDs. A complete reward must settle across three fresh consecutive matching polls; matching cached data may be reused after recovery.

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests, runWatchlistRetryTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -12,7 +12,7 @@ const result = await build({
     b.onLoad({ filter: /.*/, namespace: 'test' }, ({path}) => ({ contents: path === 'electron'
       ? 'export const app = { getPath: () => "/unused", isPackaged: false }; export const utilityProcess = {};'
       : path === 'telemetry' ? 'export const telemetry = { capture() {}, issue() {}, guard(_scope, fn) { return fn(); } };'
-      : 'export const codexHttp = { get() { throw Error("Unexpected network call") }, post() { throw Error("Unexpected network call") } };', loader: 'js' }));
+      : 'export const codexHttp = { cooling() { return false; }, get() { throw Error("Unexpected network call") }, post() { throw Error("Unexpected network call") } };', loader: 'js' }));
   }}]
 });
 const mod = { exports: {} };
@@ -21,12 +21,15 @@ await mod.exports.runRecommendationTests();
 const sparseContextPanel = await mod.exports.runContextCoverageTests();
 const skipFixtures = await mod.exports.runSkipGuidanceTests();
 await mod.exports.runFreshReaderRecommendationTests();
+const watchlistFixtures = await mod.exports.runWatchlistRetryTests();
 
 // Render the production badge component with provider-shaped evidence; no DOM geometry claims.
 const ui = await build({
   stdin: { contents: `import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StatPanels } from './src/renderer/src/overlays/sts2/StatPanels';
+import { WatchlistPanel } from './src/renderer/src/overlays/sts2/WatchlistPanel';
+export const renderWatchlist = (items, extra = {}) => renderToStaticMarkup(React.createElement(WatchlistPanel, {items, pending:false, cardData:null,...extra}));
 import { recommendationScore } from './src/shared/recommendationScore';
 import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
 export const renderSkip = (panel, extra = {}) => renderToStaticMarkup(React.createElement(StatPanels, {panels:[panel],showHoverPanels:false,...extra}));
@@ -43,8 +46,21 @@ const rendered = { exports: {} };
 // Normalize styled-components v5's CommonJS default for esbuild's Node interop.
 const uiRequire = (id) => id === 'styled-components'
   ? Object.assign(require(id).default, require(id)) : require(id);
-runInNewContext(ui.outputFiles[0].text, {module: rendered, exports: rendered.exports, require: uiRequire, console, process});
+runInNewContext(ui.outputFiles[0].text, {module: rendered, exports: rendered.exports, require: uiRequire, console, process, window:{innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}});
 const assert = require('node:assert/strict');
+const watchHtml = rendered.exports.renderWatchlist(watchlistFixtures.partial,{retrying:true});
+assert.ok(watchHtml.includes('Some recommendation data unavailable'));
+assert.ok(watchHtml.includes('>A<'),'baseline-only card actually renders');
+assert.ok(watchHtml.includes('>B<'),'coach-only card actually renders');
+assert.ok(watchHtml.includes('>C<'),'genuine zero card actually renders');
+assert.ok(watchHtml.includes('Synergy data incomplete'));
+assert.ok(!watchHtml.includes('No net-positive measured card/relic interactions yet.'));
+assert.ok(rendered.exports.renderWatchlist([],{retrying:true}).includes('Card data incomplete'));
+assert.equal(rendered.exports.renderWatchlist([]),'','settled empty result not a retry');
+const invalid = {...watchlistFixtures.partial[0],id:'BAD',name:'Malformed',synergyLift:NaN}
+assert.ok(!rendered.exports.renderWatchlist([invalid],{retrying:true}).includes('Malformed'));
+console.log('Production WatchlistPanel renders nullable baseline/coach evidence, genuine zero, and unavailable/retrying separately.');
+
 assert.ok(rendered.exports.html.includes('A: score 93'));
 assert.ok(rendered.exports.html.includes('3/3 sources: community, pairwise, coach; heuristic, uncalibrated'));
 assert.ok(rendered.exports.html.includes('44.0%'));
