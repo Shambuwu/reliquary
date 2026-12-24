@@ -28,7 +28,12 @@ function record(level: LogLine['level'], args: unknown[]): void {
   if (buffer.length > RING_SIZE) buffer.shift()
   sink?.(line)
 
-  // Every log line becomes breadcrumb context for the next error report, and
+  // Keep the reporter's own failure/retirement messages in the local log.
+  // Sending them through a new reporter could mix old-client errors into its
+  // session (or create a feedback loop when the network is down).
+  if (/^(?:\[telemetry\]|\[PostHog\]|Error while flushing PostHog)/.test(line.text)) return
+
+  // Other log lines become breadcrumb context for the next error report, and
   // anything logged at error level is reported on its own. Console output is
   // the app's richest description of what it was doing, so it is worth carrying
   // into the crash report rather than leaving on the user's machine.
