@@ -350,3 +350,7 @@ property of their respective owners.
 ### Co-op live-read update (0.10.120)
 
 Local deck identity now uses the game-owned top-bar player reference when exact numeric IDs cannot be read. Exact multiplayer replay proof is still required for Combat Advisor comparisons; unsupported or incomplete states remain paused. No new SpireNet repair is needed if the 0.10.119 host is already repaired.
+
+### Campfire reader stability (0.10.121)
+
+Read the game-created local campfire buttons rather than computed options getters. An unavailable item/offer read no longer triggers a full reader restart. Exact co-op player IDs remain a separate unresolved replay requirement.

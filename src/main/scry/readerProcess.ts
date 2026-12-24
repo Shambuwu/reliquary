@@ -33,14 +33,11 @@ import {
   readVisibleItems,
   type MapScreenFlagObservation
 } from './readers'
+import { PollRecovery } from './pollRecovery'
 import type { ReaderToHost, HostToReader, RawReadField } from './readerProtocol'
 
 const DETECT_MS = 2000
 const POLL_MS = 250
-/** Restart the native connection after this many consecutive read failures. */
-const RESTART_AFTER_ERRORS = 20
-/** Give up and re-detect the process after this many. */
-const REDETECT_AFTER_ERRORS = 40
 
 const conn = new ScryConnection()
 const mapProbe = new MapProbeGate()
@@ -48,7 +45,8 @@ const seatProbe = new SeatProbeGate()
 const guestCheckpointGate = new GuestCheckpointGate()
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
-let errorStreak = 0
+const recovery = new PollRecovery()
+let optionalFailure: { message: string; reportedAt: number } | null = null
 let transientReads = 0
 let running = false
 let lastPid: number | null = null
@@ -96,7 +94,8 @@ function detect(): void {
       const ok = conn.connect(proc.pid)
       send({ type: 'connect', ok, pid: proc.pid, error: conn.error })
       if (ok) {
-        errorStreak = 0
+        recovery.reset()
+        optionalFailure = null
         lastPid = proc.pid
         mapProbeBuild = null
         send({ type: 'gameVersion', version: safe(() => readGameVersion(conn.getContext()!), null) })
@@ -123,7 +122,8 @@ function processGone(): void {
   mapProbe.shouldSample(false, false, Date.now())
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
-  errorStreak = 0
+  recovery.reset()
+  optionalFailure = null
   send({ type: 'processGone' })
 }
 
@@ -289,25 +289,28 @@ function poll(): void {
     if (mapProbe.changed(observation)) send({ type: 'mapProbe', observation })
   }
 
+  const failedFields = Object.keys(readFailures) as RawReadField[]
+  const { errorStreak, action } = recovery.observe(failedFields)
   if (failures === 0) {
-    errorStreak = 0
+    optionalFailure = null
     return
   }
   const d = describe(firstError)
-  errorStreak++
   if (d.transient) transientReads++
-  send({
-    type: 'readFailed',
-    ...d,
-    errorStreak,
-    transientTotal: transientReads,
-    fields: Object.keys(readFailures) as RawReadField[]
-  })
-  if (errorStreak === RESTART_AFTER_ERRORS) {
-    log('warn', `restarting scry connection after ${errorStreak} failures`)
+  // Offer-only failures remain visible as readFailures.items on each raw
+  // snapshot. Deduplicate their warning separately, rather than spamming
+  // telemetry and tearing down a healthy deck/combat connection every 5s.
+  if (errorStreak === 0) {
+    const now = Date.now()
+    if (optionalFailure?.message === d.message && now - optionalFailure.reportedAt < 30_000) return
+    optionalFailure = { message: d.message, reportedAt: now }
+  } else optionalFailure = null
+  send({ type: 'readFailed', ...d, errorStreak, transientTotal: transientReads, fields: failedFields })
+  if (action === 'restart') {
+    log('warn', `restarting scry connection after ${errorStreak} core failures`)
     conn.restart()
-  } else if (errorStreak >= REDETECT_AFTER_ERRORS) {
-    log('warn', `re-detecting game after ${errorStreak} failures`)
+  } else if (action === 'redetect') {
+    log('warn', `re-detecting game after ${errorStreak} core failures`)
     processGone()
   }
 }

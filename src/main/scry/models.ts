@@ -1080,19 +1080,36 @@ export class NMerchantInventory extends ScryGodotObject {
   }
 }
 
+// Pinned game's OptionId members are virtual computed constants, not
+// readable CLR fields. These exact class identities come from v0.115.0.
+const REST_SITE_OPTION_IDS: Readonly<Record<string, string>> = {
+  'MegaCrit.Sts2.Core.Entities.RestSite.HealRestSiteOption': 'HEAL',
+  'MegaCrit.Sts2.Core.Entities.RestSite.SmithRestSiteOption': 'SMITH',
+  'MegaCrit.Sts2.Core.Entities.RestSite.MendRestSiteOption': 'MEND',
+  'MegaCrit.Sts2.Core.Entities.RestSite.DigRestSiteOption': 'DIG',
+  'MegaCrit.Sts2.Core.Entities.RestSite.LiftRestSiteOption': 'LIFT',
+  'MegaCrit.Sts2.Core.Entities.RestSite.CookRestSiteOption': 'COOK'
+}
+
 export class RestSiteOption extends ScryObject {
   get OptionId(): string {
-    return this.string('OptionId') as string
-  }
-  get IsEnabled(): boolean {
-    return this.boolean('IsEnabled') as boolean
+    const id = REST_SITE_OPTION_IDS[this.className]
+    if (!id) throw new ScryError('Unrecognized rest site option class')
+    return id
   }
 }
 
 export class NRestSiteButton extends ScryGodotObject {
   static ClassName = 'MegaCrit.Sts2.Core.Nodes.RestSite.NRestSiteButton'
   get Option(): RestSiteOption {
-    return new RestSiteOption(this.object('Option'))
+    // Option is a custom getter around _option.
+    return new RestSiteOption(this.object('_option'))
+  }
+  get available(): boolean {
+    // The game assigns _isUnclickable from the computed Option.IsEnabled
+    // and separately disables all buttons while executing an option.
+    return this.boolean('_isEnabled') === true && this.boolean('_isUnclickable') === false &&
+      this.boolean('_executingOption') === false
   }
   get _isHovered(): boolean {
     return this.boolean('_isHovered', true) ?? false
@@ -1101,33 +1118,39 @@ export class NRestSiteButton extends ScryGodotObject {
 
 export class NRestSiteRoom extends ScryObject {
   static ClassName = NRestSiteRoomClassName
-  get Options(): List<RestSiteOption> {
-    return new List(this.object('Options'), RestSiteOption)
-  }
   getOptionButtons(): NRestSiteButton[] {
-    const buttons: NRestSiteButton[] = []
-    const root = new ScryGodotObject(this.obj).getNode()
-    const liveOptions = new Set<string>()
-    for (const option of this.Options) {
-      if (option) liveOptions.add(option.OptionId)
-    }
-    const visit = (node: any, depth: number): void => {
-      if (!node || depth > 24) return
-      for (const child of node.getChildren()) {
+    if (this.boolean('_roomExiting') !== false) return []
+    // NRestSiteRoom.Options delegates to RestSiteRoom.Options, which delegates
+    // to the synchronizer's GetLocalOptions(). None are stored instance fields.
+    // The game's UpdateRestSiteOptions builds exactly the local player's live
+    // NRestSiteButtons as direct children of _choicesContainer.
+    const container = new ScryGodotObject(this.object('_choicesContainer'))
+    if (!container.getControl().isVisible()) return []
+    const choices = container.getNode().getChildren()
+    const byId = new Map<string, NRestSiteButton[]>()
+    for (const child of choices) {
+      try {
         const obj = child.getDotNetCoreObject()
-        if (obj?.getClassName?.() === NRestSiteButton.ClassName) {
-          const button = new NRestSiteButton(obj)
-          try {
-            const id = button.Option.OptionId
-            if (button.Option.IsEnabled && id !== 'MEND' && liveOptions.has(id)) buttons.push(button)
-          } catch {
-            // A button can be freed between the child walk and the option read.
-          }
-        }
-        visit(child, depth + 1)
+        if (obj?.getClassName?.() !== NRestSiteButton.ClassName) continue
+        const button = new NRestSiteButton(obj)
+        const id = button.Option.OptionId
+        if (id === 'MEND') continue // no single-player metric for teammate targeting
+        const candidates = byId.get(id) ?? []
+        candidates.push(button)
+        byId.set(id,candidates)
+      } catch {
+        // Unknown/removed or not yet initialized node; never invent an option.
       }
     }
-    visit(root, 0)
+    const buttons: NRestSiteButton[] = []
+    for (const candidates of byId.values()) {
+      // Old nodes may briefly coexist with replacements during QueueFree.
+      if (candidates.length !== 1) continue
+      try {
+        const button = candidates[0]!
+        if (button.available && button.getControl().isVisible()) buttons.push(button)
+      } catch { /* a scene transition can invalidate the native node */ }
+    }
     return buttons
   }
 }

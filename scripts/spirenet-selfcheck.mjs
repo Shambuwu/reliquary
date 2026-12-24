@@ -339,3 +339,6 @@ const { checkSeatPolicy } = await import('./host-seat-policy-selfcheck.mjs');
 await checkSeatPolicy(decisionSnapshot);
 const {checkMultiplayerPrefix} = await import('./host-multiplayer-prefix-selfcheck.mjs'); await checkMultiplayerPrefix();
 await import('./multiplayer-advisor-selfcheck.mjs');
+
+const { researchLosslessSnapshot } = await import('./lossless-snapshot-research.mjs')
+await researchLosslessSnapshot()

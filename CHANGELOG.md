@@ -2,6 +2,13 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.121 — campfire reader recovery (test candidate)
+
+- A live owner-provided log showed repeated `NRestSiteRoom.Options: No such property`, followed by 20-failure connection restarts and 40-failure game redetection. The game's Options getters delegate to the local rest-site synchronizer and are not stored members. Read the actual local buttons created in `_choicesContainer`, their exact `_option` models, known source-backed class IDs, and game-maintained enabled/unclickable/executing flags. Ignore unknown, duplicated, disabled, hidden, and unsupported teammate-targeted Mend choices instead of inventing a rating.
+- Item/offer-only read failures now mark that field unavailable without restarting a healthy core deck/combat connection or repeatedly logging the same warning. Core read failures still trigger the original 20/40 recovery thresholds.
+- Source-shaped regression reproduces the missing computed getters, duplicate/rebuilt nodes, disabled/hidden options, and 120 consecutive item-only failures. Real campfire retest pending. No new SpireNet host change.
+- Separate Windows-only research fixture tests a Microsoft ClrMD PSS snapshot against its own synthetic process using pinned NuGet dependencies. It verifies exact UInt64, nullable player-choice fields and RNG dictionary values without accessing the game. It is not part of the production reader or installer and cannot be interpreted as a working multiplayer Combat Advisor. The owner confirmed 0.10.120 still waits for an exact local player ID.
+
 ## 0.10.120 — co-op local-deck identification (test candidate)
 
 - A live three-player Steam session reported missing deck synergy/top cards and a waiting checkpoint message, even in a new fight. The game's own NTopBar initializes its private player reference from LocalContext.GetMe. Use that exact object, twice matched to the stable current roster, as an independent local-deck identity when native numeric IDs cannot be represented losslessly. Never select by character, list index or rounded ID; reject known conflicting exact identities, foreign/duplicate pointers and torn reads. Existing solo behavior remains unchanged.
