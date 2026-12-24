@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import styled, { keyframes } from 'styled-components'
 import { createPortal } from 'react-dom'
-import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState, Sts2MultiplayerComparison } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { isRegentCharacter, observedStarBalance } from '@shared/starBalance'
 import { isDefectCharacter } from '@shared/defectOrbQueue'
@@ -208,39 +208,7 @@ export function CombatAdvisor({
           )}
 
           {headlessState?.multiplayerComparison ? (
-            <>
-              <SectionHeading>
-                <span>CO-OP · YOUR CARD PLAYS</span>
-                <Coverage $partial={true}>BETA</Coverage>
-              </SectionHeading>
-              <EmptyNote>
-                {headlessState.multiplayerComparison.checked}/{headlessState.multiplayerComparison.total} card targets checked
-                {headlessState.multiplayerComparison.pending ? ' · testing…' : ''}
-                {' · Immediate effects only; no full-turn prediction.'}
-              </EmptyNote>
-              {headlessState.multiplayerComparison.cards.length === 0 ? (
-                <EmptyNote>{headlessState.multiplayerComparison.pending
-                  ? 'Simulating your valid local actions…'
-                  : 'No completed deterministic card effect to compare.'}</EmptyNote>
-              ) : headlessState.multiplayerComparison.cards.slice().sort((a,b)=>
-                Number(b.bestDamage||b.bestBlock)-Number(a.bestDamage||a.bestBlock)).map((row,i)=>(
-                <Action key={row.handIndex+'-'+row.targetName+'-'+i}>
-                  <ActionTop>
-                    <Order>{row.handIndex+1}</Order>
-                    <ActionName>{cardData?.[row.cardId]?.name ?? humanizeId(row.cardId)}{row.upgrade>0?'+':''}</ActionName>
-                    <Cost>{-row.localEnergyDelta}E</Cost>
-                  </ActionTop>
-                  {row.targetName ? <Target>{row.targetSide==='ally'?'Ally: ':'Target: '}{humanizeId(row.targetName)}</Target> : null}
-                  {row.bestDamage || row.bestBlock ? <Target>{[row.bestDamage?'Most immediate damage':null,row.bestBlock?'Most immediate block':null].filter(Boolean).join(' · ')}</Target> : null}
-                  <Explanation>
-                    {row.enemyHpRemoved} HP dmg · {row.enemyBlockRemoved} enemy block · {row.localBlockDelta>=0?'+':''}{row.localBlockDelta} block
-                    {row.localHpDelta!==0?' · '+(row.localHpDelta>0?'+':'')+row.localHpDelta+' HP':''}
-                    {row.teammateHpDelta!==0?' · allies HP '+(row.teammateHpDelta>0?'+':'')+row.teammateHpDelta:''}
-                    {row.teammateBlockDelta!==0?' · allies block '+(row.teammateBlockDelta>0?'+':'')+row.teammateBlockDelta:''}
-                  </Explanation>
-                </Action>
-              ))}
-            </>
+            <MultiplayerOptions comparison={headlessState.multiplayerComparison} cardData={cardData}/>
           ) : headlessState?.recommendation ? (
             <RecommendedSequence
               key={headlessState.replayEvents}
@@ -455,6 +423,41 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
       ? humanizeId(action.selectionKind) + (action.selectionPile ? ' · ' + humanizeId(action.selectionPile) : '')
       : null
   }
+}
+
+/** Same visual card tiles as the solo advisor, but independent measured
+ * options rather than a fictitious recommended full-turn sequence. */
+export function MultiplayerOptions({comparison,cardData}: {
+  comparison:Sts2MultiplayerComparison;cardData:Sts2CardData|null
+}):JSX.Element {
+  const signed=(n:number)=>n>0?'+'+n:String(n)
+  const rows=comparison.cards
+  return <RecommendedPanel aria-label="Verified local co-op card options">
+    <RecommendedHeader><span>YOUR TURN</span><RecommendedConfidence $defeat={false}>CO-OP · LOW LOAD</RecommendedConfidence></RecommendedHeader>
+    <PreviewCoverage>{comparison.checked}/{comparison.total} options checked{comparison.pending?' · testing…':''} · Immediate effects only; not a sequence.</PreviewCoverage>
+    {rows.length===0 ? <EmptyNote>{comparison.pending?'Checking local actions…':'No settled deterministic card effect to compare.'}</EmptyNote> :
+      <CoopOptionsStrip role="list" aria-label="Independent local card options">
+        {rows.map((row,i)=>{
+          const info=cardData?.[row.cardId], name=info?.name??humanizeId(row.cardId)
+          const label=row.bestDamage&&row.bestBlock?'DMG / BLOCK':row.bestDamage?'DAMAGE':row.bestBlock?'BLOCK':'OPTION'
+          const target=row.targetName?(row.targetSide==='ally'?'Ally · ':'Target · ')+humanizeId(row.targetName):null
+          return <SequenceTile as="div" role="listitem" key={row.handIndex+'-'+row.targetName+'-'+i}
+            $active={row.bestDamage||row.bestBlock} $compact={false} $defeat={false}>
+            <Thumb $art={getCardArtUrl(info?.color??'colorless',row.cardId)}><SequenceNumber>{label}</SequenceNumber></Thumb>
+            <StepText><strong>{name}{row.upgrade>0?'+'+(row.upgrade>1?row.upgrade:''):''}</strong>
+              {target&&<small>{target}</small>}
+              <small>{row.enemyHpRemoved} HP dmg · {signed(row.localBlockDelta)} block</small>
+              <Energy $gain={row.localEnergyDelta>0}>{signed(row.localEnergyDelta)} E</Energy>
+              {row.enemyBlockRemoved!==0&&<small>{row.enemyBlockRemoved} enemy block removed</small>}
+              {row.localHpDelta!==0&&<small>HP {signed(row.localHpDelta)}</small>}
+              {row.teammateHpDelta!==0&&<small>Allies HP {signed(row.teammateHpDelta)}</small>}
+              {row.teammateBlockDelta!==0&&<small>Allies block {signed(row.teammateBlockDelta)}</small>}
+            </StepText>
+          </SequenceTile>
+        })}
+      </CoopOptionsStrip>}
+    {comparison.checked<comparison.total&&<PreviewCoverage>Partial comparison · highlights are best among measured options only.</PreviewCoverage>}
+  </RecommendedPanel>
 }
 
 /** Visual SpireNet action order, including targets, potions and card-selection choices. */
@@ -942,6 +945,10 @@ const SequenceStrip = styled.div<{ $from?: number }>`
       transition: opacity 140ms ease;
     }
   }
+`
+const CoopOptionsStrip=styled.div`
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-items:stretch;
+  > div {cursor:default;}
 `
 const SequenceTile = styled.button<{ $active: boolean; $compact: boolean; $defeat: boolean }>`
   display: flex; flex-direction: column; text-align: left;

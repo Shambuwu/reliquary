@@ -21,7 +21,7 @@ import type {
  * disagreeing about shape.
  */
 
-export type HostToReader = { type: 'start' } | { type: 'stop' } | { type: 'coopSnapshotEnabled'; enabled: boolean }
+export type HostToReader = { type: 'start' } | { type: 'stop' } | { type: 'coopSnapshotEnabled'; enabled: boolean } | { type: 'coopComputeBusy'; busy: boolean }
 
 export type RawReadField = 'nGame' | 'pile' | 'enemies' | 'items'
 

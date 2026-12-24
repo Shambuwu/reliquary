@@ -3,7 +3,7 @@ import { projectNativeCheckpoint, projectImmutableCheckpoint, OMITTED_LOCALIZATI
 import { replayEvent } from './readers'
 import { CombatReplayEventModel } from './models'
 import { fullFixture } from './nativeCheckpoint.test'
-import { decodeSnapshotReply, matchSnapshotCandidate, snapshotNode, SnapshotCaptureBudget } from './snapshotBridge'
+import { decodeSnapshotReply, matchSnapshotCandidate, snapshotNode, SnapshotCaptureBudget, SnapshotBridge } from './snapshotBridge'
 import { parseCheckpointJson } from '../headless/parseCheckpointJson'
 import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
 import type { RawCombatReplay } from './readers'
@@ -86,6 +86,11 @@ export function runSnapshotBridgeTests(){
   assert.equal(decoded.players[0].net_id,roster[0])
   assert.equal(decoded.rng.rngs.up_front.s0,'18446744073709551615')
   const obj=observed(r,reply.proof,reply.liveAddresses)
+  const pausedBridge=new SnapshotBridge()
+  pausedBridge.pauseCapture()
+  assert.equal(pausedBridge.observe(r,obj,1,'fixture',0,false),null)
+  assert.equal(pausedBridge.observe(r,obj,1,'fixture',1500,false),null)
+  assert.equal(pausedBridge.stage,null,'no snapshot starts while co-op replay is busy')
   assert.ok(matchSnapshotCandidate(r,obj,result!.candidate))
   assert.equal(matchSnapshotCandidate({...r,eventCount:2},obj,result!.candidate),null)
   assert.equal(matchSnapshotCandidate({...r,checksumCount:2},obj,result!.candidate),null)

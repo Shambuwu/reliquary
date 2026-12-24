@@ -50,6 +50,7 @@ const snapshotBridge = new SnapshotBridge()
 let gameDirectory: string | null = null
 let lastCoopSnapshot: RawCombatReplay | null = null
 let snapshotEnabled=process.env['RELIQUARY_COOP_SNAPSHOT_ENABLED']==='1'
+let coopComputeBusy=process.env['RELIQUARY_COOP_COMPUTE_BUSY']==='1'
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 const recovery = new PollRecovery()
@@ -247,7 +248,7 @@ function poll(): void {
   let multiplayerReadStage: MultiplayerReadStage | null = null
   const mpCandidate = replay.status === 'recording' && snapshot.nGame?.playerCount!=null &&
     snapshot.nGame.playerCount>=2 && snapshot.nGame.playerCount<=4 && snapshot.enemies?.isCombatInProgress === true
-  const multiplayerContext = mpCandidate ? readMultiplayerCheckpointContext(context, replay, stage => { multiplayerReadStage=stage }) : null
+  const multiplayerContext = snapshotEnabled && mpCandidate ? readMultiplayerCheckpointContext(context, replay, stage => { multiplayerReadStage=stage }) : null
   // The fallback capture's live-side fence is based on actual player objects,
   // not native JS numbers. Only needed where full exact proof is unavailable.
   const snapshotCandidate = snapshotEnabled && mpCandidate && snapshot.enemies?.currentSide===1
@@ -303,7 +304,7 @@ function poll(): void {
   const pid=conn.connectedPid
   const recovered=snapshotCandidate && coopObjects && pid && gameDirectory &&
       (!matchedContext || !replay.deltaComplete || matchedContext.saveOwner==='guest')
-    ? snapshotBridge.observe(replay,coopObjects,pid,gameDirectory) : null
+    ? snapshotBridge.observe(replay,coopObjects,pid,gameDirectory,Date.now(),!coopComputeBusy) : null
   if(!snapshotCandidate&&!mpCandidate || !snapshotEnabled) snapshotBridge.reset()
   const repeated=recovered && recovered.replay===lastCoopSnapshot
   lastCoopSnapshot=recovered?.replay??null
@@ -374,6 +375,9 @@ process.parentPort?.on('message', (e) => {
     } else if(msg?.type==='coopSnapshotEnabled') {
       snapshotEnabled=msg.enabled===true
       if(!snapshotEnabled){snapshotBridge.reset();lastCoopSnapshot=null}
+    } else if(msg?.type==='coopComputeBusy') {
+      coopComputeBusy=msg.busy===true
+      if(coopComputeBusy)snapshotBridge.pauseCapture()
     } else if (msg?.type === 'stop') {
       running = false
       if (detectTimer) clearInterval(detectTimer)

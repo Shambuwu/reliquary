@@ -283,6 +283,7 @@ export class Sts2ScryProvider {
   }
 
   setCoopSnapshotEnabled(enabled: boolean): void { this.reader.setCoopSnapshotEnabled(enabled) }
+  setCoopComputeBusy(busy:boolean):void { this.reader.setCoopComputeBusy(busy) }
 
   start(): void {
     this.running = true

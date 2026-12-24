@@ -17,19 +17,23 @@ const branch=(req)=>({ok:true,status:'mp_branch',live_state_match:true,local_sea
  rng_unchanged:true,enemy_hp_removed:req.candidate_fingerprint==='local-0'?6:0,enemy_block_removed:0,
  local_hp_delta:0,local_block_delta:req.candidate_fingerprint==='local-1'?5:0,local_energy_delta:-1,
  teammate_hp_delta:0,teammate_block_delta:0})
-let calls=[]
+let calls=[],active=0,peak=0
 const result=await evaluateMultiplayer(prepared,async req=>{
  calls.push(req)
  if(!req.candidate_fingerprint)return root
+ active++;peak=Math.max(peak,active)
+ await new Promise(resolve=>setTimeout(resolve,5));active--
  if(req.candidate_fingerprint==='local-2')return {ok:false,status:'mp_branch_unresolved'}
  return branch(req)
 },()=>true,()=>{})
 assert.equal(result.ok,true)
-assert.equal(result.result.checked,3)
+assert.equal(result.result.checked,2)
+assert.equal(result.result.total,3)
+assert.equal(peak,1,'only one branch may be in flight')
 assert.equal(result.result.cards.length,2)
 assert.equal(result.result.cards[0].bestDamage,true)
 assert.equal(result.result.cards[1].bestBlock,true)
-assert.deepEqual(calls.map(x=>x.candidate_fingerprint??'root'),['root','local-0','local-1','local-2'])
+assert.deepEqual(calls.map(x=>x.candidate_fingerprint??'root'),['root','local-0','local-1'])
 for(const rejected of [{...root,checksums_matched:0},{...root,local_seat:0},
  {...root,candidates:[{...rows[0],seat:0}]},{...root,candidates:[{...rows[0],card_id:'NOT_LOCAL'}]}]){
  let requests=0
@@ -46,5 +50,13 @@ for(const seat of [2,3]){
  const group={...prepared,plan:{localSeat:seat}};
  const groupRoot={...root,local_seat:seat,candidates:rows.map(r=>({...r,seat}))};
  const outcome=await evaluateMultiplayer(group,async req=>!req.candidate_fingerprint?groupRoot:{...branch(req),local_seat:seat},()=>true,()=>{});
- assert.equal(outcome.ok,true);assert.equal(outcome.result.localSeat,seat);assert.equal(outcome.result.cards.length,3);
+ assert.equal(outcome.ok,true);assert.equal(outcome.result.localSeat,seat);assert.equal(outcome.result.cards.length,2);
 }
+
+const capped=await evaluateMultiplayer(prepared,async req=>!req.candidate_fingerprint?root:branch(req),()=>true,()=>{},-1)
+assert.equal(capped.result.checked,0,'no branch may start after the budget expires')
+assert.equal(capped.result.pending,false)
+let current=true, staleCalls=0
+const obsolete=await evaluateMultiplayer(prepared,async req=>{staleCalls++;if(!req.candidate_fingerprint)return root;current=false;return branch(req)},()=>current,()=>{})
+assert.equal(obsolete.ok,false);assert.equal(staleCalls,2,'stale work stops before another full replay')
+console.log('Co-op low-load budget: root plus <=2 serial branches, coverage, deadline and stale-state stop.')

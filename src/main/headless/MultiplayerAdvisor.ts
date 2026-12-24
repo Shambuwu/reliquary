@@ -8,15 +8,18 @@ type Runner=(request:SpireNetMultiplayerRequest)=>Promise<SpireNetShadowSummary>
 const metric=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&Math.abs(n)<=0x7fffffff
 
 /** Measured immediate card effects only, not a policy/model estimate. Choose
- * at most eight rows, favoring distinct cards before alternate targets.
+ * at most two rows, favoring distinct cards before alternate targets. A full
+ * replay per row is expensive; never run two co-op branches concurrently.
  * The actual candidate list and all results came from the restored game. */
 export async function evaluateMultiplayer(
   prepared:Prepared,run:Runner,current:()=>boolean,
   progress:(result:Sts2MultiplayerComparison)=>void,
-  branchBudgetMs=9000
+  branchBudgetMs=5000
 ):Promise<{ok:boolean;detail:string;result?:Sts2MultiplayerComparison}>{
   const {plan,replayEvents,expectedLiveState,expectedChecksums}=prepared
   const request:SpireNetMultiplayerRequest={op:'mp_prefix',plan,replayEvents,expectedLiveState,expectedChecksums}
+  // Bound the entire launch window, including verification/cold startup.
+  const deadline=Date.now()+branchBudgetMs
   const root=await run(request)
   if(!current())return {ok:false,detail:'Combat changed.'}
   if(!root.ok||root.status!=='mp_decision'||root.live_state_match!==true||
@@ -40,7 +43,7 @@ export async function evaluateMultiplayer(
   const distinct:Candidate[]=[],remaining:Candidate[]=[]
   const seen=new Set<number>()
   for(const row of rows){if(seen.has(row.hand_index))remaining.push(row);else{seen.add(row.hand_index);distinct.push(row)}}
-  const selected=[...distinct,...remaining].slice(0,8)
+  const selected=[...distinct,...remaining].slice(0,2)
   const outcomes:Sts2MultiplayerCardComparison[]=[]
   let checked=0
   const projection=(pending:boolean):Sts2MultiplayerComparison=>{
@@ -51,34 +54,34 @@ export async function evaluateMultiplayer(
         bestBlock:bestBlock>0&&c.localBlockDelta===bestBlock}))}
   }
   progress(projection(selected.length>0))
-  const deadline=Date.now()+branchBudgetMs
-  for(let i=0;i<selected.length;i+=2){
+  for(let i=0;i<selected.length;i++){
     if(!current()||Date.now()>deadline)break
-    const batch=selected.slice(i,i+2)
-    const results=await Promise.all(batch.map(row=>run({...request,root_signature:root.root_signature,
-      candidate_fingerprint:row.fingerprint}).catch(()=>null)))
+    const row=selected[i]!
+    const branchResult:SpireNetShadowSummary|null=await run({...request,root_signature:root.root_signature,
+      candidate_fingerprint:row.fingerprint}).catch(()=>null)
     if(!current())return {ok:false,detail:'Combat changed.'}
-    checked+=batch.length
-    for(let j=0;j<batch.length;j++){
-      const row=batch[j]!,result=results[j]
-      if(!result||!result.ok||result.status!=='mp_branch'||result.live_state_match!==true||
-        result.replay_events_consumed!==replayEvents.length||result.checksums_matched!==expectedChecksums.length||
-        result.root_signature!==root.root_signature||result.candidate_fingerprint!==row.fingerprint||
-        result.local_seat!==plan.localSeat||result.round!==root.round||result.rng_unchanged!==true)continue
-      const values=[result.enemy_hp_removed,result.enemy_block_removed,result.local_hp_delta,result.local_block_delta,
-        result.local_energy_delta,result.teammate_hp_delta,result.teammate_block_delta]
-      if(!values.every(metric))continue
-      const [damage,enemyBlock,hp,block,energy,peerHp,peerBlock]=values as number[]
-      outcomes.push({cardId:row.card_id,upgrade:row.card_upgrade,handIndex:row.hand_index,
-        targetName:row.target_name,targetSide:row.target_side,enemyHpRemoved:damage!,
-        enemyBlockRemoved:enemyBlock!,localHpDelta:hp!,localBlockDelta:block!,localEnergyDelta:energy!,
-        teammateHpDelta:peerHp!,teammateBlockDelta:peerBlock!,bestDamage:false,bestBlock:false})
+    checked++
+    if(branchResult&&branchResult.ok&&branchResult.status==='mp_branch'&&branchResult.live_state_match===true&&
+        branchResult.replay_events_consumed===replayEvents.length&&branchResult.checksums_matched===expectedChecksums.length&&
+        branchResult.root_signature===root.root_signature&&branchResult.candidate_fingerprint===row.fingerprint&&
+        branchResult.local_seat===plan.localSeat&&branchResult.round===root.round&&branchResult.rng_unchanged===true){
+      const values=[branchResult.enemy_hp_removed,branchResult.enemy_block_removed,branchResult.local_hp_delta,branchResult.local_block_delta,
+        branchResult.local_energy_delta,branchResult.teammate_hp_delta,branchResult.teammate_block_delta]
+      if(values.every(metric)){
+        const [damage,enemyBlock,hp,block,energy,peerHp,peerBlock]=values as number[]
+        outcomes.push({cardId:row.card_id,upgrade:row.card_upgrade,handIndex:row.hand_index,
+          targetName:row.target_name,targetSide:row.target_side,enemyHpRemoved:damage!,
+          enemyBlockRemoved:enemyBlock!,localHpDelta:hp!,localBlockDelta:block!,localEnergyDelta:energy!,
+          teammateHpDelta:peerHp!,teammateBlockDelta:peerBlock!,bestDamage:false,bestBlock:false})
+      }
     }
-    progress(projection(i+2<selected.length))
+    progress(projection(i+1<selected.length&&Date.now()<=deadline))
   }
+
   if(!current())return {ok:false,detail:'Combat changed.'}
   const result=projection(false)
   return {ok:true,result,detail:rows.length===0?'No legal local card play. Potions are not evaluated.':
+    checked===0?'Low-load limit reached before measuring a card.':
     outcomes.length===0?'No fully settled deterministic immediate card effects yet.':
       'Co-op beta: measured immediate effects only. No full-turn model or teammate predictions.'}
 }

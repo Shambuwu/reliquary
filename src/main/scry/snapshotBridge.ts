@@ -201,14 +201,19 @@ export class SnapshotBridge {
     this.saved=null;this.candidate=null
     this.stableKey=null;this.sessionKey=null;this.stage=null;this.detail=null
   }
-  observe(raw:RawCombatReplay,objects:CoopObjectContext,pid:number,gameDir:string,now=Date.now()):Accepted|null{
+  pauseCapture(){
+    // The previously verified graph/candidate remains usable; no new heavy
+    // clone while the main co-op replay worker is actively calculating.
+    if(this.child){this.generation++;this.child.kill();if(this.stage==='snapshot-capture')this.stage=null}
+  }
+  observe(raw:RawCombatReplay,objects:CoopObjectContext,pid:number,gameDir:string,now=Date.now(),allowCapture=true):Accepted|null{
     const session=pid+':'+headerKey(raw)
     if(session!==this.sessionKey){this.reset();this.sessionKey=session}
     const accepted=matchSnapshotCandidate(raw,objects,this.candidate)
     if(accepted){this.stage=null;this.detail=null;return accepted}
     const stable=JSON.stringify([raw.eventCount,raw.checksumCount,objects])
     if(stable!==this.stableKey){this.stableKey=stable;this.stableSince=now;return null}
-    if(this.child||now-this.stableSince<1000)return null
+    if(!allowCapture||this.child||now-this.stableSince<1000)return null
     if(!this.budget.canStart(session,stable,now)){
       const blocked=this.budget.blockedReason(session,stable)
       if(blocked){this.stage='snapshot-rejected';this.detail=blocked}

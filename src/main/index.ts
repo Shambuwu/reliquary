@@ -160,6 +160,10 @@ let lastCheckpointTelemetryToken: string | null = null
 let spireNetHostPool: SpireNetHostPool | null = null
 let multiplayerHostPool: SpireNetHostPool | null = null
 let multiplayerBusy = false
+let multiplayerDisposal: Promise<void> | null = null
+let soloAdvisorDisposal: Promise<void> | null = null
+let multiplayerStableSince=0
+let multiplayerNextAttemptAt=0
 let multiplayerLastKey: string | null = null
 let multiplayerStableKey: string | null = null
 let multiplayerStablePolls = 0
@@ -403,10 +407,11 @@ function createSpireNetHostPool(privateMultiplayer = false): SpireNetHostPool | 
   if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
   const configuredWorkers = Number(process.env['RELIQUARY_SPIRENET_WORKERS'] ?? 3)
   const workers = Number.isFinite(configuredWorkers) ? Math.max(1, Math.min(4, Math.floor(configuredWorkers))) : 3
-  return new SpireNetHostPool(executable, vocabulary, privateMultiplayer ? 2 : workers, 45_000, {
+  return new SpireNetHostPool(executable, vocabulary, privateMultiplayer ? 1 : workers, privateMultiplayer ? 12_000 : 45_000, {
     gameDirectory,
     dotnetRoot: spireNetManager.dotnetRoot,
     privateOutput: privateMultiplayer,
+    backgroundWork: privateMultiplayer,
     onWorkerCount: (count) => spireNetManager?.setWorkerCount(count)
   })
 }
@@ -598,20 +603,44 @@ function resetMultiplayer(): void {
   multiplayerLastKey = null
   multiplayerStableKey = null
   multiplayerStablePolls = 0
+  multiplayerStableSince=0
   if (multiplayerHostPool) {
     const pool=multiplayerHostPool
     multiplayerHostPool=null
-    void pool.dispose()
+    multiplayerDisposal=pool.dispose().finally(()=>{multiplayerDisposal=null})
   }
 }
 
+// Release the other advisor engine before opening a new pool. A solo model
+// remaining resident alongside co-op replay can consume substantial RAM.
+function releaseSoloAdvisorResources():void{
+  if(soloAdvisorDisposal)return
+  const pool=spireNetHostPool
+  spireNetHostPool=null
+  soloAdvisorDisposal=Promise.allSettled([pool?.dispose(),disposeSpireAdvisorRuntimeAndWait()])
+    .then(()=>{}).finally(()=>{soloAdvisorDisposal=null})
+}
+function stopAdvisorComputation():void{
+  resetMultiplayer()
+  releaseSoloAdvisorResources()
+  lastHeadlessAttemptKey=null
+  headlessStabilityCandidateKey=null;headlessStabilityCandidatePolls=0
+  pendingFailure.clear();handSettlement.reset();drawing=false;turnMemory.begin('')
+  publishHeadlessAdvisor({status:'idle',detail:'Combat Advisor disabled.',liveStateMatch:null})
+}
+
 function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, pollSeq?: number): void {
+  if(settingsStore?.get().enableCombatAdvisor!==true)return
   const replay=cp?.replay
   const base={replayEvents:replay?.eventCount??0,gameVersion:replay?.version??null,
     gameCommit:replay?.gitCommit??null,rngValidation:null,comparedFields:0}
   if(raw.nGame?.roomType!=='combat'||raw.enemies?.isCombatInProgress!==true){
     resetMultiplayer()
     publishHeadlessAdvisor({...base,status:'idle',detail:'Waiting for co-op combat.',liveStateMatch:null})
+    return
+  }
+  if(raw.enemies?.currentSide!==1){
+    publishHeadlessAdvisor({...base,status:'idle',detail:'Waiting for your co-op turn.',liveStateMatch:null})
     return
   }
   if(!spireNetManager?.supportsMultiplayerPrefix){
@@ -642,11 +671,12 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
     return
   }
   if (key!==multiplayerStableKey) {
-    multiplayerStableKey=key;multiplayerStablePolls=0
+    multiplayerStableKey=key;multiplayerStablePolls=0;multiplayerStableSince=performance.now()
     publishHeadlessAdvisor({...base,status:'preparing',detail:'Updating your co-op turn…',liveStateMatch:null})
   }
   if(pollSeq!==undefined&&pollSeq>multiplayerLastPoll){multiplayerLastPoll=pollSeq;multiplayerStablePolls++}
-  if(multiplayerBusy||headlessVerificationInFlight||multiplayerStablePolls<2||multiplayerLastKey===key)return
+  if(multiplayerBusy||multiplayerDisposal||soloAdvisorDisposal||headlessVerificationInFlight||multiplayerStablePolls<2||multiplayerLastKey===key||
+     performance.now()-multiplayerStableSince<1000||performance.now()<multiplayerNextAttemptAt)return
   const prepared=prepareMultiplayerHostCheckpoint(raw,cp,replay.modelIdHash)
   if(!prepared){
     publishHeadlessAdvisor({...base,status:'preparing',detail:'The co-op replay, checkpoint, and team measurements are not yet consistent.',liveStateMatch:null})
@@ -660,8 +690,10 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
   const pool=multiplayerHostPool
   multiplayerLastKey=key
   multiplayerBusy=true
-  publishHeadlessAdvisor({...base,status:'verifying',detail:'Replaying both players’ observed actions in the isolated co-op engine.',liveStateMatch:null})
-  const current=()=>!shuttingDown&&!changingHost&&pool===multiplayerHostPool&&multiplayerRevision()===key
+  multiplayerNextAttemptAt=performance.now()+4000
+  scryProvider?.setCoopComputeBusy(true)
+  publishHeadlessAdvisor({...base,status:'verifying',detail:'Verifying observed team actions in one low-load co-op worker.',liveStateMatch:null})
+  const current=()=>!shuttingDown&&!changingHost&&settingsStore?.get().enableCombatAdvisor===true&&pool===multiplayerHostPool&&multiplayerRevision()===key
   void (async()=>{
     try{
       const result=await evaluateMultiplayer(prepared,req=>pool.run(req),current,comparison=>{
@@ -680,6 +712,8 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
         detail:'The isolated co-op engine did not finish. Check SpireNet repair and try another turn.',liveStateMatch:false})
     }finally{
       multiplayerBusy=false
+      multiplayerNextAttemptAt=Math.max(multiplayerNextAttemptAt,performance.now()+1000)
+      scryProvider?.setCoopComputeBusy(false)
     }
   })()
 }
@@ -687,11 +721,13 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
 let blockedReplay: { token: string; event: string; since: number } | undefined
 
 function tryVerifyLatestCombat(pollSeq?: number): void {
-  if (shuttingDown || changingHost) return
+  if (shuttingDown || changingHost || settingsStore?.get().enableCombatAdvisor!==true) return
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
   const multiplayer = multiplayerAdvisorUpdate(raw)
   if (multiplayer) {
+    if(spireNetHostPool||spireAdvisorRuntime){releaseSoloAdvisorResources();return}
+    if(soloAdvisorDisposal)return
     pendingFailure.clear()
     handSettlement.reset()
     drawing = false
@@ -704,6 +740,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
     return
   }
   if(multiplayerHostPool||multiplayerStableKey!==null) resetMultiplayer()
+  if(multiplayerBusy||multiplayerDisposal||soloAdvisorDisposal)return
 
   if (pollSeq !== undefined && raw) {
     drawing = handSettlement.observe(raw, checkpoint?.replay.replayToken ?? null, performance.now())
@@ -1599,7 +1636,11 @@ function wireIpc(): void {
     // can produce a log event), and apply the persisted setting before capture.
     if (patch?.enableTelemetry === false) telemetry.setOptOut(true)
     const next = settingsStore.patch(patch)
-    if(patch.enableCombatAdvisor!==undefined)scryProvider?.setCoopSnapshotEnabled(next.enableCombatAdvisor)
+    if(patch.enableCombatAdvisor!==undefined){
+      scryProvider?.setCoopSnapshotEnabled(next.enableCombatAdvisor)
+      if(!next.enableCombatAdvisor)stopAdvisorComputation()
+      else tryVerifyLatestCombat()
+    }
     telemetry.setOptOut(!next.enableTelemetry)
     telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
     emitSnapshot({ key: 'sts2.settings', value: next })

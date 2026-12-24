@@ -1,5 +1,6 @@
 import { stopProcess } from './stopProcess'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { constants as osConstants, setPriority } from 'node:os'
 import type { SpireAdvisorHistoryFrame } from './SpireAdvisorRuntime'
 
 export interface SpireNetShadowSummary {
@@ -146,7 +147,8 @@ export class SpireNetHostClient {
     private readonly gameDirectory?: string,
     private readonly dotnetRoot?: string,
     private readonly onStateChange?: () => void,
-    private readonly privateOutput = false
+    private readonly privateOutput = false,
+    private readonly backgroundWork = false
   ) {}
 
   get isRunning(): boolean {
@@ -200,6 +202,7 @@ export class SpireNetHostClient {
     const args = ['--shadow-serve', '--vocab-dir', this.vocabDirectory, '--verbose']
     if (this.gameDirectory) args.push('--game-dir', this.gameDirectory)
     const env = { ...process.env }
+    if(this.backgroundWork) env.DOTNET_PROCESSOR_COUNT='1' // runtime parallelism hint, not an OS CPU cap
     if (this.dotnetRoot) {
       env.DOTNET_ROOT = this.dotnetRoot
       env.DOTNET_ROOT_X64 = this.dotnetRoot
@@ -210,16 +213,22 @@ export class SpireNetHostClient {
       windowsHide: true,
       env
     })
+    // Change only our own spawned co-op host, never the game or user processes.
+    if(this.backgroundWork&&child.pid&&process.platform==='win32'){
+      try{setPriority(child.pid,osConstants.priority.PRIORITY_BELOW_NORMAL)}catch{ /* scheduling hint may be unavailable */ }
+    }
     this.child = child
     this.onStateChange?.()
     this.output = Buffer.alloc(0)
     this.stderrTail = ''
 
     child.stdout.on('data', (chunk: Buffer) => {
+      if(this.child!==child)return // ignore a timed-out/disposed generation
       this.output = this.output.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.output, chunk])
       this.readFrames()
     })
     child.stderr.on('data', (chunk: Buffer) => {
+      if(this.child!==child)return
       if (this.privateOutput) return // no game-authored state in console/telemetry
       const text = chunk.toString('utf8').trim()
       if (text) {
@@ -227,12 +236,11 @@ export class SpireNetHostClient {
         console.log('[SpireNet]', text.slice(0, 2000))
       }
     })
-    child.on('error', (error) => this.fail(new Error('Could not start SpireNet host: ' + error.message)))
+    child.on('error', (error) => {if(this.child===child)this.fail(new Error('Could not start SpireNet host: ' + error.message))})
     child.on('close', (code, signal) => {
-      if (this.child === child) {
-        this.child = null
-        this.onStateChange?.()
-      }
+      if(this.child!==child)return // late old close must not reject a newer request
+      this.child = null
+      this.onStateChange?.()
       if (this.pending) {
         const diagnostic = this.stderrTail.trim()
         const suffix = diagnostic ? ': ' + diagnostic.slice(-2_400) : ''
@@ -326,6 +334,7 @@ export class SpireNetHostPool {
       dotnetRoot?: string
       onWorkerCount?: (count: number) => void
       privateOutput?: boolean
+      backgroundWork?: boolean
     } = {}
   ) {
     const count = Math.max(1, Math.min(8, Math.floor(size)))
@@ -340,7 +349,8 @@ export class SpireNetHostPool {
           options.gameDirectory,
           options.dotnetRoot,
           changed,
-          options.privateOutput ?? false
+          options.privateOutput ?? false,
+          options.backgroundWork ?? false
         )
     )
     this.tails = this.clients.map(() => Promise.resolve())

@@ -132,6 +132,10 @@ for (const filename of [
   'SILENT-s59r4-h18-v244774-ema.pt'
 ]) assert.ok(modelLibrary.includes(filename), 'model library must include ' + filename);
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
+assert.ok(main.includes('privateMultiplayer ? 1 : workers')&&hostClient.includes('PRIORITY_BELOW_NORMAL')&&hostClient.includes("DOTNET_PROCESSOR_COUNT='1'"),'one low-priority co-op worker with runtime parallelism hint');
+assert.ok(main.includes('settingsStore?.get().enableCombatAdvisor!==true) return')&&main.includes('if(!next.enableCombatAdvisor)stopAdvisorComputation()'),'disabled advisor must not launch engine tasks and must dispose current workers');
+assert.ok(main.includes('setCoopComputeBusy(true)')&&main.includes('setCoopComputeBusy(false)')&&readerProcess.includes('!coopComputeBusy')&&readerProcess.includes('if(coopComputeBusy)snapshotBridge.pauseCapture()'),'co-op replay and fallback snapshot calculation do not overlap');
+assert.ok(combatAdvisor.includes('MultiplayerOptions')&&combatAdvisor.includes('not a sequence'),'co-op visual parity without fake turn sequence');
 assert.ok(combatAdvisor.includes('targetSide'));
 assert.ok(combatAdvisor.includes('DISCARD'));
 assert.ok(shared.includes('interface Sts2CombatAdvisorStep'));

@@ -7,10 +7,11 @@ const require = createRequire(import.meta.url)
 const bundle = await build({
   stdin: {contents: `import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {CombatAdvisor, RecommendedSequence} from './src/renderer/src/overlays/sts2/CombatAdvisor';
+import {CombatAdvisor, RecommendedSequence, MultiplayerOptions} from './src/renderer/src/overlays/sts2/CombatAdvisor';
 export {multiplayerAdvisorUpdate} from './src/main/headless/AdvisorPublication';
 export {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview} from './src/main/headless/PolicyTurn';
 export const render = props => renderToStaticMarkup(React.createElement(RecommendedSequence, {...props, cardData: null}));
+export const renderCoop = props => renderToStaticMarkup(React.createElement(MultiplayerOptions, {...props,cardData:null}));
 export const renderAdvisor = props => renderToStaticMarkup(React.createElement(CombatAdvisor, {
   hand: [], drawPileCount: 0, cardData: null, currentSide: 1, mode: 'live', ...props
 }));`, resolveDir: process.cwd(), loader: 'tsx'},
@@ -21,7 +22,7 @@ const mod = {exports:{}}
 runInNewContext(bundle.outputFiles[0].text, {module:mod, exports:mod.exports,
   require: id => id === 'styled-components' ? Object.assign(require(id).default, require(id)) : require(id), console, process,
   window: {innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}})
-const {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor} = mod.exports
+const {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor, renderCoop} = mod.exports
 const replayDiagnostic = (diagnosticKind, detail, overrides={}) => renderAdvisor({
   characterId:'SILENT',enemiesState:{enemies:[],player:{energy:3,currentHp:45,maxHp:60}},
   headlessState:{status:'rejected',diagnosticKind,detail,gameVersion:'v0.115.0',replayEvents:18,
@@ -423,3 +424,10 @@ assert.ok(main.includes('liveStateMatch: summary.live_state_match === true && cl
 const classProofSource = await readFile('src/main/headless/ClassStateProof.ts','utf8')
 assert.ok(classProofSource.includes("missing('the observed Defect orb queue')"))
 console.log('Defect orb queue: explicit unavailable/partial UI, observed zero and non-Defect isolation passed.')
+
+const coop=renderCoop({comparison:{localSeat:1,total:8,checked:2,pending:false,cards:[
+ {cardId:'STRIKE',upgrade:0,handIndex:0,targetName:'BEETLE',targetSide:'enemy',enemyHpRemoved:6,enemyBlockRemoved:2,localHpDelta:0,localBlockDelta:0,localEnergyDelta:-1,teammateHpDelta:0,teammateBlockDelta:0,bestDamage:true,bestBlock:false},
+ {cardId:'DEFEND',upgrade:1,handIndex:1,targetName:null,targetSide:null,enemyHpRemoved:0,enemyBlockRemoved:0,localHpDelta:0,localBlockDelta:5,localEnergyDelta:-1,teammateHpDelta:0,teammateBlockDelta:2,bestDamage:false,bestBlock:true}]}})
+for(const piece of ['YOUR TURN','LOW LOAD','2/8 options checked','not a sequence','best among measured options only','Strike','Defend','6 HP dmg','+5 block','Allies block +2'])assert.ok(coop.includes(piece),piece)
+assert.doesNotMatch(coop,/Recommended action sequence|Policy previews|Engine-observed star balance/)
+console.log('Co-op visual tile layout: independent measured local options and explicit partial coverage.')

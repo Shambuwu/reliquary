@@ -48,6 +48,7 @@ export class ReaderHost {
   private startedAt = 0
   private stopping = false
   private coopSnapshotEnabled = false
+  private coopComputeBusy = false
   private restartTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly onMessage: (msg: ReaderToHost) => void) {}
@@ -73,6 +74,12 @@ export class ReaderHost {
   setCoopSnapshotEnabled(enabled: boolean): void {
     this.coopSnapshotEnabled=enabled
     this.send({type:'coopSnapshotEnabled',enabled})
+  }
+
+  setCoopComputeBusy(busy:boolean):void {
+    if(this.coopComputeBusy===busy)return
+    this.coopComputeBusy=busy
+    this.send({type:'coopComputeBusy',busy})
   }
 
   start(): void {
@@ -140,6 +147,7 @@ export class ReaderHost {
           ...process.env,
           RELIQUARY_APP_PATH: app.getAppPath(),
           RELIQUARY_COOP_SNAPSHOT_ENABLED: this.coopSnapshotEnabled?'1':'0',
+          RELIQUARY_COOP_COMPUTE_BUSY: this.coopComputeBusy?'1':'0',
           RELIQUARY_COOP_BRIDGE_PATH: join(app.isPackaged?process.resourcesPath:app.getAppPath(),
             'resources','CoopSnapshotBridge','CoopSnapshotBridge.dll'),
           RELIQUARY_COOP_DOTNET: join(app.getPath('userData'),'spire-net','toolchain','dotnet','dotnet.exe'),

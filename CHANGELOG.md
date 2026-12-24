@@ -2,6 +2,13 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.126 — low-load multiplayer CA and visual parity (test candidate)
+
+- Live co-op reported severe game freezes during CA calculation. The previous path could replay the entire combat prefix up to nine times for one decision, in two simultaneously running host processes; co-op now uses one isolated worker, at most root plus two sequential measured branches, a five-second branch launch window including root and twelve-second per-request timeout. Require a settled player-side decision, stagger attempts, lower priority of our own Windows host and set .NET's processor-count hint to one (not a hard OS CPU cap). Suppress new PSS snapshots during active host calculation and release retained solo host/model resources before co-op starts.
+- Turning CA off previously stopped fallback snapshots but not the main computation. The setting now gates all new advisor work, disposes outstanding host/model processes, and skips co-op proof reads when disabled. Late events from disposed or timed-out worker generations cannot reject or contaminate a newer request. Solo calculation strategy otherwise unchanged.
+- Use the familiar illustrated card tiles for measured local co-op options, explicitly separate options rather than a full-turn sequence, with actual coverage and energy/damage/block effects. Highlights compare measured options only, not a model or teammate prediction. No claim that two cards exhaust all possibilities.
+- Tested serial bounded comparison, stale-state cutoff, disabled and busy launch wiring, and visual partial coverage. Real Windows-game performance still needs verification; if the game freezes, disable CA and close Reliquary. No host-engine changes, no new repair if .119+ is installed.
+
 ## 0.10.125 — co-op snapshot projection and recovery (test candidate)
 
 - An already immutable private Windows snapshot graph no longer runs the full checkpoint projection twice. Exact parsing, type checks, size/depth limits and host/checksum consistency gates remain; actual live Scry native memory still requires two independent matching reads. A local synthetic 40-floor, three-history-seat, 35-card fixture (147,952-byte projected JSON, 25 paired samples) measured medians 41.67 ms double versus 21.48 ms single projection, p95 121.36 versus 68.16 ms, byte-identical result. This is projection CPU only, not a live game/PSS or model latency benchmark.
