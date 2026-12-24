@@ -3,6 +3,7 @@ import styled from 'styled-components'
 import type { Sts2CardData, Sts2SmithingRecommendation, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { useHudPanel, PanelCorner } from './PanelChrome'
+import type { HudBounds } from './panelDocking'
 
 const PANEL_HEIGHT_STORAGE_KEY = 'reliquary.run-intelligence.height.v1'
 const PANEL_COLLAPSE_STORAGE_KEY = 'reliquary.run-intelligence.collapsed.v1'
@@ -41,13 +42,13 @@ export function WatchlistPanel({
   items,
   pending,
   cardData,
-  topPx,
+  deckTrackerBounds,
   smithing
 }: {
   items: Sts2WatchlistItem[]
   pending: boolean
   cardData: Sts2CardData | null
-  topPx?: number | null
+  deckTrackerBounds?: HudBounds | null
   smithing?: { items: Sts2SmithingRecommendation[]; pending: boolean; characterSpecific: boolean }
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
@@ -58,7 +59,7 @@ export function WatchlistPanel({
   const panel = useHudPanel('sts2.runIntelligence.placement', {
     defaults: { w: 252, h: initialHeight, dx: 1200 / window.innerWidth, dy: 16 },
     minW: 222, minH: 150
-  }, collapsed ? [210, 54] : undefined, topPx == null ? undefined : topPx + 12)
+  }, collapsed ? [210, 54] : undefined, deckTrackerBounds)
   const panelHeight = panel.height
   const shellRef = useRef<HTMLElement>(null)
   const rowElements = useRef(new Map<string, HTMLButtonElement>())
