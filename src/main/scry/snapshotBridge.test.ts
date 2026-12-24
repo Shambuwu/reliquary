@@ -85,7 +85,7 @@ export function runWindowsSnapshotIntegration(reply: any){
   const r=raw(reply.replayToken,3,6)
   const projected=projectNativeCheckpoint(snapshotNode(reply.checkpoint))
   assert.equal(projected.status,'observed',projected.status==='incomplete'?projected.field:'')
-  assert.ok(replayEvent(new CombatReplayEventModel(snapshotNode(event)),0).complete)
+  assert.ok(Array.isArray(reply.events) && replayEvent(new CombatReplayEventModel(snapshotNode(reply.events[0])),0).complete)
   const result=decodeSnapshotReply(r,reply,null)
   assert.ok(result,'production typed snapshot reply must pass the existing checkpoint and replay decoder')
   const candidate=result!.candidate
