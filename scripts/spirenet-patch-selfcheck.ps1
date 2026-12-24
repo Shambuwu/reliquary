@@ -28,8 +28,8 @@ if (-not (Test-Path (Join-Path $sourceHost "SpireHost.Driver\HostSession.cs")) -
     throw "Pinned SpireNet v1.1 source does not contain the expected host projects."
 }
 
-# This pinned upstream file uses the same no-hook local-cost API injected into
-# the Scry/host state parity check. Keep its enum namespace and call in sync.
+# CatalogExport reads unmodified catalog costs. Live parity deliberately uses
+# CostModifiers.Local instead; both share this API and enum namespace.
 $catalogExportPath = Join-Path $sourceHost "SpireHost.Obs\Vocab\CatalogExport.cs"
 if (-not (Test-Path $catalogExportPath)) {
     throw "Pinned SpireNet v1.1 source is missing CatalogExport.cs."
@@ -221,7 +221,7 @@ $requiredSnapshotFields = @(
     '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick',
     '["enchantment_status"] = card.Enchantment == null ? 0 : (int)card.Enchantment.Status',
     '["default_cost"] = card.EnergyCost.Canonical',
-    '["current_cost"] = (int)card.EnergyCost.GetWithModifiers(CostModifiers.None)',
+    '["current_cost"] = Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local))',
     '["next_move_id"] = enemy.Monster?.NextMove?.StateId',
     '["target_name"] = target?.Name',
     '["target_side"] = target == null ? null : target.IsEnemy ? "enemy" : "ally"',
@@ -248,7 +248,7 @@ foreach ($needle in @(
     'CheckBool(item, "skip_next_duration_tick"',
     'CheckInt(item, "enchantment_status"',
     'CheckInt(item, "current_cost"',
-    'Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.None))',
+    'Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local))',
     'CheckInt(item, "default_cost"'
     'enemy.Monster?.NextMove?.StateId'
 )) {

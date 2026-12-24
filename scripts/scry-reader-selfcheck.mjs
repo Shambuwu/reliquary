@@ -183,9 +183,20 @@ console.log('Scry enemy-reader native get() contract and card-synergy persistenc
 // Exercise actual model -> pile reader -> headless completeness projection.
 const { build } = await import('esbuild');
 const bundled = await build({
-  stdin: { contents: "export { runCardModifierTests } from './src/main/scry/cardModifiers.test.ts'", resolveDir: repo, loader: 'ts' },
+  stdin: { contents: "export { runCardModifierTests, runCardCostTests } from './src/main/scry/cardModifiers.test.ts'", resolveDir: repo, loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
 });
 const cardTests = { exports: {} };
 runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process });
 cardTests.exports.runCardModifierTests();
+
+const costFixtures = cardTests.exports.runCardCostTests();
+// Bind source-grounded cost fixtures to both production host parity endpoints.
+for (const file of ['ShadowLiveStateMatcher.cs', 'ShadowDecisionSnapshot.cs']) {
+  const source = await readFile(join(repo, 'headless/spirenet-patches', file), 'utf8');
+  assert.ok(source.includes('Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local))'), file);
+  assert.ok(!source.includes('GetWithModifiers(CostModifiers.None)'), file + ' must include local modifiers');
+}
+
+const { checkHostCardCosts } = await import('./host-card-cost-selfcheck.mjs');
+await checkHostCardCosts(costFixtures);

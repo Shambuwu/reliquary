@@ -51,9 +51,11 @@ export class LocalCostModifier extends ScryObject {
   }
   modify(cost: number): number {
     const amount = this.Amount
-    if (this.Type === LOCAL_COST_ABSOLUTE) {
+    const type = this.Type
+    if (type === LOCAL_COST_ABSOLUTE) {
       return this.IsReduceOnly ? Math.min(cost, amount) : amount
     }
+    if (type !== 2) throw new Error('Unknown local cost modifier type')
     return this.IsReduceOnly ? Math.min(cost, cost + amount) : cost + amount
   }
 }
@@ -73,9 +75,15 @@ export class CardEnergyCost extends ScryObject {
   }
   getCurrentCost(): number {
     let cost = this._base
-    for (const modifier of this._localModifiers) {
-      if (modifier) cost = modifier.modify(cost)
+    // Match GetWithModifiers(Local): X costs and negative sentinels bypass locals.
+    if (cost < 0 || this.CostsX) return Math.max(0, cost)
+    const modifiers = this._localModifiers
+    const version = modifiers.version
+    for (const modifier of modifiers) {
+      if (!modifier) throw new Error('Unreadable local cost modifier')
+      cost = modifier.modify(cost)
     }
+    if (modifiers.version !== version) throw new Error('Local cost modifiers changed during read')
     return Math.max(0, cost)
   }
 }

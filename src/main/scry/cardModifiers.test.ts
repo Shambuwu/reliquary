@@ -45,11 +45,12 @@ function card(enchantment: NativeObject | null = null, affliction: NativeObject 
     _energyCost: new NativeObject({ _base: 1, Canonical: 1, CostsX: false, _localModifiers: new NativeList([]) })
   }, 'Defend', 'card-1')
 }
-function context(draw: NativeList): GodotContext {
+function context(draw: NativeList, pileName = 'DrawPile'): GodotContext {
   const pile = (cards = new NativeList([])) => new NativeObject({ _cards: cards })
   const player = new NativeObject({
     NetId: 1, Deck: pile(), _relics: new NativeList([]), _potionSlots: new NativeList([]),
-    PlayerCombatState: new NativeObject({ DrawPile: pile(draw), Hand: pile(), DiscardPile: pile(), ExhaustPile: pile(), PlayPile: pile() })
+    PlayerCombatState: new NativeObject(Object.fromEntries(
+      ['DrawPile', 'Hand', 'DiscardPile', 'ExhaustPile', 'PlayPile'].map(name => [name, pile(name === pileName ? draw : undefined)])))
   })
   const run = new NativeObject({
     _state: new NativeObject({ _players: new NativeList([player]) }),
@@ -61,9 +62,9 @@ function context(draw: NativeList): GodotContext {
     return new NativeObject({ NetId: 1 })
   } } as unknown as GodotContext
 }
-function snapshot(draw: NativeList): RawSnapshot {
+function snapshot(draw: NativeList, pileName = 'DrawPile'): RawSnapshot {
   return {
-    nGame: { roomType: 'combat' }, pile: readPileState(context(draw)),
+    nGame: { roomType: 'combat' }, pile: readPileState(context(draw, pileName)),
     enemies: {
       enemiesComplete: true, enemies: [], roundNumber: 1, isCombatInProgress: true, currentSide: 1,
       player: { energy: 3, maxEnergy: 3, stars: 0, currentHp: 50, maxHp: 60, block: 0, powers: [], powersComplete: true }
@@ -125,4 +126,72 @@ export function runCardModifierTests(): void {
   tainted.fields._amount = 7
   assert.equal(toCardData(mutable)?.afflictionAmount, 7)
   console.log('Card modifiers: 8 readable shapes, 5 unreadable shapes, torn/null piles and live amount updates passed.')
+}
+
+// CardEnergyCost/LocalCostModifier semantics: hongyipan152/STS2SourceCode
+// d3db818409984371aa5582b94c55877ee2f72e3e, src/Core/Entities/Cards/*.cs.
+// RocketPunch.AfterCardGeneratedForCombat sets a local absolute zero until
+// end-of-turn or play. None reads _base; Local applies the ordered modifiers.
+export function runCardCostTests() {
+  type Local = { amount: number; type: number; reduceOnly?: boolean }
+  const nativeLocal = (m: Local) => new NativeObject({Amount:m.amount, Type:m.type, IsReduceOnly:m.reduceOnly ?? false})
+  const cases: Array<{name:string; base:number; canonical?:number; x?:boolean; mods:Local[]; expected:number}> = [
+    {name:'plain',base:2,mods:[],expected:2},
+    {name:'Rocket Punch status-generated discount',base:2,mods:[{amount:0,type:1}],expected:0},
+    {name:'expired local removed',base:2,mods:[],expected:2},
+    {name:'upgraded/custom base',base:1,canonical:2,mods:[],expected:1},
+    {name:'relative discount',base:2,mods:[{amount:-1,type:2}],expected:1},
+    {name:'absolute then relative',base:2,mods:[{amount:0,type:1},{amount:1,type:2}],expected:1},
+    {name:'relative then absolute',base:2,mods:[{amount:1,type:2},{amount:0,type:1}],expected:0},
+    {name:'reduce-only absolute',base:2,mods:[{amount:3,type:1,reduceOnly:true}],expected:2},
+    {name:'reduce-only relative',base:2,mods:[{amount:1,type:2,reduceOnly:true}],expected:2},
+    {name:'negative clamped',base:2,mods:[{amount:-4,type:2}],expected:0},
+    {name:'X bypasses local modifier',base:0,x:true,mods:[{amount:2,type:1}],expected:0},
+    {name:'unplayable sentinel bypasses locals',base:-1,mods:[{amount:2,type:1}],expected:0}
+  ]
+  const fixtures: unknown[] = []
+  for (const c of cases) {
+    const native = card(modifier('SHARP',2,0),modifier('TAINTED',3))
+    native.fields.Id=id('ROCKET_PUNCH')
+    native.fields._energyCost=new NativeObject({_base:c.base,Canonical:c.canonical ?? c.base,CostsX:c.x ?? false,_localModifiers:new NativeList(c.mods.map(nativeLocal))})
+    const live=buildHeadlessLiveState(snapshot(new NativeList([native])))
+    assert.ok(live.ok,c.name)
+    fixtures.push({...c, expectedCards: live.state.piles.draw})
+    assert.equal(live.state.piles.draw[0]!.current_cost,c.expected,c.name)
+    assert.equal(live.state.piles.draw[0]!.default_cost,c.canonical ?? c.base,c.name)
+    assert.equal(live.state.piles.draw[0]!.costs_x,c.x ?? false,c.name)
+    assert.equal(live.state.piles.draw[0]!.affliction_amount,3)
+    assert.equal(live.state.piles.draw[0]!.enchantment_amount,2)
+  }
+  // Same-ID cards remain ordered, with distinct local costs. Exercise both
+  // reported slot shapes through native reader -> actual expected-state JSON.
+  for(const [pileName,key,slot] of [['DrawPile','draw',16],['Hand','hand',5]] as const) {
+    const natives=Array.from({length:slot+1},(_,i)=>{
+      const raw=card()
+      raw.fields.Id=id('ROCKET_PUNCH')
+      raw.fields._energyCost=new NativeObject({_base:2,Canonical:2,CostsX:false,
+        _localModifiers:new NativeList(i===slot?[nativeLocal({amount:0,type:1})]:[])})
+      return new NativeObject(raw.fields,'RocketPunch','rocket-'+i)
+    })
+    const result=buildHeadlessLiveState(snapshot(new NativeList(natives),pileName))
+    assert.ok(result.ok)
+    const cards=JSON.parse(JSON.stringify(result.state)).piles[key]
+    assert.equal(cards[slot].id,'ROCKET_PUNCH')
+    assert.equal(cards[slot].current_cost,0)
+    assert.equal(cards[slot-1].current_cost,2)
+    assert.equal(cards[slot].default_cost,2)
+    // Contract reproduction: the old host's None result was _base=2.
+    assert.notEqual(cards[slot].current_cost,2,'Old unmodified host cost must reject the discounted card')
+    assert.equal(cards[slot].current_cost,Math.max(0,0),'Local absolute-zero host contract matches')
+  }
+  for(const bad of ['missing','unknown type','mutating'] as const) {
+    const locals=new NativeList(bad==='missing'?[null]:[nativeLocal({amount:0,type:bad==='unknown type'?99:1})])
+    if(bad==='mutating')locals.mutate=true
+    const native=card()
+    native.fields._energyCost=new NativeObject({_base:2,Canonical:2,CostsX:false,_localModifiers:locals})
+    assert.equal(toCardData(new CardModel(native)),null,bad)
+    assert.equal(buildHeadlessLiveState(snapshot(new NativeList([native]))).ok,false,bad+' stays fail-closed')
+  }
+  console.log('Card cost parity: 12 local-cost contracts, draw[16]/hand[5] ordered duplicates, JSON preservation and incomplete modifiers passed.')
+  return fixtures
 }
