@@ -471,7 +471,7 @@ export interface Sts2LayoutState {
   /** Live player gold when the current decision surface is the merchant. */
   shopGold?: number | null
   /** Optional deck-aware cards to watch for during the current run. */
-  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean; retrying?: boolean }
   /** Skip-vs-take evaluation for the current card reward. */
   skipRecommendation?: Sts2SkipRecommendation | null
   /** True while Skip-vs-take scoring is being computed for this reward. */

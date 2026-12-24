@@ -40,12 +40,14 @@ function initialPanelHeight(): number {
 export function WatchlistPanel({
   items,
   pending,
+  retrying = false,
   cardData,
   topPx,
   smithing
 }: {
   items: Sts2WatchlistItem[]
   pending: boolean
+  retrying?: boolean
   cardData: Sts2CardData | null
   topPx?: number | null
   smithing?: { items: Sts2SmithingRecommendation[]; pending: boolean; characterSpecific: boolean }
@@ -68,8 +70,11 @@ export function WatchlistPanel({
 
   const safeItems = (Array.isArray(items) ? items : []).filter((item) =>
     !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
-    Number.isFinite(item.score) && Number.isFinite(item.baseScore) && Number.isFinite(item.synergyLift) &&
-    Number.isFinite(item.ownedCopies) &&
+    Number.isFinite(item.score) &&
+    (item.baseScore === null || Number.isFinite(item.baseScore)) &&
+    (item.synergyLift === null || Number.isFinite(item.synergyLift)) &&
+    Number.isSafeInteger(item.ownedCopies) && item.ownedCopies >= 0 &&
+    (item.winnerSupport == null || Number.isFinite(item.winnerSupport)) &&
     (item.coachScore == null || Number.isFinite(item.coachScore)) &&
     (item.commitmentDelta == null || Number.isFinite(item.commitmentDelta))
   )
@@ -171,7 +176,7 @@ export function WatchlistPanel({
     }
   }, [layoutKey, collapsed])
 
-  if (!pending && visibleItems.length === 0 && !smithing) return null
+  if (!pending && !retrying && visibleItems.length === 0 && !smithing) return null
 
   return (
     <Stage
@@ -195,7 +200,7 @@ export function WatchlistPanel({
             <Title>Cards to look for</Title>
           </Heading>
           <HeaderRight>
-            <Count>{pending || smithing?.pending ? '…' : visibleItems.length + smithingItems.length}</Count>
+            <Count>{pending || smithing?.pending || (retrying && !visibleItems.length) ? '…' : visibleItems.length + smithingItems.length}</Count>
             <Toggle
               onPointerDown={event => event.stopPropagation()}
               onDoubleClick={event => event.stopPropagation()}
@@ -226,7 +231,7 @@ export function WatchlistPanel({
         </Header>
         {!collapsed ? (
           <ListBody>
-            <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
+            <Subhead>{retrying ? 'Some recommendation data unavailable · retrying' : pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
             <Category>
               <CategoryHeading>
                 <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
@@ -250,7 +255,7 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
+                <EmptyState>{retrying ? 'Synergy data incomplete; retrying…' : pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
               )}
             </Category>
             <Category>
@@ -276,7 +281,7 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
+                <EmptyState>{retrying ? 'Card data incomplete; retrying…' : pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
               )}
             </Category>
             {smithing ? (

@@ -6,7 +6,7 @@ import { get as httpsGet } from 'https'
 import { telemetry } from '../telemetry/Telemetry'
 import { ReaderHost } from './ReaderHost'
 import type { RawSnapshot, ReaderToHost } from './readerProtocol'
-import { CodexClient, type RunCardAdvice } from '../codex/CodexClient'
+import { CodexClient, type RunCardAdvice, type WatchlistResult } from '../codex/CodexClient'
 import {
   UNTAPPED_FALLBACK_BUILDS,
   cardsFromCodex,
@@ -63,6 +63,8 @@ import type {
 // A card offer must be stable for this many consecutive polls (~450ms at 150ms)
 // before we spend a deck-conditioned draft-advice API call on it.
 const OFFER_STABLE_POLLS = 3
+const WATCHLIST_RETRY_BASE_MS = 60_000
+const WATCHLIST_RETRY_MAX_MS = 5 * 60_000
 
 /** How long a non-exact card-data load stands before the same build re-checks. */
 const CARD_DATA_RECHECK_MS = 30 * 60_000
@@ -236,6 +238,9 @@ export class Sts2ScryProvider {
   private watchlistCacheHash = ''
   private watchlistInFlight = false
   private watchlistRequestedHash = ''
+  private watchlistRetryKey = ''
+  private watchlistRetryAt = 0
+  private watchlistFailures = 0
   private character = ''
   private smithingReadyFor = ''
   private smithingRequestedFor = ''
@@ -819,10 +824,14 @@ export class Sts2ScryProvider {
   private currentWatchlist(): NonNullable<Sts2LayoutState['watchlist']> {
     if (!this.recommendationContextFresh) return { items: [], pending: false }
     const key = this.watchlistKey()
+    const matchingCache = this.watchlistCacheHash === key
+    const retrying = this.watchlistRetryKey === key
     return {
-      items: this.watchlistCacheHash === key ? this.watchlistCache : [],
-      pending: this.watchlistInFlight || (this.deckSnapshotComplete &&
-        !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== key)
+      items: matchingCache ? this.watchlistCache : [],
+      pending: (this.watchlistInFlight && this.watchlistRequestedHash === key) ||
+        (!matchingCache && !retrying && this.deckSnapshotComplete &&
+          !!(this.deckSnapshot.length || this.relicSnapshot.length)),
+      ...(retrying ? { retrying: true } : {})
     }
   }
 
@@ -1368,37 +1377,61 @@ export class Sts2ScryProvider {
     if (!this.deckSnapshot.length && !this.relicSnapshot.length) return
     const candidateIds = this.watchlistCandidateIds()
     const watchlistKey = this.watchlistKey(candidateIds)
-    if (this.recommendationContextFresh && this.deckSnapshotComplete && watchlistKey !== this.watchlistRequestedHash && !this.watchlistInFlight && this.codex.isReady()) {
-      this.watchlistRequestedHash = watchlistKey
-      this.watchlistInFlight = true
-      this.watchlistCache = []
-      this.watchlistCacheHash = ''
-      const requestedHash = watchlistKey
-      const character = this.character
-      void this.codex.watchlist(character, this.deckSnapshot, this.relicSnapshot, 20, candidateIds).then((items) => {
-        if (requestedHash !== this.watchlistRequestedHash) return
-        this.watchlistInFlight = false
-        if (requestedHash !== this.watchlistKey(this.watchlistCandidateIds())) {
-          this.lastLayout = ''
-          return
+    if (this.recommendationContextFresh && this.deckSnapshotComplete && !this.watchlistInFlight && this.codex.isReady()) {
+      // Only a successful result (including a genuine empty list) settles the
+      // current key. Partial evidence stays visible during a bounded retry.
+      const retrying = this.watchlistRetryKey === watchlistKey
+      const needsRequest = this.watchlistCacheHash !== watchlistKey || retrying
+      if (needsRequest && (!retrying || (Date.now() >= this.watchlistRetryAt && !this.codex.watchlistCooling()))) {
+        if (!retrying) this.clearWatchlistRetry()
+        this.watchlistRequestedHash = watchlistKey
+        this.watchlistInFlight = true
+        if (this.watchlistCacheHash !== watchlistKey) {
+          this.watchlistCache = []
+          this.watchlistCacheHash = ''
         }
-        this.watchlistCache = items ?? []
-        this.watchlistCacheHash = requestedHash
-        this.lastLayout = ''
-        this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} draftable cards`)
-      }).catch((err) => {
-        if (requestedHash !== this.watchlistRequestedHash) return
-        this.watchlistInFlight = false
-        this.watchlistCache = []
-        this.watchlistCacheHash = requestedHash
-        console.warn('[codex-provider] watchlist failed', err)
-        this.lastLayout = ''
-      })
+        const requestedHash = watchlistKey
+        const character = this.character
+        const settle = (result: WatchlistResult | null): void => {
+          if (requestedHash !== this.watchlistRequestedHash) return
+          this.watchlistInFlight = false
+          this.watchlistRequestedHash = ''
+          this.lastLayout = ''
+          // Old context/result must not suppress or overwrite a newer request.
+          if (requestedHash !== this.watchlistKey()) return
+          if (result) {
+            this.watchlistCache = result.items
+            this.watchlistCacheHash = requestedHash
+          }
+          if (!result || result.retryable) {
+            this.watchlistRetryKey = requestedHash
+            this.watchlistFailures++
+            const delay = Math.min(WATCHLIST_RETRY_MAX_MS,
+              WATCHLIST_RETRY_BASE_MS * 2 ** Math.min(this.watchlistFailures - 1, 3))
+            this.watchlistRetryAt = Date.now() + delay
+            this.dbg(`watchlist incomplete; retaining available evidence and retrying in ${delay / 1000}s`)
+          } else {
+            this.clearWatchlistRetry()
+            this.dbg(`deck + relic watchlist updated: ${this.watchlistCache.length} draftable cards`)
+          }
+        }
+        void this.codex.watchlist(character, [...this.deckSnapshot], [...this.relicSnapshot], 20, candidateIds)
+          .then(settle).catch((err) => {
+            console.warn('[codex-provider] watchlist failed', err)
+            settle(null)
+          })
+      }
     }
     if (this.deckHash !== this.lastLoggedDeckHash) {
       this.lastLoggedDeckHash = this.deckHash
       this.dbg(`deck snapshot: ${ids.length} cards (draw+hand+discard+exhaust, owned only)`)
     }
+  }
+
+  private clearWatchlistRetry(): void {
+    this.watchlistRetryKey = ''
+    this.watchlistRetryAt = 0
+    this.watchlistFailures = 0
   }
 
   /** All currently draftable cards for this character. Colorless cards are intentionally excluded. */
@@ -1444,6 +1477,7 @@ export class Sts2ScryProvider {
     this.watchlistCacheHash = ''
     this.watchlistRequestedHash = ''
     this.watchlistInFlight = false
+    this.clearWatchlistRetry()
     this.smithingReadyFor = ''
     this.smithingRequestedFor = ''
     this.smithingPending = false
