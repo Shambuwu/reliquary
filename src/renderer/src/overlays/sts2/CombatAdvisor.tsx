@@ -457,6 +457,13 @@ export function RecommendedSequence({
             <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
               {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
             {target || selection ? <small>{target ?? selection}</small> : null}
+            {action.kind === 'play-card' && (
+              <small>{action.resolvedEnergyCost === 'x' ? 'Cost X' :
+                action.resolvedEnergyCost == null ? 'Current cost unknown' : 'Cost ' + action.resolvedEnergyCost + ' E'}</small>
+            )}
+            {(action.kind === 'use-potion' || action.kind === 'discard-potion') && (
+              <small>{action.potionSlot == null ? 'Potion slot unknown' : 'Potion slot ' + (action.potionSlot + 1)}</small>
+            )}
             {action.kind === 'use-potion' && action.potionId === 'FOUL_POTION' ? (
               <PotionRisk $danger={!!action.potionDefeat || !action.potionHp || action.potionHp.after < action.potionHp.before}>
                 {action.potionDefeat ? 'Projected defeat' : action.potionHp

@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.113 — distinct card costs and potion slots (test candidate)
+
+- The previous action grouping could collapse a discounted Rocket Punch into a same-name normal-cost copy. Include exact resolved non-X PlayCard energy cost and actual potion inventory slot in the displayed alternative identity. Same-name, same-cost copies still group, and other mutable differences remain an open verification task.
+- Show actual current cost, X, or unknown; same-potion copies show their actual inventory slot. Never use a context-dependent card source index as a visual position.
+- Source-pinned host serialization, production ranking/renderer fixture tests and explicit missing/invalid-value regressions. **Repair SpireNet** after installing this host-patch build. No live native action/geometry certification.
+
 ## 0.10.112 — Foul Potion HP and projected defeat warnings (test candidate)
 
 - Foul Potion can damage the player despite its AllEnemies target. Use actual verified branch HP before/after rather than estimating damage from the potion description. Preserve the observed HP even if the following policy inference fails; an unavailable/unverified outcome says it can harm the player and is unknown.

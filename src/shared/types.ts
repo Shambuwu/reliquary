@@ -653,6 +653,8 @@ export interface Sts2CombatAdvisorStep {
   sourceId: string | null
   cardId: string | null
   cardUpgrade: number | null
+  resolvedEnergyCost?: number | 'x' | null
+  potionSlot?: number | null
   potionId: string | null
   targetId: number | null
   targetModelId: string | null

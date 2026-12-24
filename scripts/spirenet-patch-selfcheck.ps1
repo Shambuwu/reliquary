@@ -228,6 +228,7 @@ $requiredSnapshotFields = @(
     '["target_type"] = targetType',
     '["selection_kind"] = selectionContext?.Kind.ToString()',
     '["potion_id"] = potion?.Id.Entry',
+    '["card_resolved_cost"] = card != null && action.Verb == Verb.PlayCard && !card.EnergyCost.CostsX ? card.EnergyCost.GetResolved() : (int?)null',
     '["allies"] = allies'
 )
 foreach ($needle in $requiredSnapshotFields) {

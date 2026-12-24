@@ -8,7 +8,7 @@ const bundle = await build({
   stdin: {contents: `import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {CombatAdvisor, RecommendedSequence} from './src/renderer/src/overlays/sts2/CombatAdvisor';
-export {planTurn, policyStepAtSnapshot, withTurnPreview} from './src/main/headless/PolicyTurn';
+export {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview} from './src/main/headless/PolicyTurn';
 export const render = props => renderToStaticMarkup(React.createElement(RecommendedSequence, {...props, cardData: null}));
 export const renderAdvisor = props => renderToStaticMarkup(React.createElement(CombatAdvisor, {
   hand: [], drawPileCount: 0, cardData: null, currentSide: 1, mode: 'live', ...props
@@ -20,7 +20,7 @@ const mod = {exports:{}}
 runInNewContext(bundle.outputFiles[0].text, {module:mod, exports:mod.exports,
   require: id => id === 'styled-components' ? Object.assign(require(id).default, require(id)) : require(id), console, process,
   window: {innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}})
-const {planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor} = mod.exports
+const {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor} = mod.exports
 const action = (depth, end = false) => ({index:0, fingerprint:'action-'+depth, verb:end?'EndTurn':'PlayCard'})
 const frame = depth => ({ok:true, status:'decision', live_state_match:true, branch_depth:depth,
   trailing_obs:'fixture', policy_history:Array.from({length:depth},()=>({action:0})),
@@ -28,6 +28,40 @@ const frame = depth => ({ok:true, status:'decision', live_state_match:true, bran
     state:{round_number:1,current_side:'Player',player:{energy:3}}}})
 const step = a => ({kind:a.verb==='EndTurn'?'end-turn':'play-card',label:a.verb,verb:a.verb,sourceIndex:0})
 const base = {label:'PlayCard',verb:'PlayCard',cardId:null,targetId:null,score:.6,probability:.6,sequence:[]}
+const rocket = {verb:'PlayCard',card_id:'ROCKET_PUNCH',card_upgrade:0,card_cost:2,card_costs_x:false,source_kind:'Card',source_id:'ROCKET_PUNCH',target_id:1}
+const distinctCopies = [
+  {...rocket,index:0,source_index:8,card_resolved_cost:0},
+  {...rocket,index:1,source_index:9,card_resolved_cost:0},
+  {...rocket,index:2,source_index:10,card_resolved_cost:2}
+]
+function openingRows(actions) {
+  return Array.from(distinctOpenings({
+    n_actions:actions.length,actions:actions.map(({index},i)=>({row:index,prob:1-i/10,banned:false}))
+  },{action_count:actions.length,actions}), row=>row.action.index)
+}
+assert.deepEqual(openingRows(distinctCopies),[0,2],'a discounted copy and a full-cost copy are distinct')
+const potion = {verb:'UsePotion',source_kind:'PotionSlot',source_id:'BLOCK_POTION',potion_id:'BLOCK_POTION'}
+const distinctSlots = [{...potion,index:0,source_index:0},{...potion,index:1,source_index:2}]
+assert.deepEqual(openingRows(distinctSlots),[0,1],'identical potion models in different inventory slots remain actionable')
+const previewStep = a => policyStepAtSnapshot(a,frame(0).decision_snapshot,a => ({
+  kind:a.verb==='UsePotion'?'use-potion':'play-card',label:a.source_id,verb:a.verb,sourceIndex:a.source_index
+}))
+const renderOpening = a => render({recommendation:{...base,sequence:[previewStep(a)]},alternatives:[]})
+assert.match(renderOpening(distinctCopies[0]), /Cost 0 E/)
+assert.match(renderOpening(distinctCopies[2]), /Cost 2 E/)
+assert.match(renderOpening({...rocket,card_costs_x:true}), /Cost X/)
+assert.match(renderOpening(rocket), /Current cost unknown/)
+for (const value of [-1, 0.5, '0', null, undefined]) {
+  assert.match(renderOpening({...rocket,card_resolved_cost:value}), /Current cost unknown/)
+}
+assert.match(renderOpening({...rocket,card_costs_x:null,card_resolved_cost:0}), /Current cost unknown/)
+assert.doesNotMatch(renderOpening(distinctCopies[0]), /Hand slot|Hand card 9|Potion slot/, 'contextual source index is not a visual ordinal')
+assert.match(renderOpening(distinctSlots[0]), /Potion slot 1/)
+assert.match(renderOpening(distinctSlots[1]), /Potion slot 3/)
+assert.match(renderOpening({...potion,source_kind:'Card',source_index:2}), /Potion slot unknown/)
+for (const source_index of [-1, 0.5, null, '2']) {
+  assert.match(renderOpening({...potion,source_index}), /Potion slot unknown/)
+}
 async function fixture({line=0,end=false,fail=false,stale=false}={}) {
   let current=true, calls=0, result
   await planTurn({},frame(0),action(0,end),step,async req=>{

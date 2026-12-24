@@ -79,6 +79,7 @@ internal static class ShadowDecisionSnapshot
                 ["card_id"] = card?.Id.Entry,
                 ["card_upgrade"] = card?.CurrentUpgradeLevel,
                 ["card_cost"] = card?.EnergyCost.Canonical,
+                ["card_resolved_cost"] = card != null && action.Verb == Verb.PlayCard && !card.EnergyCost.CostsX ? card.EnergyCost.GetResolved() : (int?)null,
                 ["card_costs_x"] = card?.EnergyCost.CostsX,
                 ["potion_id"] = potion?.Id.Entry,
                 ["target_id"] = target?.CombatId,

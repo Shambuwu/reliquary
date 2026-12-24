@@ -54,7 +54,25 @@ export function policyStepAtSnapshot(
   snapshot: Snapshot,
   toStep: (action: PolicyLegalAction, energy: number) => Sts2CombatAdvisorStep
 ): Sts2CombatAdvisorStep {
-  return { ...toStep(action, energyOf(snapshot)), starsBefore: starsOf(snapshot), starsAfter: null }
+  return {
+    ...toStep(action, energyOf(snapshot)),
+    resolvedEnergyCost: resolvedEnergyCost(action),
+    potionSlot: potionSlot(action),
+    starsBefore: starsOf(snapshot), starsAfter: null
+  }
+}
+
+function resolvedEnergyCost(action: PolicyLegalAction): number | 'x' | null {
+  if (action.verb !== 'PlayCard') return null
+  if (action.card_costs_x === true) return 'x'
+  if (action.card_costs_x !== false) return null
+  const cost = action.card_resolved_cost
+  return typeof cost === 'number' && Number.isSafeInteger(cost) && cost >= 0 ? cost : null
+}
+
+function potionSlot(action: PolicyLegalAction): number | null {
+  return action.source_kind === 'PotionSlot' && Number.isSafeInteger(action.source_index) && action.source_index >= 0
+    ? action.source_index : null
 }
 
 /** Scope to one replay and one round. Keep compact decisions, never OBS buffers.
@@ -110,7 +128,8 @@ export function distinctOpenings(inference: SpireAdvisorInference, snapshot: Sna
   const seen = new Set<string>()
   return rankActions(inference, snapshot).filter(({action}) => {
     const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
-      action.source_id, action.potion_id, action.target_id, action.selection_kind])
+      action.source_id, action.potion_id, action.target_id, action.selection_kind,
+      resolvedEnergyCost(action), potionSlot(action)])
     if (seen.has(key)) return false
     seen.add(key)
     return true

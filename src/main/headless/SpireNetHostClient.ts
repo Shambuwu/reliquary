@@ -47,6 +47,7 @@ export interface SpireNetShadowSummary {
       card_id: string | null
       card_upgrade: number | null
       card_cost: number | null
+      card_resolved_cost?: number | null
       card_costs_x: boolean | null
       target_id: number | null
       target_model_id: string | null
