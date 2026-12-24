@@ -1,0 +1,27 @@
+# Development changelog
+
+This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
+
+## 0.10.96 — main integration candidate
+
+The previous development line (`spirenet-policy-integration`, 0.10.87) adds the local SpireNet host, supported-build verification, managed setup/repair, replay verification, combat policy previews and dashboard integration. This candidate brings that development line and the following reliability and recommendation changes into main. Main previously carried 0.10.22.
+
+### Changes since 0.10.87
+
+- **0.10.88:** Read actual enchantment and affliction backing fields, including Tainted and stacked/disabled modifiers. Keep incomplete pile reads fail-closed. [Details](docs/card-modifier-readability.md)
+- **0.10.89:** Unify recommendation evidence across reward, shop, choose-a-card and watchlist. Preserve true zero and missing data, expose source coverage, and prevent stale watchlist responses from replacing offer ratings. [Details](docs/recommendation-evidence.md)
+- **0.10.90:** Reject invalid and offscreen card badge rectangles instead of clamping them onto unrelated content. [Details](docs/card-badge-bounds.md)
+- **0.10.91:** Withhold the unsupported inverse-card-score Skip verdict. Card ratings and historical context remain available. [Details](docs/skip-abstention.md)
+- **0.10.92:** Show each Combat Advisor preview's stop reason, hidden steps and unsimulated End Turn; do not present unequal previews as comparable outcomes. [Details](docs/combat-preview-coverage.md)
+- **0.10.93:** Single legible badge score, explicit zero/unknown, signed small run-win deltas and clearer metrics. No anchor-coordinate change. [Details](docs/badge-readability.md)
+- **0.10.94:** Align local card-cost modifiers in live memory and host comparison/serialization, preserving strict rejection of true mismatches. **After installing, run SpireNet → Repair SpireNet** to rebuild an existing local host with these patches. [Details](docs/card-cost-parity.md)
+- **0.10.95:** Centre compact Skip context beneath the actual button bounds; show card-rating coverage and historical skip frequency without a fictitious Skip utility. [Details](docs/skip-context-anchor.md)
+- **0.10.96:** Exclude incomplete coach-score composites from the shared blend so a missing support signal cannot artificially depress a measured baseline; preserve genuine zero and negative evidence. This is not a calibrated early-run or future-build-starter bonus. [Details](docs/context-evidence-coverage.md)
+
+### Known limitations and validation
+
+The recommendation heuristics are not win probabilities. Act-clear impact and independently evaluated Skip utility require additional validated outcome data. Exact game-render anchoring, DPI/clipping/animation behavior, prospective build-starter valuation and equal-horizon game-backed combat search remain open.
+
+Windows CI runs automated reader, replay, recommendation, combat, SpireNet host, typecheck, build and installer checks. The full game-backed beta smoke test only runs when the required archive secrets are configured. A green build does not establish a successful live game session. See the [README](README.md) for development checks and the setup command.
+
+Merging this candidate into main is not publishing a GitHub Release or creating a version tag.
