@@ -47,7 +47,7 @@ try {
 
   const result = await build({
     stdin: {
-      contents: "export { TelemetryClient, scrub } from './src/main/telemetry/Telemetry.ts'; export { SettingsStore } from './src/main/settings/SettingsStore.ts'",
+      contents: "export { TelemetryClient, scrub, telemetry } from './src/main/telemetry/Telemetry.ts'; export { recordLocalDiagnostic, logHistory, setLogSink } from './src/main/logBus.ts'; export { SettingsStore } from './src/main/settings/SettingsStore.ts'",
       resolveDir: process.cwd(), loader: 'ts'
     },
     tsconfig: 'tsconfig.node.json',
@@ -68,7 +68,24 @@ try {
     module: mod, exports: mod.exports, require, console, process,
     AbortController, AbortSignal, fetch: mockFetch
   })
-  const { TelemetryClient, SettingsStore, scrub } = mod.exports
+  const { TelemetryClient, SettingsStore, scrub, telemetry, recordLocalDiagnostic, logHistory, setLogSink } = mod.exports
+
+  // Map-probe diagnostics are delivered to the local Logs ring, never to the
+  // console/telemetry path. Test the actual production function with a spy.
+  const calls = []
+  const methods = ['noteLog', 'issue', 'crumb', 'capture']
+  const originals = Object.fromEntries(methods.map(name => [name, telemetry[name]]))
+  for (const name of methods) telemetry[name] = (...args) => { calls.push([name,...args]) }
+  let delivered = null
+  setLogSink(line => { delivered = line })
+  recordLocalDiagnostic('[map-probe] synthetic-private-map')
+  assert.equal(delivered.text, '[map-probe] synthetic-private-map')
+  assert.equal(logHistory().at(-1).text, delivered.text)
+  assert.equal(calls.length, 0, 'local map probe must never enter telemetry')
+  assert.equal(requestCount, 0)
+  setLogSink(null)
+  for (const name of methods) telemetry[name] = originals[name]
+  console.log('Local-only map diagnostic bypasses telemetry and reaches Logs ring.')
 
   // Guard the real application's wiring as well as the tested reporter.
   const source = await readFile(new URL('../src/main/index.ts', import.meta.url), 'utf8')

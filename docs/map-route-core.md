@@ -59,3 +59,45 @@ same route objective differently without redrawing the game.
 No third-party source implementation or artwork is imported. This foundation is
 intentionally not attached to any live overlay yet; Windows/game verification is
 required before claiming route rendering works.
+
+
+## Optional live observation probe (0.10.106 candidate, not an overlay)
+
+To obtain the missing native bridge evidence, the experimental **opt-in** probe
+reads only the current open map under the exact supported v0.115.0 / 5b7e59a8 build. It is
+off by default. It runs in the isolated Scry reader and is limited to one
+attempt per 2.5 seconds and eight changed observations per map opening. A
+failed/held read or travel animation does not restart this sampling budget. It uses exact source
+members `NMapScreen._mapPointDictionary`, `NMapPoint.Point.coord`,
+`NMapPoint._state`, `RunState._visitedMapCoords` and the existing Godot Control
+read methods. It compares dictionary keys/point coordinates, live counts,
+versions, state/geometry on two samples and run/map identity. It deliberately
+does not infer a pivot, anchor centre, clickable legal frontier, mode or
+unobserved travel modifier from the native values.
+
+For a developer run on Windows (close any already-running instance first):
+
+```powershell
+$env:SPECTRA_MAP_PROBE = '1'
+npm run dev
+```
+
+For a packaged test install, close Reliquary and launch its existing executable
+from the same PowerShell session after setting the variable. Open an ordinary
+single-player map, wait a few seconds without moving it, scroll and stop, then
+open/take another turn on the map. The local **Logs** tab will contain
+`[map-probe]` entries if the supported build and native fields are readable.
+A sample reports raw local/global positions, sizes, logical UI size (not physical desktop bounds), local visibility, exact
+current map coordinates and source state enum. Capture the full map screenshot
+alongside a matching stationary sample for geometry comparison, and share only
+the specific map-probe line if you choose. An unavailable stage (including an unknown build) is honest
+evidence of a missing native access or unstable read; it is not an empty map.
+
+The probe does not write game memory, issue actions, read future acts, supply
+a recommendation, or send observations to remote services. Its dedicated log
+route bypasses the telemetry breadcrumb path (tested with the production log
+writer), and its data is not part of journal/raw recommendation snapshots.
+Turn it off by closing Reliquary and launching normally, or remove the
+environment variable in the shell. Synthetic Scry fixtures are useful for
+contract regressions, not proof of actual game positions, DPI, scroll or pivot.
+Do not enable real route overlay until those are verified on the live game.

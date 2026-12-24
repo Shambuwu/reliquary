@@ -11,6 +11,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
+import type { NGlobalUi } from './models'
 import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
 import type { FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
 import type { IroncladRelicObservation } from '../../shared/ironcladRelicState'
@@ -1583,11 +1584,28 @@ export interface RawNGameState {
   totalFloor: number | null
 }
 
+/** Preserve read failure separately for the optional local map probe. The
+ * normal renderer still treats unknown flags as false, unchanged. */
+export type MapScreenFlagObservation = { open: boolean | null; traveling: boolean | null }
+export function readMapScreenFlags(ui: NGlobalUi): MapScreenFlagObservation {
+  const screen = safe(() => ui.MapScreen, null)
+  return {
+    open: screen ? safe(() => screen.IsOpen, null) : null,
+    traveling: screen ? safe(() => screen.IsTraveling, null) : null
+  }
+}
+
 /** Top-level UI/room state used to gate which overlays are visible. */
-export function readNGameState(context: GodotContext): RawNGameState | null {
+export function readNGameState(context: GodotContext, observeMapFlags?: (flags: MapScreenFlagObservation) => void): RawNGameState | null {
   const nGame = NGame.getInstance(context)
   const scene = nGame.getCurrentScene()
-  if (!scene || (scene as any).className !== NRun.ClassName) return null
+  if (!scene) return null
+  if (scene.className !== NRun.ClassName) {
+    // A positively identified non-run scene closes the map; missing scene
+    // or global UI during a transition is unknown, not a budget reset.
+    observeMapFlags?.({ open: false, traveling: false })
+    return null
+  }
   const run = scene as NRun
   const globalUi = run.GlobalUi
   if (!globalUi) return null
@@ -1641,12 +1659,14 @@ export function readNGameState(context: GodotContext): RawNGameState | null {
   // degrading into a state that looks identical to standing on the main menu.
   const players = readPlayers(context, run)
   const localPlayer = players?.local ?? null
+  const mapFlags = readMapScreenFlags(globalUi)
+  observeMapFlags?.(mapFlags)
 
   return {
     roomType,
     screen: { roomClass, overlayClass, overlayHandled },
-    isMapOpen: safe(() => globalUi.MapScreen.IsOpen, false),
-    isTraveling: safe(() => globalUi.MapScreen.IsTraveling, false),
+    isMapOpen: mapFlags.open === true,
+    isTraveling: mapFlags.traveling === true,
     isSubMenuOpen: safe(() => globalUi.SubmenuStack.Stack._submenus.count > 0, false),
     isGameOver,
     capstoneScreen: safe(() => globalUi.CapstoneContainer.CurrentCapstoneScreen !== null, false),

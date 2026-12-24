@@ -4,6 +4,7 @@ import { applyCardRecommendation } from './recommendationPanel'
 import { hasVisibleCardBounds } from '@shared/cardBadgeBounds'
 import { get as httpsGet } from 'https'
 import { telemetry } from '../telemetry/Telemetry'
+import { recordLocalDiagnostic } from '../logBus'
 import { ReaderHost } from './ReaderHost'
 import type { RawSnapshot, ReaderToHost } from './readerProtocol'
 import { CodexClient, type RunCardAdvice, type WatchlistResult } from '../codex/CodexClient'
@@ -503,6 +504,14 @@ export class Sts2ScryProvider {
         })
         break
 
+      case 'mapProbe':
+        // Opt-in raw map samples stay in the local Logs ring. Do not send them
+        // through console (which also feeds the telemetry breadcrumb reporter).
+        if (process.env['SPECTRA_MAP_PROBE'] === '1') {
+          recordLocalDiagnostic(`[map-probe] ${JSON.stringify(msg.observation)}`)
+        }
+        break
+
       case 'log':
         // The child has no console of its own that anyone can see, so its
         // output is replayed here to reach the log ring and the Logs view.
@@ -932,7 +941,8 @@ export class Sts2ScryProvider {
     } else {
       this.resetOfferStability()
     }
-    const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
+    const advice = offerKey && this.offerKeyStreak >= OFFER_STABLE_POLLS
+      ? this.adviceCache.get(offerKey) : undefined
 
     // Skip uses exactly the settled evidence shown on the current offers.
     // Do not turn a partial reward read into a complete offer. Stable IDs alone
@@ -1214,9 +1224,11 @@ export class Sts2ScryProvider {
 
     // Debounce: require the same offer set on OFFER_STABLE_POLLS consecutive reads
     // before spending an API call (memory can flicker mid-transition).
-    if (key === this.lastOfferKey) this.offerKeyStreak++
+    // Reuse equivalent advice across surfaces, but never their poll history.
+    const stabilityKey = `${source}|${key}`
+    if (stabilityKey === this.lastOfferKey) this.offerKeyStreak++
     else {
-      this.lastOfferKey = key
+      this.lastOfferKey = stabilityKey
       this.offerKeyStreak = 1
     }
 

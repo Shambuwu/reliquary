@@ -115,6 +115,7 @@ export async function runRecommendationTests(): Promise<void> {
 
   // Exercise the production provider entry point, not a parallel rendering formula.
   const p = provider(c)
+  p.offerKeyStreak = 3
   p.ensureAdvise = () => 'current'
   p.adviceCache.set('current', advice)
   p.watchlistCacheHash = p.watchlistKey([])
@@ -199,7 +200,7 @@ export async function runContextCoverageTests() {
       assert.equal(evidence.score,baseline)
       assert.ok(!evidence.coverage.includes('coach'))
     }
-    const p=provider(c);p.deckSnapshot=deck;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+    const p=provider(c);p.deckSnapshot=deck;p.offerKeyStreak=3;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
     for(const source of ['cardReward','merchant','chooseACard']) {
       assert.equal(p.toLayoutState(raw(source,['A'])).panels[0].score,80)
     }
@@ -232,7 +233,7 @@ export async function runContextCoverageTests() {
   c.post=async()=>({ranked:[{id:'A',...neutral}]})
   c.get=async()=>response(null,0,0)
   advice=await c.adviseForRun('IRONCLAD',decks.starter,[],['A'])
-  const p=provider(c);p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+  const p=provider(c);p.offerKeyStreak=3;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
   return p.toLayoutState(raw('cardReward',['A'])).panels[0]
 }
 
@@ -326,6 +327,14 @@ export async function runFreshReaderRecommendationTests() {
   }
   for(let i=0;i<6;i++) await tick()
   assert.ok(layout.skipRecommendation?.guidanceReady,'baseline current complete offer must settle')
+  // Identical card IDs on another surface are not fresh reward polls.
+  for(let i=0;i<2;i++) await tick({items:raw('merchant',['A','B','C'])})
+  for(let i=0;i<2;i++) {
+    const recovering = await tick()
+    assert.equal(recovering.skipRecommendation,null,'merchant polls cannot settle a reward')
+    assert.deepEqual(recovering.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'])
+  }
+  assert.ok((await tick()).skipRecommendation?.guidanceReady)
   const goodContext = p.deckHash
   assert.ok(layout.watchlist.items.length,'baseline watchlist available')
   assert.ok(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage.includes('pairwise'))
@@ -334,7 +343,10 @@ export async function runFreshReaderRecommendationTests() {
   assert.equal(layout.watchlist.pending,false,'held context does not show a new request')
   assert.deepEqual(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'],'community rating stays available, contextual evidence withheld')
   assert.equal(p.deckHash,goodContext,'hold last authoritative deck, not as fresh evidence')
-  for(let i=0;i<2;i++) assert.equal((await tick()).skipRecommendation,null,'recovery requires consecutive fresh polls')
+  for(let i=0;i<2;i++) {
+    assert.equal((await tick()).skipRecommendation,null,'recovery requires consecutive fresh polls')
+    assert.deepEqual(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'])
+  }
   assert.ok((await tick()).skipRecommendation?.guidanceReady,'same context cache reusable after fresh recovery')
   const failures = [
     {readFailures:{items:true}},

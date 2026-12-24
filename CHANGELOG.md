@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.106 — Astra review fix and opt-in map observations (test candidate)
+
+- Independent Astra review reproduced a screen-change debounce defect: merchant polls with matching card IDs could settle a new reward early. Separate stability per screen while retaining the context-keyed score cache, and withhold cached contextual advice until three fresh polls; community-only ratings remain available during recovery. Added regression tests also cover stale cached context after incomplete reads.
+- Add a default-off, version-gated, local-only map observation probe to collect the native evidence needed for future route anchors. Check map identity, dictionary key/value coordinates, counts/revisions and repeated raw geometry; no estimated centre, route rendering or inferred playable frontier. Bounded samples and local Logs-only output bypass telemetry. See [map probe instructions](docs/map-route-core.md#optional-live-observation-probe-010106-candidate-not-an-overlay).
+- No new SpireNet host change. Fixture tests and CI builds do not prove native live map alignment; the route overlay is still unimplemented.
+
 ## 0.10.105 — combined integration (draft test candidate)
 
 Combines the cumulative 0.10.97–0.10.104 test line (PRs #13, #19–25) with the five separately tested audit PRs #14–18. This is a draft integration test, not a merge into main or a published release.
