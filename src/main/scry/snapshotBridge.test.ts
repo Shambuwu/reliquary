@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { projectNativeCheckpoint, OMITTED_LOCALIZATION_VARIABLE } from './nativeCheckpoint'
+import { projectNativeCheckpoint, projectImmutableCheckpoint, OMITTED_LOCALIZATION_VARIABLE } from './nativeCheckpoint'
 import { replayEvent } from './readers'
 import { CombatReplayEventModel } from './models'
 import { fullFixture } from './nativeCheckpoint.test'
@@ -44,20 +44,27 @@ function proofReply(r:RawCombatReplay,roster:string[],checkpoint:unknown,events:
 }
 export function runSnapshotBridgeTests(){
   const budget=new SnapshotCaptureBudget()
-  assert.ok(budget.canStart('combat',0))
-  budget.started(0);budget.settled('combat',1700,'checkpoint:AncientChoiceHistoryEntry.TextKey:field')
-  assert.equal(budget.canStart('combat',90000),false,'immutable failures do not retry')
-  assert.equal(budget.canStart('next-combat',2000),false,'global cooldown survives reset')
-  assert.ok(budget.canStart('next-combat',22000))
-  budget.started(22000);budget.settled('next-combat',23500,'projection-or-fence')
-  assert.equal(budget.canStart('next-combat',40000),false)
-  assert.ok(budget.canStart('next-combat',43500))
-  budget.started(43500);budget.settled('next-combat',45000,'projection-or-fence')
-  assert.equal(budget.canStart('next-combat',100000),false,'bounded retry')
-  assert.ok(budget.canStart('third-combat',100000))
-  budget.started(100000);budget.settled('third-combat',101500,null)
-  assert.equal(budget.canStart('third-combat',107999),false)
-  assert.ok(budget.canStart('third-combat',108000))
+  assert.ok(budget.canStart('combat','state-1',0))
+  budget.started(0);budget.settled('combat','state-1',1700,'checkpoint:AncientChoiceHistoryEntry.TextKey:field')
+  assert.equal(budget.canStart('combat','state-2',5000),false,'immutable failures do not retry even on a new observation')
+  assert.equal(budget.blockedReason('combat','state-2'),'checkpoint:AncientChoiceHistoryEntry.TextKey:field')
+  assert.equal(budget.canStart('next-combat','state-1',6000),false,'global cooldown survives reset')
+  assert.ok(budget.canStart('next-combat','state-1',22000))
+  budget.started(22000);budget.settled('next-combat','state-1',23500,'projection-or-fence')
+  assert.equal(budget.canStart('next-combat','state-1',40000),false)
+  assert.ok(budget.canStart('next-combat','state-1',43500))
+  budget.started(43500);budget.settled('next-combat','state-1',45000,'projection-or-fence')
+  assert.equal(budget.canStart('next-combat','state-1',45001),false,'bounded retry for unchanged observation')
+  assert.equal(budget.blockedReason('next-combat','state-1'),'projection-or-fence')
+  assert.equal(budget.canStart('next-combat','state-2',60000),false,'new observation cannot bypass global cooldown')
+  assert.ok(budget.canStart('next-combat','state-2',65000),'new observation resumes after transient failures')
+  budget.started(65000);budget.settled('next-combat','state-2',66500,null)
+  assert.equal(budget.canStart('next-combat','state-3',72999),false)
+  assert.ok(budget.canStart('next-combat','state-3',73000))
+  budget.started(73000);budget.settled('next-combat','state-3',85000,'capture-timeout-or-size')
+  assert.equal(budget.canStart('next-combat','state-4',200000),false,'timeout remains encounter-wide')
+  assert.ok(budget.canStart('third-combat','state-1',200000))
+
   const {run,p1,p2}=fullFixture()
   const roster=[String(p1.values.NetId),String(p2.values.NetId)]
   const r=raw('0x1234',2,1)
@@ -67,6 +74,8 @@ export function runSnapshotBridgeTests(){
   const reply=proofReply(r,roster,encode(run),[event])
   const projected=projectNativeCheckpoint(snapshotNode(reply.checkpoint))
   assert.equal(projected.status,'observed',projected.status==='incomplete'?projected.field:'')
+  assert.deepEqual(projectImmutableCheckpoint(snapshotNode(reply.checkpoint)),projected,'immutable and native projections must match byte-for-byte')
+  assert.equal(projectImmutableCheckpoint(snapshotNode(node('bad',{}))).status,'incomplete')
   assert.ok(replayEvent(new CombatReplayEventModel(snapshotNode(event)),0).complete)
   const result=decodeSnapshotReply(r,reply,null)
   assert.ok(result)

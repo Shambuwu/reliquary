@@ -269,6 +269,16 @@ export function projectNativeCheckpoint(root:unknown):{status:'observed';json:st
   }catch(e){return {status:'incomplete',field:e instanceof CheckpointReadError?e.field:'SerializableRun.unreadable'}}
 }
 
+/** The private Windows snapshot bridge has already captured an immutable
+ * graph and decoded it into an ordinary JSON tree. Re-reading that same
+ * tree does not establish an independent native observation, and doubles
+ * projection work during a co-op decision. Only that private caller may
+ * use this single-pass projector; live Scry keeps the two-read fence. */
+export function projectImmutableCheckpoint(root:unknown):{status:'observed';json:string}|{status:'incomplete';field:string}{
+  try {return {status:'observed',json:readProjection(root)}}
+  catch(e){return {status:'incomplete',field:e instanceof CheckpointReadError?e.field:'SerializableRun.unreadable'}}
+}
+
 export interface GuestNativeCheckpoint {
   origin?: 'snapshot-checkpoint'
   replayToken:string

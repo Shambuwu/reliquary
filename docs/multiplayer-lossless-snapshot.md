@@ -1,4 +1,4 @@
-# Lossless co-op snapshot reader (0.10.124 beta)
+# Lossless co-op snapshot reader (0.10.125 beta)
 
 ## Why
 
@@ -14,3 +14,5 @@ The owner reported a three-player Steam co-op exact-local-ID block on 0.10.120. 
 - The source-driven test uses a newly launched synthetic child with exact 3-player state, real typed PSS read, original-style game classes and data, then the actual TS checkpoint projector/replay decoder/admission, including nested nullable choice, potion target, exact RNG dictionary with removed entry, localization history and immutable checkpoint cache identity. It is not a real game test. Current game requires the pinned v0.115.0 profile and already repaired .119+ host; no new host patch.
 
 0.10.124 event-history parity: [LocStringVariablesJsonConverter.Write](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Localization/LocStringVariablesJsonConverter.cs) filters [SerializableDynamicVar.FromDynamicVar](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Localization/SerializableDynamicVar.cs). Exact base DynamicVar, StringVar (including subclasses), string, bool and decimal are preserved; null/unsupported values and non-StringVar derived dynamic classes are intentionally omitted by the game JSON serializer (the packet formatter is not the JSON formatter). The typed bridge checks complete CLR inheritance and marks only proved omissions, never suppresses unknown native or unreadable supported values. Synthetic tests include nulls, duplicate omitted keys, derived StringVar, derived numeric Var and boxed int.
+
+0.10.125 recovery and CPU: only the already immutable decoded private graph runs one projection. Native memory continues two reads to reject torn states. A local source-shaped synthetic benchmark with 40 floor entries, three history seats per floor, 35-card decks, 147,952-byte projected JSON (25 pairs) measured 41.67 ms double/21.48 ms single median and 121.36/68.16 ms p95, identical bytes. That measures projection CPU only, not actual game latency. Two transient rejections block only the identical stable observation; a newer event/metric fingerprint is eligible after unchanged global failure cooldown. Structural immutable errors and timeout remain encounter-wide. The categorical stop reason survives a transient reader reset.

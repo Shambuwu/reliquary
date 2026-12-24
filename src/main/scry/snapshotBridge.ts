@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { CombatReplayEventModel } from './models'
-import { projectNativeCheckpoint, OMITTED_LOCALIZATION_VARIABLE, type GuestNativeCheckpoint } from './nativeCheckpoint'
+import { projectImmutableCheckpoint, OMITTED_LOCALIZATION_VARIABLE, type GuestNativeCheckpoint } from './nativeCheckpoint'
 import { replayEvent, type RawCombatReplay } from './readers'
 import { exactObjectAddress, type CoopObjectContext, type MultiplayerCheckpointContext } from './seatProbe'
 
@@ -111,7 +111,7 @@ export function decodeSnapshotReply(raw:RawCombatReplay,response:unknown,saved:S
       if(!saved||saved.headerKey!==key||saved.address!==addr||!same(saved.roster,p.savedRoster))return null
       checkpointJson=saved.json
     }else{
-      const projection=projectNativeCheckpoint(snapshotNode(response.checkpoint))
+      const projection=projectImmutableCheckpoint(snapshotNode(response.checkpoint))
       if(projection.status!=='observed')return null
       checkpointJson=projection.json
     }
@@ -148,25 +148,36 @@ export function matchSnapshotCandidate(raw:RawCombatReplay,objects:CoopObjectCon
 
 /** Global cooldown survives temporary native disconnects, CA toggles and room
  * resets. A deterministic immutable checkpoint failure must never trigger a
- * tight loop of costly process snapshots. Transient failures get one retry. */
+ * tight loop of costly process snapshots. Transient failures get one retry
+ * per stable observation; a newer valid event/metric fingerprint can recover. */
 export class SnapshotCaptureBudget {
   private key:string|null=null
+  private observation:string|null=null
   private failures=0
-  private blocked=false
+  private fatal:string|null=null
+  private transient:string|null=null
   private next=0
-  canStart(key:string,now:number):boolean {
-    if(this.key!==key){this.key=key;this.failures=0;this.blocked=false}
-    return !this.blocked&&now>=this.next
+  canStart(key:string,observation:string,now:number):boolean {
+    if(this.key!==key){this.key=key;this.observation=null;this.fatal=null}
+    if(this.observation!==observation){this.observation=observation;this.failures=0;this.transient=null}
+    return !this.fatal&&!this.transient&&now>=this.next
   }
   started(now:number){this.next=Math.max(this.next,now+8000)}
-  settled(key:string,now:number,reason:string|null){
+  settled(key:string,observation:string,now:number,reason:string|null){
     this.next=Math.max(this.next,now+(reason?20000:5000))
     if(key!==this.key)return
-    if(!reason){this.failures=0;return}
+    if(reason?.startsWith('checkpoint:')||reason==='capture-timeout-or-size'){
+      this.fatal=reason;return // immutable error/expensive timeout: entire encounter
+    }
+    if(observation!==this.observation)return
+    if(!reason){this.failures=0;this.transient=null;return}
     this.failures++
-    if(reason.startsWith('checkpoint:')||reason==='capture-timeout-or-size'||this.failures>=2)this.blocked=true
+    if(this.failures>=2)this.transient=reason // only the unchanged observation
   }
-  isBlocked(key:string){return this.key===key&&this.blocked}
+  blockedReason(key:string,observation:string){
+    if(this.key!==key)return null
+    return this.fatal??(this.observation===observation?this.transient:null)
+  }
 }
 
 /** Start at most one read-only PSS clone on a stable co-op decision, without
@@ -197,7 +208,12 @@ export class SnapshotBridge {
     if(accepted){this.stage=null;this.detail=null;return accepted}
     const stable=JSON.stringify([raw.eventCount,raw.checksumCount,objects])
     if(stable!==this.stableKey){this.stableKey=stable;this.stableSince=now;return null}
-    if(this.child||now-this.stableSince<1000||!this.budget.canStart(session,now))return null
+    if(this.child||now-this.stableSince<1000)return null
+    if(!this.budget.canStart(session,stable,now)){
+      const blocked=this.budget.blockedReason(session,stable)
+      if(blocked){this.stage='snapshot-rejected';this.detail=blocked}
+      return null
+    }
     const dotnet=process.env['RELIQUARY_COOP_DOTNET']
     const bridge=process.env['RELIQUARY_COOP_BRIDGE_PATH']
     if(process.platform!=='win32'||!dotnet||!bridge||!existsSync(dotnet)||!existsSync(bridge)){this.stage='snapshot-unavailable';return null}
@@ -223,7 +239,7 @@ export class SnapshotBridge {
         clearTimeout(timeout)
         if(this.child===child)this.child=null
         if(generation!==this.generation)return
-        if(oversized||code!==0){this.saved=null;this.stage='snapshot-rejected';this.detail=oversized?'capture-timeout-or-size':'bridge-exit';this.budget.settled(session,Date.now(),this.detail);return}
+        if(oversized||code!==0){this.saved=null;this.stage='snapshot-rejected';this.detail=oversized?'capture-timeout-or-size':'bridge-exit';this.budget.settled(session,stable,Date.now(),this.detail);return}
         try{
           const reply:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'))
           const decoded=decodeSnapshotReply(raw,reply,cached)
@@ -231,17 +247,17 @@ export class SnapshotBridge {
             this.saved=null;this.stage='snapshot-rejected'
             const reason=object(reply)?reply.stage:null
             this.detail=typeof reason==='string'&&reason.length<=120&&/^[a-zA-Z0-9._:-]+$/.test(reason)?reason:'projection-or-fence'
-            this.budget.settled(session,Date.now(),this.detail)
+            this.budget.settled(session,stable,Date.now(),this.detail)
             return
           }
           this.saved=decoded.saved;this.candidate=decoded.candidate
-          this.budget.settled(session,Date.now(),null)
-        }catch{this.saved=null;this.stage='snapshot-rejected';this.detail='invalid-response';this.budget.settled(session,Date.now(),this.detail)}
+          this.budget.settled(session,stable,Date.now(),null)
+        }catch{this.saved=null;this.stage='snapshot-rejected';this.detail='invalid-response';this.budget.settled(session,stable,Date.now(),this.detail)}
       })
       child.stdin.end(JSON.stringify({pid,gameDir,replayToken:raw.replayToken,eventCount:raw.eventCount,
         runStartTime:raw.runStartTime,version:raw.version,commit:raw.gitCommit,
         includeCheckpoint:cached===null,checkpointAddress:cached?.address??null})+'\n')
-    }catch{this.child=null;this.saved=null;this.stage='snapshot-rejected';this.detail='bridge-start';this.budget.settled(session,Date.now(),this.detail)}
+    }catch{this.child=null;this.saved=null;this.stage='snapshot-rejected';this.detail='bridge-start';this.budget.settled(session,stable,Date.now(),this.detail)}
     return null
   }
 }

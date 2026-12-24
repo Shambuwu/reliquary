@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.125 — co-op snapshot projection and recovery (test candidate)
+
+- An already immutable private Windows snapshot graph no longer runs the full checkpoint projection twice. Exact parsing, type checks, size/depth limits and host/checksum consistency gates remain; actual live Scry native memory still requires two independent matching reads. A local synthetic 40-floor, three-history-seat, 35-card fixture (147,952-byte projected JSON, 25 paired samples) measured medians 41.67 ms double versus 21.48 ms single projection, p95 121.36 versus 68.16 ms, byte-identical result. This is projection CPU only, not a live game/PSS or model latency benchmark.
+- Two transient snapshot failures used to block the rest of the encounter even if later events/metrics changed. Allow the next stable observation to retry only after the existing global cooldown; an unchanged observation is still bounded to one retry. Immutable checkpoint failure and capture timeout remain encounter-wide blockers, retain their categorical reason through temporary reader reset. Keep all original event/header/metric/owner fences and local-only advice.
+- No new host change, same .119+ Repair prerequisite. Live co-op behavior and disconnect resolution remain unverified.
+
 ## 0.10.124 — event-history localization serialization parity (test candidate)
 
 - Live .123 reached `EventOptionHistoryEntry.Variables` and failed on a localization variable. Match the pinned game's `LocStringVariablesJsonConverter.Write` and `SerializableDynamicVar.FromDynamicVar`: preserve exact strings, booleans, decimals, exact base DynamicVar, and StringVar (including subclasses); omit explicit nulls and fully observed unsupported CLR types, including non-string DynamicVar subclasses, exactly as the game's JSON serializer does. Unknown native/unreadable supported types still fail closed; duplicate keys, including omitted ones, reject.
