@@ -2,6 +2,11 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.124 — event-history localization serialization parity (test candidate)
+
+- Live .123 reached `EventOptionHistoryEntry.Variables` and failed on a localization variable. Match the pinned game's `LocStringVariablesJsonConverter.Write` and `SerializableDynamicVar.FromDynamicVar`: preserve exact strings, booleans, decimals, exact base DynamicVar, and StringVar (including subclasses); omit explicit nulls and fully observed unsupported CLR types, including non-string DynamicVar subclasses, exactly as the game's JSON serializer does. Unknown native/unreadable supported types still fail closed; duplicate keys, including omitted ones, reject.
+- The Windows fixture uses value-type event history, an exact decimal, base DynamicVar, StringVar and its subclass, null StringVar value and intentionally omitted typed variables. Projection must preserve supported values and omit exactly the unsupported entries. Existing co-op snapshot cooldown and local-only action constraints remain. No host-engine changes, no new repair if .119+ is installed. No claim of live co-op parity or disconnect resolution.
+
 ## 0.10.123 — co-op history projection and snapshot load guard (test candidate)
 
 - Live .122 reached the checkpoint but failed on `AncientChoiceHistoryEntry.TextKey`. The pinned game computes it as `Title.LocEntryKey.Split(".")[^2]`; derive from the captured title instead of seeking a nonexistent CLR field. Native and PSS fixtures now use the computed source shape.

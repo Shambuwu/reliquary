@@ -12,6 +12,8 @@ import { checkpointSchema, checkpointEnums } from './nativeCheckpointSchema'
  */
 class ExactDecimal { constructor(readonly token:string){} }
 type Value = null | boolean | number | bigint | string | ExactDecimal | Value[] | {[key:string]:Value}
+/** Private proof of a source-defined omission, not an unreadable native value. */
+export const OMITTED_LOCALIZATION_VARIABLE=Symbol('omitted-localization-variable')
 const MAX_NODES = 150_000
 const MAX_LIST = 8_192
 const MAX_DEPTH = 48
@@ -86,7 +88,7 @@ function readArray(raw:unknown,path:string,readItem:(v:unknown,i:number)=>Value)
   return out
 }
 function readDictionary(raw:unknown,path:string, readKey:(v:unknown,i:number)=>string,
-  readValue:(v:unknown,i:number)=>Value):Record<string,Value>{
+  readValue:(v:unknown,i:number)=>Value|typeof OMITTED_LOCALIZATION_VARIABLE):Record<string,Value>{
   // .NET 9 Dictionary.Entry.next >= -1 marks a live entry. This matters
   // especially for value-type RNG records: null-value heuristics lose entries.
   const obj=wrap(raw,path)
@@ -95,6 +97,7 @@ function readDictionary(raw:unknown,path:string, readKey:(v:unknown,i:number)=>s
   const entries=obj.array('_entries',{nullable:true})
   if((used>0&&!entries)||(entries&&entries.length<used))return fail(path)
   const result:Record<string,Value>=Object.create(null)
+  const seen=new Set<string>()
   let holes=0,live=0
   for(let i=0;i<used;i++){
     const slot=wrap(entries?.at(i),path+'['+i+']')
@@ -102,8 +105,10 @@ function readDictionary(raw:unknown,path:string, readKey:(v:unknown,i:number)=>s
     if(!int(next,-MAX_LIST-3,used-1))return fail(path)
     if(next < -1){holes++;continue}
     const key=readKey(slot.unsafe('key'),i)
-    if(Object.hasOwn(result,key))return fail(path)
-    result[key]=readValue(slot.unsafe('value'),i);live++
+    if(seen.has(key))return fail(path)
+    seen.add(key)
+    const value=readValue(slot.unsafe('value'),i);live++
+    if(value!==OMITTED_LOCALIZATION_VARIABLE)result[key]=value
   }
   if(holes!==free||live!==used-free||obj.unsafe('_count')!==used||obj.unsafe('_freeCount')!==free||
      obj.unsafe('_version')!==version)return fail(path)
@@ -145,7 +150,9 @@ function decimal(raw:unknown,path:string):ExactDecimal{
   return new ExactDecimal(token)
 }
 
-function locVariable(raw:unknown,path:string):Value {
+function locVariable(raw:unknown,path:string):Value|typeof OMITTED_LOCALIZATION_VARIABLE {
+  // The actual game JSON converter skips explicit nulls and typed omissions.
+  if(raw===null||raw===OMITTED_LOCALIZATION_VARIABLE)return OMITTED_LOCALIZATION_VARIABLE
   // SerializableDynamicVar's dedicated serializer uses PascalCase enum
   // names and exact decimal numbers, plus zero/false for unused fields.
   const row:Record<string,Value>={type:'None',decimal_value:0,bool_value:false,string_value:null}
@@ -158,7 +165,7 @@ function locVariable(raw:unknown,path:string):Value {
     case 'MegaCrit.Sts2.Core.Localization.DynamicVars.DynamicVar':
       row.type='BaseDynamic';row.decimal_value=decimal(obj.unsafe('_baseValue'),path);return row
     case 'MegaCrit.Sts2.Core.Localization.DynamicVars.StringVar':
-      row.type='DynamicString';row.string_value=text(nativeMember(obj,'StringValue',true,false,path),path);return row
+      {const value=nativeMember(obj,'StringValue',true,true,path);row.type='DynamicString';row.string_value=value===null?null:text(value,path);return row}
     // Do not infer the CLR original type of a raw JS number or a subclass.
     default:return fail(path)
   }
@@ -234,8 +241,9 @@ function readProjection(root:unknown):string{
       const value=type==='LocString' ? locMember(obj,member,childPath)
         : nativeMember(obj,member,auto,canNull,childPath)
       if(special==='locvars'){
-        // Keep only values whose exact CLR subtype and serialization can
-        // be established. Unsupported subtypes refuse the checkpoint.
+        // The game omits unsupported CLR types in its JSON converter. Only
+        // the typed bridge can prove arbitrary runtime-class assignability;
+        // native untyped unknowns still refuse the checkpoint.
         if(value===null){result[key]=null;continue}
         result[key]=readDictionary(value,childPath,(v)=>text(v,childPath),(v,i)=>locVariable(v,childPath+'['+i+']'))
         continue

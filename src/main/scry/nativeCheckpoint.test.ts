@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { checkpointEnums, checkpointSchema } from './nativeCheckpointSchema'
-import { GuestCheckpointGate, projectNativeCheckpoint } from './nativeCheckpoint'
+import { GuestCheckpointGate, projectNativeCheckpoint, OMITTED_LOCALIZATION_VARIABLE } from './nativeCheckpoint'
 import { parseCheckpointJson } from '../headless/parseCheckpointJson'
 import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
 
@@ -106,6 +106,16 @@ export function runNativeCheckpointTests(){
   assert.equal(parsed.map_drawings,null)
   assert.match(trial.json,/"decimal_value":1\.23/)
   assert.match(trial.json,/"type":"String"/)
+  const savedVars=option.values.Variables
+  option.values.Variables=dict([['kept',false],['omitNull',null],['omitTyped',OMITTED_LOCALIZATION_VARIABLE]])
+  const projectedVars=projectNativeCheckpoint(run)
+  assert.equal(projectedVars.status,'observed')
+  if(projectedVars.status==='observed'){assert.match(projectedVars.json,/"kept":/);assert.doesNotMatch(projectedVars.json,/"omitNull"|"omitTyped"/)}
+  option.values.Variables=dict([['same',OMITTED_LOCALIZATION_VARIABLE],['same','duplicate']])
+  assert.equal(projectNativeCheckpoint(run).status,'incomplete','omitted entries cannot hide a duplicate key')
+  option.values.Variables=dict([['unknown',new Native({},'UnknownClass')]])
+  assert.equal(projectNativeCheckpoint(run).status,'incomplete','an untyped native class is not a proven omission')
+  option.values.Variables=savedVars
   assert.match(trial.json,/"TextKey":"PRECISE_SCISSORS"/)
   const originalTitle=ancient.values.Title
   ancient.values.Title=new Native({'<locTable>P':'events','<locEntryKey>P':'invalid'},'LocString')

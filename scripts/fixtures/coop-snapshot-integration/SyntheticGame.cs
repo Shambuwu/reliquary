@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Replay;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Runs;
 using SyntheticCheckpoint;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
 namespace MegaCrit.Sts2.Core.Context {
     public static class LocalContext { public static ulong? NetId {get;set;}=76561198000000001UL; }
 }
@@ -91,7 +92,11 @@ namespace MegaCrit.Sts2.Core.Runs {
             var stats=new PlayerMapPointHistoryEntry{PlayerId=ids[1],CurrentHp=23,MaxHp=70};
             stats.AncientChoices.Add(new AncientChoiceHistoryEntry{Title=new LocString("events","NEOW.pages.INITIAL.options.PRECISE_SCISSORS.title"),WasChosen=true});
             stats.EventChoices.Add(new EventOptionHistoryEntry{Title=new LocString("events","test"),Variables=new Dictionary<string,object>{
-                ["plain"]="hello",["flag"]=true,["amount"]=1.23m}});
+                ["plain"]="hello",["flag"]=true,["amount"]=1.23m,
+                ["baseDynamic"]=new DynamicVar(-4.25m),["stringDynamic"]=new StringVar("label"),
+                ["derivedString"]=new DerivedStringVar("derived-label"),["nullableString"]=new StringVar(null),
+                ["omitNumber"]=new DerivedNumberVar(9m),["omitInt"]=42,["omitNull"]=null!,
+                ["omitObject"]=new object()}});
             point.PlayerStats.Add(stats);
             replay.serializableRun.MapPointHistory.Add(new List<MapPointHistoryEntry>{point});
             // Game action, potion target, nested player choice with precise ID,

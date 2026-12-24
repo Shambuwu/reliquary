@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { CombatReplayEventModel } from './models'
-import { projectNativeCheckpoint, type GuestNativeCheckpoint } from './nativeCheckpoint'
+import { projectNativeCheckpoint, OMITTED_LOCALIZATION_VARIABLE, type GuestNativeCheckpoint } from './nativeCheckpoint'
 import { replayEvent, type RawCombatReplay } from './readers'
 import { exactObjectAddress, type CoopObjectContext, type MultiplayerCheckpointContext } from './seatProbe'
 
@@ -31,6 +31,10 @@ export function snapshotNode(v:unknown):unknown {
   }
   const type=v.$type,fields=v.$fields
   if(typeof type!=='string'||type.length>1024||!object(fields))throw new Error('Invalid snapshot object')
+  if(type==='Reliquary.Projected.OmittedLocalizationVariable'){
+    if(Object.keys(fields).length!==0)throw new Error('Invalid localization omission')
+    return OMITTED_LOCALIZATION_VARIABLE
+  }
   return {
     getClassName:()=>type,
     get(key:string){if(!Object.hasOwn(fields,key))throw new Error('Missing snapshot field');return snapshotNode(fields[key])}

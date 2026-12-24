@@ -176,18 +176,38 @@ internal sealed class CheckpointGraph
             ["_hi32"]=Slot.Member(value,"_hi32").UInt(),
             ["_lo64"]=Slot.Member(value,"_lo64").ULong().ToString(CultureInfo.InvariantCulture)});
     }
+    // The pinned JSON converter intentionally omits nulls, unsupported CLR
+    // types and all DynamicVar subclasses except StringVar (including its
+    // subclasses). Do not omit an unreadable supported value or infer types
+    // from an untyped JS scalar. This marker is private to the typed bridge.
+    private static JsonObject OmittedLocVariable()=>TypedMemory.Node("Reliquary.Projected.OmittedLocalizationVariable",new());
     private static JsonNode? LocVariable(Slot slot)
     {
         var o=slot.Reference();
-        if(o.IsNull)throw new SnapshotFailure("localization-variable");
+        if(o.IsNull)return OmittedLocVariable();
+        if(!o.IsValid||o.Type is null)throw new SnapshotFailure("localization-variable");
         string type=TypedMemory.Name(o);
         if(type=="System.String")return JsonValue.Create(slot.Text());
-        if(type=="System.Boolean"&&o.IsBoxedValue)return JsonValue.Create(o.ReadBoxedValue<bool>());
-        if(type=="System.Decimal"&&o.IsBoxedValue)return DecimalNode(o.ReadBoxedValue<decimal>());
+        if(type=="System.Boolean")return o.IsBoxedValue?JsonValue.Create(o.ReadBoxedValue<bool>()):throw new SnapshotFailure("localization-variable");
+        if(type=="System.Decimal")return o.IsBoxedValue?DecimalNode(o.ReadBoxedValue<decimal>()):throw new SnapshotFailure("localization-variable");
         if(type=="MegaCrit.Sts2.Core.Localization.DynamicVars.DynamicVar")
             return TypedMemory.Node(type,new(){["_baseValue"]=DecimalStruct(Slot.Member(o,"_baseValue").Struct())});
-        if(type=="MegaCrit.Sts2.Core.Localization.DynamicVars.StringVar")
-            return TypedMemory.Node(type,new(){["StringValue"]=Slot.Member(o,"StringValue",true).Text()});
-        throw new SnapshotFailure("localization-variable");
+        // StringVar is deliberately tested by assignability in FromDynamicVar.
+        // Use the declaring class's exact managed field even for a subclass.
+        const string stringVar="MegaCrit.Sts2.Core.Localization.DynamicVars.StringVar";
+        int depth=0;
+        for(IClrType? t=o.Type;t!=null;t=t.BaseType)
+        {
+            if(++depth>64||t.Name is null)throw new SnapshotFailure("localization-variable-type");
+            if(t.Name==stringVar)
+            {
+                var field=t.GetFieldByName("<StringValue>k__BackingField")??throw new SnapshotFailure("localization-variable-field");
+                var value=new Slot(o,field,null,0);
+                return TypedMemory.Node(stringVar,new(){["StringValue"]=value.Reference().IsNull?null:value.Text()});
+            }
+            // A complete hierarchy proves this is not assignable to StringVar.
+            if(t.Name=="System.Object")return OmittedLocVariable();
+        }
+        throw new SnapshotFailure("localization-variable-type");
     }
 }

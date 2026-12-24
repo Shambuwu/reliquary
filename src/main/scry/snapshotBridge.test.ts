@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { projectNativeCheckpoint } from './nativeCheckpoint'
+import { projectNativeCheckpoint, OMITTED_LOCALIZATION_VARIABLE } from './nativeCheckpoint'
 import { replayEvent } from './readers'
 import { CombatReplayEventModel } from './models'
 import { fullFixture } from './nativeCheckpoint.test'
@@ -91,6 +91,8 @@ export function runSnapshotBridgeTests(){
   assert.equal(decodeSnapshotReply(r,{...reply,checkpoint:null,checkpointAddress:'12346'},result!.saved),null)
   assert.equal(decodeSnapshotReply(r,{...reply,modelIdHash:43},null),null)
   assert.throws(()=>snapshotNode({$type:'arbitrary',group:'invalid'}))
+  assert.equal(snapshotNode(node('Reliquary.Projected.OmittedLocalizationVariable',{})),OMITTED_LOCALIZATION_VARIABLE)
+  assert.throws(()=>snapshotNode(node('Reliquary.Projected.OmittedLocalizationVariable',{unexpected:true})))
   console.log('Private snapshot reply: lossless checkpoint/event decoder, exact independent live pointer and metrics, stale/invalid rejection, immutable checkpoint cache passed.')
 }
 
@@ -122,6 +124,13 @@ export function runWindowsSnapshotIntegration(reply: any){
   // roster/RNG tokens. Check the original history token independently.
   assert.match(candidate.checkpoint.json,/"player_id":76561198000000001(?:[,}])/)
   assert.match(candidate.checkpoint.json,/"TextKey":"PRECISE_SCISSORS"/)
+  const projectedRaw=JSON.parse(candidate.checkpoint.json)
+  const vars=projectedRaw.map_point_history[0][0].player_stats[0].event_choices[0].variables
+  assert.deepEqual(Object.keys(vars).sort(),['amount','baseDynamic','derivedString','flag','nullableString','plain','stringDynamic'].sort())
+  assert.equal(vars.baseDynamic.type,'BaseDynamic');assert.equal(vars.baseDynamic.decimal_value,-4.25)
+  assert.equal(vars.derivedString.type,'DynamicString');assert.equal(vars.derivedString.string_value,'derived-label')
+  assert.equal(vars.nullableString.string_value,null)
+  assert.equal(vars.amount.decimal_value,1.23)
   assert.equal(parsed.visited_map_coords[0].col,2)
   assert.ok(matchSnapshotCandidate(r,observed(r,reply.proof,reply.liveAddresses),candidate))
   console.log('WINDOWS_COOP_SNAPSHOT_INTEGRATION: PASS actual C# typed game graph → private TS replay/checkpoint admission.')

@@ -5,6 +5,12 @@ using MegaCrit.Sts2.Core.Saves.Runs;
 using SyntheticCheckpoint;
 
 namespace MegaCrit.Sts2.Core.Models { public sealed class ModelId { public string Category {get;set;}="NONE"; public string Entry {get;set;}="NONE"; } public class CardModel { public ModelId Id {get;set;}=new(); } }
+namespace MegaCrit.Sts2.Core.Localization.DynamicVars {
+public class DynamicVar { private decimal _baseValue; public DynamicVar(decimal val){_baseValue=val;} }
+public class StringVar : DynamicVar { public string? StringValue {get;set;} public StringVar(string? value):base(0){StringValue=value;} }
+public sealed class DerivedStringVar(string? value):StringVar(value) {}
+public sealed class DerivedNumberVar(decimal value):DynamicVar(value) {}
+}
 namespace SyntheticCheckpoint {
 public enum GameMode { E0=0, E1=1, E2=2, E3=3, E4=4 }
 public enum PlatformType { E0=0, E1=1 }
@@ -230,9 +236,9 @@ public class CardTransformationHistoryEntry {
 public SerializableCard OriginalCard { get; set; } = new();
 public SerializableCard FinalCard { get; set; } = new();
 }
-public class EventOptionHistoryEntry {
-public LocString Title { get; set; } = new();
-public Dictionary<string, object> Variables { get; set; } = null!;
+public struct EventOptionHistoryEntry {
+public LocString Title { get; set; }
+public Dictionary<string, object>? Variables { get; set; }
 }
 public class SerializableExtraRunFields {
 public bool StartedWithNeow { get; set; } = false;
