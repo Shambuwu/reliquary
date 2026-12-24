@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { isRegentCharacter, observedStarBalance } from '@shared/starBalance'
+import { isDefectCharacter } from '@shared/defectOrbQueue'
 import { useHudPanel, PanelCorner } from './PanelChrome'
 import { planCombat } from './combatPlanner'
 import {
@@ -160,6 +161,9 @@ export function CombatAdvisor({
 
       {!collapsed ? (
         <Body>
+          {!isStub && player?.osty?.status === 'unobserved' ? (
+            <EngineStatusDetail>Osty state inferred from replay; not independently verified.</EngineStatusDetail>
+          ) : null}
           <StateGrid $showStars={showStars}>
             <StateValue>
               <StateLabel>ENERGY</StateLabel>
@@ -184,6 +188,13 @@ export function CombatAdvisor({
               <strong>{hand.length}</strong>
             </StateValue>
           </StateGrid>
+          {!isStub && isDefectCharacter(characterId) && player?.orbQueue?.status !== 'observed' && (
+            <Warnings>
+              <Warning>{player?.orbQueue?.status === 'incomplete'
+                ? 'Orb queue read incomplete · waiting for a stable snapshot'
+                : 'Orb queue not independently observed · replay only'}</Warning>
+            </Warnings>
+          )}
 
           {headlessState?.recommendation ? (
             <RecommendedSequence

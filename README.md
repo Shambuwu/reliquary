@@ -167,10 +167,14 @@ Windows SmartScreen will warn on first run because the installer is unsigned: ch
 Open the **SpireNet** tab and use its setup action for your supported installed game build.
 The dashboard reports the verified profile, host status and replay matching. After updating
 from a build with older host patches to development build 0.10.94 or later, select
-**Repair SpireNet** and let it finish so the locally compiled host uses the updated card-cost
-comparison. An app update alone does not replace an already-installed host. If matching fails,
+**Repair SpireNet** and let it finish so the locally compiled host uses updated
+card-cost and class-specific comparisons. Repair again after any newer host-patch build. An app update alone does not replace an already-installed host. If matching fails,
 report the exact mismatch and supported game profile; see [combat diagnostics](docs/combat-preview-coverage.md)
 and [local card-cost parity](docs/card-cost-parity.md).
+Class-specific audit coverage and remaining test cases: [Regent](docs/regent-combat-coverage.md),
+[Silent](docs/silent-combat-coverage.md), [Ironclad](docs/ironclad-combat-coverage.md),
+[Necrobinder](docs/necrobinder-combat-coverage.md), [Defect](docs/defect-combat-coverage.md).
+[Attack Potion replay coverage](docs/attack-potion-replay.md) documents a targeted choice-event fixture.
 
 ### Build from source (development)
 

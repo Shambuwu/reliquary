@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Orbs;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
 using SpireHost.Driver;
@@ -23,6 +24,7 @@ internal static class ShadowLiveStateMatcher
     {
         List<string> mismatches = new List<string>();
         int compared = 0;
+        bool ostyUnobserved = false;
         if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
         {
             return (false, "The restored host is not in an active combat room.", 0);
@@ -39,6 +41,8 @@ internal static class ShadowLiveStateMatcher
         CheckInt(expected, "round_number", combat.RoundNumber, mismatches, ref compared);
         CheckInt(expected, "current_side", (int)combat.CurrentSide, mismatches, ref compared);
 
+        bool isDefect = player.Character.Id.Entry is "DEFECT" or "THE_DEFECT";
+        bool orbQueueCompared = false;
         if (expected["player"] is not JsonObject expectedPlayer)
         {
             mismatches.Add("player object missing");
@@ -52,6 +56,18 @@ internal static class ShadowLiveStateMatcher
             CheckInt(expectedPlayer, "max_hp", player.Creature.MaxHp, mismatches, ref compared);
             CheckInt(expectedPlayer, "block", player.Creature.Block, mismatches, ref compared);
             ComparePowers(expectedPlayer["powers"], player.Creature.Powers, "player.powers", mismatches, ref compared);
+            // Only compare a complete independently observed orb queue; an
+            // unavailable native accessor leaves replay-only evidence.
+            if (isDefect && expectedPlayer.ContainsKey("orb_queue"))
+            {
+                CompareOrbQueue(expectedPlayer["orb_queue"], pcs.OrbQueue, mismatches, ref compared);
+                orbQueueCompared = true;
+            }
+            if (player.Character.Id.Entry is "NECROBINDER" or "THE_NECROBINDER")
+            {
+                ostyUnobserved = expectedPlayer["osty"] is JsonObject ostyItem && ReadBool(ostyItem, "observed") == false && !ostyItem.ContainsKey("present");
+                CompareOsty(expectedPlayer["osty"], player, mismatches, ref compared);
+            }
         }
 
         if (expected["enemies"] is not JsonArray expectedEnemies)
@@ -108,8 +124,76 @@ internal static class ShadowLiveStateMatcher
         }
 
         return (true,
-            "Matched " + compared + " live combat fields, including ordered piles, modifiers, powers, relics, potions and enemy intents. RNG streams were replayed from the saved checkpoint but are not independently readable through Scry.",
+            "Matched " + compared + " live combat fields, including ordered piles, modifiers, powers, relics, potions and enemy intents. RNG streams were replayed from the saved checkpoint but are not independently readable through Scry." +
+            (isDefect ? (orbQueueCompared
+                ? " Defect orb capacity and ordered identities matched; mutable orb charges were not independently observed."
+                : " Defect orb queue unavailable for independent comparison; replayed state only.") : "") +
+            (ostyUnobserved ? " Local Osty state was not independently observed; its state is inferred from replay." : ""),
             compared);
+    }
+
+    private static void CompareOrbQueue(JsonNode? node, OrbQueue actual, List<string> mismatches, ref int compared)
+    {
+        const string label = "player.orb_queue";
+        if (node is not JsonObject expected)
+        {
+            mismatches.Add(label + " missing or invalid");
+            return;
+        }
+        int? capacity = ReadInt(expected, "capacity");
+        if (!capacity.HasValue || capacity.Value < 0 || capacity.Value > OrbQueue.maxCapacity)
+            mismatches.Add(label + ".capacity missing or invalid");
+        else
+            CheckInt(expected, "capacity", actual.Capacity, label + ".capacity", mismatches, ref compared);
+        if (expected["ids"] is not JsonArray ids)
+        {
+            mismatches.Add(label + ".ids missing or invalid");
+            return;
+        }
+        if (capacity.HasValue && ids.Count > capacity.Value)
+            mismatches.Add(label + ".ids exceeds capacity");
+        IReadOnlyList<OrbModel> orbs = actual.Orbs;
+        if (ids.Count != orbs.Count)
+            mismatches.Add(label + ".count: expected " + ids.Count + ", host " + orbs.Count);
+        else
+            compared++;
+        for (int i = 0; i < ids.Count; i++)
+        {
+            string item = label + ".ids[" + i + "]";
+            if (ids[i] is not JsonValue idNode || !idNode.TryGetValue(out string? id) || string.IsNullOrWhiteSpace(id))
+            {
+                mismatches.Add(item + " missing or invalid");
+                continue;
+            }
+            if (i >= orbs.Count) continue;
+            string actualId = orbs[i].Id.Entry;
+            if (!string.Equals(id, actualId, StringComparison.Ordinal))
+                mismatches.Add(item + ": expected " + id + ", host " + actualId);
+            else compared++;
+        }
+    }
+
+    private static void CompareOsty(JsonNode? node, Player player, List<string> mismatches, ref int compared)
+    {
+        if (node is not JsonObject item)
+        {
+            mismatches.Add("player.osty object missing");
+            return;
+        }
+        if (ReadBool(item, "observed") == false)
+        {
+            if (item.ContainsKey("present")) mismatches.Add("player.osty contradictory observation");
+            return; // Reader explicitly reports the class field unavailable; never equate that to absence.
+        }
+        Creature? osty = player.Osty;
+        CheckBool(item, "present", osty != null, "player.osty.present", mismatches, ref compared);
+        if (ReadBool(item, "present") != true || osty == null) return;
+        if (!ReferenceEquals(osty.PetOwner, player))
+            mismatches.Add("player.osty ownership mismatch");
+        CheckInt(item, "current_hp", osty.CurrentHp, "player.osty.current_hp", mismatches, ref compared);
+        CheckInt(item, "max_hp", osty.MaxHp, "player.osty.max_hp", mismatches, ref compared);
+        CheckInt(item, "block", osty.Block, "player.osty.block", mismatches, ref compared);
+        ComparePowers(item["powers"], osty.Powers, "player.osty.powers", mismatches, ref compared);
     }
 
     private static void ComparePowers(
@@ -203,6 +287,27 @@ internal static class ShadowLiveStateMatcher
         return -1;
     }
 
+    // The pinned concrete Ironclad relics maintain these flags independently
+    // of Status/StackCount. Reflection reads the exact backing bool only.
+    internal static (string? Key, bool? Value) ObserveIroncladRelicFlag(RelicModel relic)
+    {
+        (string? key, string? field) = relic.Id.Entry switch
+        {
+            "DEMON_TONGUE" => ("demon_tongue_triggered_this_turn", "_triggeredThisTurn"),
+            "RUINED_HELMET" => ("ruined_helmet_used_this_combat", "_usedThisCombat"),
+            "RED_SKULL" => ("red_skull_strength_applied", "_strengthApplied"),
+            _ => ((string?)null, (string?)null)
+        };
+        if (key == null || field == null) return (null, null);
+        try
+        {
+            var member = relic.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (member?.GetValue(relic) is bool value) return (key, value);
+        }
+        catch { }
+        return (key, null);
+    }
+
     private static void CompareRelics(
         JsonNode? node,
         IReadOnlyList<RelicModel> actual,
@@ -230,6 +335,15 @@ internal static class ShadowLiveStateMatcher
             CheckInt(item, "stack_count", ReadRelicStackCount(relic), "relics[" + i + "].stack_count", mismatches, ref compared);
             CheckBool(item, "is_wax", relic.IsWax, "relics[" + i + "].is_wax", mismatches, ref compared);
             CheckBool(item, "is_melted", relic.IsMelted, "relics[" + i + "].is_melted", mismatches, ref compared);
+            foreach (string key in new[] { "demon_tongue_triggered_this_turn", "ruined_helmet_used_this_combat", "red_skull_strength_applied" })
+            {
+                if (!item.ContainsKey(key)) continue;
+                string prefix = "relics[" + i + "]." + key;
+                var observed = ObserveIroncladRelicFlag(relic);
+                if (observed.Key != key) mismatches.Add(prefix + ": observation has wrong relic identity");
+                else if (!observed.Value.HasValue) mismatches.Add(prefix + ": host observation unavailable");
+                else CheckBool(item, key, observed.Value.Value, prefix, mismatches, ref compared);
+            }
         }
     }
 

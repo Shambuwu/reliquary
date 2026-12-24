@@ -153,3 +153,23 @@ assert.ok(main.includes('alternatives[line - 1] = withTurnPreview(alternatives[l
 console.log('Production turn planner → preview payload → renderer: primary/alternative horizons, unsimulated End Turn, failures, stale updates and deterministic call bounds passed.')
 
 console.log('Regent stars: verified engine before/after, zero/missing, gain/spend, stale/unsimulated, live strip and other classes passed.')
+
+// Defect queue observation is explicitly labeled until the native layout
+// has live validation. An unavailable shape must not hide an otherwise
+// usable recommendation or become a fake empty queue.
+const defectAdvisor=(characterId,orbQueue)=>renderAdvisor({
+  characterId, enemiesState:{enemies:[],player:{energy:3,currentHp:45,maxHp:75,stars:0,orbQueue}},
+  headlessState:{recommendation:primary.result,alternatives:[],status:'recommended',liveStateMatch:true,
+    policyCharacter:'DEFECT',replayEvents:1,comparedFields:10}
+})
+const unavailableOrb=defectAdvisor('DEFECT',{status:'unavailable',queue:null})
+assert.ok(unavailableOrb.includes('Orb queue not independently observed · replay only'))
+assert.ok(unavailableOrb.includes('ENERGY'))
+assert.ok(defectAdvisor('DEFECT',undefined).includes('Orb queue not independently observed · replay only'))
+assert.ok(defectAdvisor('DEFECT',{status:'incomplete',queue:null}).includes('Orb queue read incomplete · waiting for a stable snapshot'))
+assert.ok(!defectAdvisor('DEFECT',{status:'observed',queue:{capacity:0,ids:[]}}).includes('Orb queue not independently observed'))
+assert.ok(!defectAdvisor('IRONCLAD',{status:'unavailable',queue:null}).includes('Orb queue not independently observed'))
+assert.ok(main.includes('const verified = orbQueueProof && summary.ok === true'))
+assert.ok(main.includes('liveStateMatch: summary.live_state_match === true && orbQueueProof'))
+assert.ok(main.includes('Repair SpireNet to verify the observed Defect orb queue'))
+console.log('Defect orb queue: explicit unavailable/partial UI, observed zero and non-Defect isolation passed.')

@@ -2,6 +2,14 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.101 — cross-class combat parity (test candidate)
+
+- Ironclad: independently compare the three observed relic hook flags for Demon Tongue, Ruined Helmet and Red Skull, preserving actual false and distinguishing unknown values.
+- Necrobinder: compare the local owner's Osty state, distinguishing absent, dead, alive and unobserved. Reject inconsistent ownership and partial reads; label genuinely unavailable access as replay-only.
+- Defect: compare observed orb capacity and exact occupied order, including duplicates and real zero; reject torn observations, label unavailable observations, and check that the host reports the matching queue. Engine-only Dark/Glass charge contributes to the decision signature.
+- Add an Attack Potion event-1 selection regression for the source-defined index choice, including skip, retry and later generated card play. The existing 0.10.100 reader passes the specific verified representation; live choice-wrapper recovery is not yet demonstrated.
+- Source-pinned class audit and test matrices document remaining mechanics. These tests are not full live-game certifications. This candidate changes host code: **SpireNet → Repair SpireNet** after installation.
+
 ## 0.10.100 — Silent player-choice replay (test candidate)
 
 - Harden player-choice envelope/type diagnostics and combat/deck instance indexes, preserving zero and ordered multi-selection. An incomplete or unstable choice pauses replay rather than inventing a selection or skipping an event.

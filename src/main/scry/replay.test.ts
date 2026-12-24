@@ -280,6 +280,79 @@ export function runCombatReplayTests(): void {
   }));
   assert.deepEqual(readCombatReplay(potionContext).events[0].choiceCombatCardIndexes, [17, 18]);
 
+  // v0.115 Attack Potion generates three distinct attacks, then chooses by
+  // Index (type 6), NOT by CardModel or combat-card ID. The selected card is
+  // only added to hand afterwards. Reproduce the reported absolute event 1,
+  // choiceId=3 and unreadable result through the real reader + accumulator.
+  const attackPotionAction = () => gameActionEvent(netAction('NetUsePotionAction', {
+    potionIndex: 0, targetId: 0, targetPlayerId: 123, enqueuedInCombat: true
+  }))
+  const attackPotionChoice = (result: unknown) => new FakeObject({}, {
+    eventType: 4, playerId: 123, choiceId: new FakeObject({ hasValue: true, value: 3 }),
+    playerChoiceResult: result
+  }, 'CombatReplayEvent')
+  const attackPotionResult = (index: number) => new FakeObject({
+    hasValue: true,
+    value: new FakeObject({}, {
+      type: new FakeObject({ value__: 6 }, {}, 'PlayerChoiceType'),
+      indexes: new FakeList([index])
+    }, 'NetPlayerChoiceResult')
+  }, {}, 'System.Nullable')
+  const attackEvents = new FakeList([attackPotionAction()])
+  const attackContext = contextWithReplay(makeReplay('attack-potion-choice-3', attackEvents))
+  const attackAccumulator = new CombatReplayAccumulator()
+  const attackPrefix = readCombatReplay(attackContext)
+  assert.equal(attackPrefix.deltaComplete, true, attackPrefix.diag ?? undefined)
+  assert.equal(attackPrefix.events.length, 1)
+  assert.equal(attackPrefix.events[0].targetId, 0)
+  assert.equal(attackPrefix.events[0].targetPlayerId, '123')
+  assert.equal(attackAccumulator.apply(attackPrefix).state.complete, true)
+  attackEvents.append(attackPotionChoice(null))
+  attackEvents.append(resumeEvent(0))
+  attackEvents.append(gameActionEvent(netAction('NetPlayCardAction', {
+    modelId: modelId('DEVASTATE'), card: netCard(42), targetId: 1
+  })))
+  const attackMissing = readCombatReplay(attackContext)
+  assert.equal(attackMissing.deltaComplete, false)
+  assert.match(attackMissing.diag ?? '', /event 1 .*type=4.*choiceId=3, choiceType=null.*playerChoiceResult/)
+  assert.equal(attackMissing.events.length, 0)
+  assert.equal(attackAccumulator.apply(attackMissing).state.events.length, 1)
+  // A nullable with a readable payload but unreadable enum is distinguished
+  // by PR21. The reader still must not guess Index just because of the potion.
+  attackEvents.replace(1, attackPotionChoice(new FakeObject({ hasValue: true, value: new FakeObject({
+    type: null, indexes: new FakeList([1])
+  }) })))
+  const attackMissingType = readCombatReplay(attackContext)
+  assert.equal(attackMissingType.deltaComplete, false)
+  assert.match(attackMissingType.diag ?? '', /event 1 .*choiceId=3, choiceType=null.*playerChoiceResult.type/)
+  assert.equal(attackAccumulator.apply(attackMissingType).state.complete, false)
+  assert.equal(attackAccumulator.apply(attackMissingType).state.events.length, 1)
+  attackEvents.replace(1, attackPotionChoice(attackPotionResult(1)))
+  const attackRetry = readCombatReplay(attackContext)
+  assert.equal(attackRetry.deltaComplete, true, attackRetry.diag ?? undefined)
+  assert.equal(attackRetry.eventsFrom, 1)
+  assert.deepEqual(attackRetry.events.map(event => event.index), [1, 2, 3])
+  assert.equal(attackRetry.events[0].choiceId, 3)
+  assert.equal(attackRetry.events[0].choiceType, 6)
+  assert.deepEqual(attackRetry.events[0].choiceIndexes, [1])
+  assert.equal(attackRetry.events[0].choiceCombatCardIndexes, null)
+  assert.equal(attackRetry.events[0].choiceCanonicalCardIds, null)
+  assert.equal(attackRetry.events[2].cardIndex, 42)
+  assert.equal(attackAccumulator.apply(attackRetry).state.complete, true)
+  assert.equal(readCombatReplay(attackContext).events.length, 0)
+
+  // Either edge candidate and the explicit skip sentinel are also legal
+  // Index choices. These synthetic replays do not model RNG or card effects.
+  for (const index of [0, 2, -1]) {
+    const replay = readCombatReplay(contextWithReplay(makeReplay('attack-potion-option-' + index,
+      new FakeList([attackPotionAction(), attackPotionChoice(attackPotionResult(index)), resumeEvent(0)]))))
+    assert.equal(replay.deltaComplete, true, replay.diag ?? undefined)
+    assert.equal(replay.events[1].choiceId, 3)
+    assert.equal(replay.events[1].choiceType, 6)
+    assert.deepEqual(replay.events[1].choiceIndexes, [index])
+    assert.equal(new CombatReplayAccumulator().apply(replay).state.complete, true)
+  }
+
   // v0.115 replay hookAction has nullable ulong owner, uint hookId and
   // GameActionType enum. Native get() may expose scalar or nested CLR boxes.
   // Simulate the Regent report at absolute event 11, including exact uint64
