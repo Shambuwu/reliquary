@@ -99,6 +99,10 @@ export class CompendiumService {
   private diskReads = new Map<string, Promise<Entry | undefined>>()
   /** In-flight fetches, so N concurrent renderers cause one request. */
   private inFlight = new Map<string, Promise<Entry | null>>()
+  /** Most recently started fetch owns publication even after it settles. */
+  private latestFetch = new Map<string, symbol>()
+  /** Serialize writes per key so a slow older write cannot clobber fresh data. */
+  private diskWrites = new Map<string, Promise<void>>()
 
   private apiVersionValue: number | null = null
   private apiVersionAt = 0
@@ -162,7 +166,10 @@ export class CompendiumService {
     versionGated: boolean
   ): Promise<CodexPayload<unknown>> {
     let entry = this.mem.get(key)
-    if (!entry) entry = await this.loadDisk(key)
+    if (!entry) {
+      const disk = await this.loadDisk(key)
+      entry = this.mem.get(key) ?? disk
+    }
 
     if (!entry) {
       // Cold: nothing cached, so there is no "serve stale" to do — wait for it.
@@ -227,9 +234,12 @@ export class CompendiumService {
   ): Promise<void> {
     // `force` means "do not join whatever is already running" — a Retry that
     // silently awaited the request that just failed would be theatre.
-    if (force) this.inFlight.delete(key)
-    const fetched = await this.fetchEntry(key, path, versionGated)
-    if (fetched) this.push({ key, value: payloadOf(fetched, false) })
+    const flight = this.fetchEntry(key, path, versionGated, force)
+    const owner = this.latestFetch.get(key)
+    const fetched = await flight
+    if (fetched && this.latestFetch.get(key) === owner && this.mem.get(key) === fetched) {
+      this.push({ key, value: payloadOf(fetched, false) })
+    }
   }
 
   // ── fetching ──────────────────────────────────────────────────────────────
@@ -239,11 +249,18 @@ export class CompendiumService {
    * that means an error payload (cold) or silence (background revalidation of
    * data the user is already looking at).
    */
-  private fetchEntry(key: string, path: string, versionGated: boolean): Promise<Entry | null> {
+  private fetchEntry(key: string, path: string, versionGated: boolean, force = false): Promise<Entry | null> {
     const existing = this.inFlight.get(key)
-    if (existing) return existing
+    if (existing && !force) return existing
 
-    const run = (async (): Promise<Entry | null> => {
+    const owner = Symbol(key)
+    this.latestFetch.set(key, owner)
+    const superseded = (): boolean => this.latestFetch.get(key) !== owner
+    // A cold caller awaiting a superseded request should get the current
+    // request's answer, not the stale payload that happened to arrive last.
+    const latestEntry = (): Promise<Entry | null> | Entry | null =>
+      this.inFlight.get(key) ?? this.mem.get(key) ?? null
+    const operation = (async (): Promise<Entry | null> => {
       const t0 = Date.now()
       try {
         // Version-gated data is stamped with the version it was actually built
@@ -254,6 +271,7 @@ export class CompendiumService {
           codexHttp.get(path),
           versionGated ? this.apiVersion() : Promise.resolve(this.apiVersionValue)
         ])
+        if (superseded()) return latestEntry()
         if (data == null) throw new Error('empty response')
         const entry: Entry = {
           data,
@@ -262,20 +280,22 @@ export class CompendiumService {
           checkedAt: Date.now()
         }
         this.mem.set(key, entry)
-        void this.saveDisk(key, entry)
+        this.queueDiskSave(key, entry)
         this.log(`fetch OK ${key} (${describe(data)}) in ${Date.now() - t0}ms`)
         return entry
       } catch (err) {
+        if (superseded()) return latestEntry()
         // The HTTP layer already filed the transport-level issue with its
         // status and cooldown; this one says which cached thing went without.
         telemetry.issue('codex_compendium_fetch_failed', 'warn', { key, path }, err)
         this.log(`fetch FAILED ${key}: ${(err as any)?.message ?? err}`)
         return null
-      } finally {
-        this.inFlight.delete(key)
       }
     })()
-
+    const run = operation.finally(() => {
+      // A superseded flight has no right to clear the newer request's slot.
+      if (!superseded()) this.inFlight.delete(key)
+    })
     this.inFlight.set(key, run)
     return run
   }
@@ -353,6 +373,20 @@ export class CompendiumService {
 
     this.diskReads.set(key, run)
     return run
+  }
+
+  private queueDiskSave(key: string, entry: Entry): void {
+    const previous = this.diskWrites.get(key) ?? Promise.resolve()
+    const write = previous.then(async () => {
+      // If another entry has already won, there is no need to write this one.
+      if (this.mem.get(key) === entry) await this.saveDisk(key, entry)
+    })
+    this.diskWrites.set(key, write)
+    const release = (): void => {
+      if (this.diskWrites.get(key) === write) this.diskWrites.delete(key)
+    }
+    // saveDisk catches its own errors; still contain an unexpected rejection.
+    void write.then(release, release)
   }
 
   private async saveDisk(key: string, entry: Entry): Promise<void> {
