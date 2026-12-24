@@ -163,6 +163,7 @@ const COSTS: Record<string, number> = {
 function rawCard(inst: Inst): RawCard {
   const cost = COSTS[inst.id] ?? 1
   return {
+    instanceId: inst.addr,
     id: inst.id,
     upgradeLevel: inst.upgrade,
     enchantment: null,
@@ -176,11 +177,11 @@ function rawCard(inst: Inst): RawCard {
 }
 
 const INTENTS = [
-  [{ type: 'SingleAttackIntent', valueLabel: '12' }],
-  [{ type: 'MultiAttackIntent', valueLabel: '6x3' }],
+  [{ type: 'SingleAttackIntent', valueLabel: '12', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }],
+  [{ type: 'MultiAttackIntent', valueLabel: '6x3', hitCount: 3, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }],
   [
-    { type: 'SingleAttackIntent', valueLabel: '20' },
-    { type: 'DefendIntent', valueLabel: '' }
+    { type: 'SingleAttackIntent', valueLabel: '20', hitCount: 1, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const },
+    { type: 'DefendIntent', valueLabel: '', hitCount: null, damagePerHit: null, damageAlreadyModified: null, attackDataComplete: false as const }
   ]
 ]
 
@@ -636,19 +637,56 @@ export class JournalDemoDriver {
     const pile: RawPileState = {
       draw: this.drawPile.map(rawCard),
       discard: this.discardPile.map(rawCard),
+      play: [],
       hand: this.hand.map(rawCard),
       exhaust: this.exhaustPile.map(rawCard),
       deck: this.deck.map(rawCard),
       relics: [],
+      relicInstances: [],
+      relicInstancesComplete: true,
+      potionSlots: [],
+      potionSlotsComplete: true,
+      availability: {
+        counts: { draw: true, play: true, hand: true, discard: true, exhaust: true },
+        compositions: { draw: true, play: true, hand: true, discard: true, exhaust: true },
+        relics: true
+      },
+      drawCount: this.drawPile.length,
+      playCount: 0,
+      handCount: this.hand.length,
+      discardCount: this.discardPile.length,
+      exhaustCount: this.exhaustPile.length,
       deckSize: this.deck.length,
       deckPartial: false
     }
     // `readEnemiesState` returns null outside a combat room — not an empty row.
     const enemies: RawEnemiesState | null = this.combatRoom
       ? {
-          enemies: Array.from({ length: this.enemyCount }, () => ({
-            intents: INTENTS[this.intentPhase % INTENTS.length]!
+          enemiesComplete: true,
+          enemies: Array.from({ length: this.enemyCount }, (_, index) => ({
+            id: 'journal-demo-enemy-' + (index + 1),
+            modelId: null,
+            nextMoveId: null,
+            name: 'Demo enemy ' + (index + 1),
+            currentHp: 40,
+            maxHp: 40,
+            block: 0,
+            powers: [],
+            powersComplete: true,
+            intents: INTENTS[this.intentPhase % INTENTS.length]!,
+            intentsComplete: true
           })),
+          player: {
+            energy: 3,
+            maxEnergy: 3,
+            stars: 0,
+            currentHp: 70,
+            maxHp: 70,
+            block: 0,
+            powers: [],
+            powersComplete: true
+          },
+          roundNumber: 1,
           isCombatInProgress: this.inCombat,
           currentSide: this.side
         }

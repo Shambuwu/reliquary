@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { recommendationScore, scoreCoverage, type RecommendationEvidence } from '@shared/recommendationScore'
 import { codexHttp } from './http'
 import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
@@ -144,7 +145,7 @@ export interface DeckAdvice {
 }
 
 type PickCoachSignal = {
-  score: number
+  score: number | null
   commitmentDelta: number | null
   winnerSupport: number | null
 }
@@ -160,12 +161,19 @@ type PickCoachResult = {
   target: PickCoachTarget | null
 }
 
+export type RunCardAdvice = {
+  pair: DeckAdvice | null
+  coach: PickCoachSignal | null
+  target: PickCoachTarget | null
+}
+
 type WatchlistRecommendation = {
   id: string
   name: string
   score: number
-  baseScore: number
-  synergyLift: number
+  baseScore: number | null
+  scoreEvidence: RecommendationEvidence
+  synergyLift: number | null
   winnerSupport: number | null
   coachScore: number | null
   commitmentDelta: number | null
@@ -876,7 +884,6 @@ export class CodexClient {
         if (!id || pool.has(id)) continue
         // Include owned cards too. A duplicate survives only if live pairwise
         // evidence says it has positive net synergy with the rest of the run.
-        if (typeof this.snap?.metrics?.cards?.[id]?.score !== 'number') continue
         pool.set(id, {
           id,
           name: this.displayName(id) ?? prettify(id),
@@ -902,21 +909,11 @@ export class CodexClient {
         const a = advice?.[item.id]
         const build = coach?.offers[item.id]
         const codexBase = this.snap?.metrics?.cards?.[item.id]?.score
-        const baseScore = typeof codexBase === 'number' ? codexBase : item.support ?? 0
+        const evidence = recommendationScore({ baseline: codexBase, pair: a, coach: build?.score })
+        const { score, baseline: baseScore, synergyLift, coachScore } = evidence
+        if (score === null) return null
         const ownedCopies = ownedCounts.get(item.id) ?? 0
-
-        const synergyLift = a && a.base > 0 ? a.score / a.base : 1
-        const boundedLift = Math.max(0.25, Math.min(4, synergyLift))
-        // Pairwise lifts are multiplicative, so the baseline is scaled by the
-        // measured net lift rather than adjusted by an arbitrary point bonus.
-        const pairwiseScore = Math.max(0, Math.min(100, baseScore * boundedLift))
-        const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
         const commitmentDelta = build?.commitmentDelta ?? null
-        // Blend pairwise card quality with movement toward a nearby winning
-        // archetype. Pairwise-only scoring remains the fallback if vectors are down.
-        const score = Math.round(
-          coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
-        )
 
         const hasPositivePair = (a?.contributions ?? []).some(
           (entry) => entry.lift != null && entry.lift > 1
@@ -926,24 +923,23 @@ export class CodexClient {
         // Already-owned cards are not general "look for" suggestions. Keep an
         // owned card only when another copy has positive pair evidence AND the
         // combined effect across the rest of the run remains net-positive.
-        if (ownedCopies > 0 && (!isSynergy || synergyLift <= 1)) return null
+        if (ownedCopies > 0 && (!isSynergy || synergyLift === null || synergyLift <= 1)) return null
 
         const winnerSupport = build?.winnerSupport ?? item.support
-        const adjustment = Math.round(pairwiseScore - baseScore)
         const reason =
-          `Base ${codexBase == null ? 'winning-deck support' : 'Codex Score'} ${Math.round(baseScore)}; ` +
-          `pairwise lift ${synergyLift.toFixed(2)}× (${adjustment >= 0 ? '+' : ''}${adjustment} points).` +
-          (coachScore == null
-            ? ''
-            : ` Archetype coach ${Math.round(coachScore)}/100${commitmentDelta == null ? '' : ` (commitment ${commitmentDelta > 0 ? '+' : ''}${commitmentDelta.toFixed(2)}).`}`) +
-          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks.`) +
+          `Community baseline ${baseScore === null ? 'unavailable' : baseScore}; ` +
+          `pairwise lift ${synergyLift === null ? 'unavailable' : synergyLift.toFixed(2) + '×'}. ` +
+          (coachScore === null ? '' : `Archetype coach ${coachScore}/100. `) +
+          scoreCoverage(evidence) +
+          (winnerSupport == null ? '' : ` Present in ${Math.round(winnerSupport)}% of nearby winning decks (support, not score).`) +
           (ownedCopies > 0 ? ` Already own ${ownedCopies}; another copy has measured positive synergy.` : '')
 
         return {
           id: item.id,
           name: item.name,
           score,
-          baseScore: Math.round(baseScore),
+          baseScore,
+          scoreEvidence: evidence,
           synergyLift,
           winnerSupport,
           coachScore,
@@ -1016,10 +1012,17 @@ export class CodexClient {
         }
         for (const row of batch.offers) {
           if (typeof row?.id !== 'string') continue
+          const commitmentDelta = numOrNull(row.commitment_delta)
+          const winnerSupport = numOrNull(row.winner_support)
+          // Upstream sums positive commitment delta and winner support, using
+          // zero for missing terms. A partial composite is not a full rating.
+          // Keep real zero terms; omit an incomplete coach from the shared blend.
+          const complete = commitmentDelta !== null && winnerSupport !== null &&
+            winnerSupport >= 0 && winnerSupport <= 100
           result[row.id.toUpperCase()] = {
-            score: Number.isFinite(row.coach_score) ? Number(row.coach_score) : 0,
-            commitmentDelta: numOrNull(row.commitment_delta),
-            winnerSupport: numOrNull(row.winner_support)
+            score: complete ? numOrNull(row.coach_score) : null,
+            commitmentDelta,
+            winnerSupport
           }
         }
       }
@@ -1033,65 +1036,66 @@ export class CodexClient {
   }
 
   /**
-   * Compare skipping the current reward with taking its strongest offered card.
-   * The skip score is the inverse of the best deck-adjusted card score, not a
-   * calibrated probability. Run WR is the historical win rate of the nearest
-   * winning archetype for the player's current deck, not a forecast of this run.
+   * Return card-rating context while withholding Skip utility and a choice.
+   * Neither community ratings nor archetype similarity evaluate unchanged deck
+   * versus each addition on a common outcome scale.
    */
   async skipRecommendation(
     character: string,
     deck: string[],
     relics: string[],
     offered: string[],
-    pairAdvice: Record<string, DeckAdvice> | null
+    runAdvice: Record<string, RunCardAdvice> | null
   ): Promise<Sts2SkipRecommendation | null> {
-    const ids = [...new Set(offered.map((id) => id.trim().toUpperCase()).filter(Boolean))]
+    const ids = offered.map((id) => id.trim().toUpperCase()).filter(Boolean)
     if (!ids.length || (!deck.length && !relics.length)) return null
 
-    const advice = pairAdvice
-    const coach = await this.pickCoach(character, deck, relics, ids)
-
+    if (!runAdvice) return null
     const ranked = ids.map((id) => {
-      const pair = advice?.[id]
-      const build = coach?.offers[id]
-      const hasPairEvidence = !!pair && Number.isFinite(pair.base) && pair.base > 0
-      const hasCoachEvidence = !!build
-      if (!hasPairEvidence && !hasCoachEvidence) return null
-      const baseline = this.snap?.metrics?.cards?.[id]?.score
-      // Draft-advice base values are take-rate probabilities (0..1), whereas
-      // Codex scores and the watchlist score are percentages (0..100).
-      const baseScore = typeof baseline === 'number'
-        ? baseline
-        : pair && pair.base > 0
-          ? pair.base * 100
-          : 0
-      const lift = pair && pair.base > 0 ? pair.score / pair.base : 1
-      const pairwiseScore = Math.max(0, Math.min(100, baseScore * Math.max(0.25, Math.min(4, lift))))
-      const coachScore = build ? Math.max(0, Math.min(100, build.score)) : null
-      const score = Math.round(
-        coachScore == null ? pairwiseScore : pairwiseScore * 0.65 + coachScore * 0.35
-      )
-      return {
-        id,
-        name: this.displayName(id) ?? prettify(id),
-        score
-      }
-    }).filter((item): item is { id: string; name: string; score: number } => item !== null)
+      const evidence = this.cardRecommendation(id, runAdvice[id])
+      if (evidence.score === null) return null
+      return { id, name: this.displayName(id) ?? prettify(id), score: evidence.score, evidence }
+    }).filter((item): item is NonNullable<typeof item> => item !== null)
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    // Partial ratings are useful context only when coverage remains explicit.
+    // They never become a Skip verdict.
+    const target = Object.values(runAdvice).find((item) => item.target)?.target
 
     const best = ranked[0]
     if (!best) return null
-    const skipScore = Math.max(0, Math.min(100, 100 - best.score))
+    // No unchanged-deck utility exists on the same scale as these card ratings.
     return {
-      skipScore: Math.round(skipScore),
-      runWinRate: coach?.target?.winRate ?? null,
-      archetypeSimilarity: coach?.target?.similarity ?? null,
+      skipScore: null,
+      runWinRate: target?.winRate ?? null,
+      archetypeSimilarity: target?.similarity ?? null,
       bestCardId: best.id,
       bestCardName: best.name,
       bestCardScore: best.score,
+      scoreEvidence: best.evidence,
       communitySkipRate: numOrNull(this.snap?.skip?.pick_rate),
-      decision: skipScore >= 50 ? 'SKIP' : 'TAKE'
+      communitySkipOffers: numOrNull(this.snap?.skip?.offered),
+      ratedOffers: ranked.length,
+      totalOffers: ids.length,
+      decision: 'UNAVAILABLE'
     }
+  }
+
+  cardRecommendation(id: string, advice?: RunCardAdvice): RecommendationEvidence {
+    return recommendationScore({
+      baseline: this.snap?.metrics?.cards?.[id]?.score,
+      pair: advice?.pair,
+      coach: advice?.coach?.score
+    })
+  }
+
+  /** Reward/shop and Skip share one settled evidence batch for this run/offer. */
+  async adviseForRun(character: string, deck: string[], relics: string[], offered: string[]): Promise<Record<string, RunCardAdvice> | null> {
+    const [pair, coach] = await Promise.all([
+      this.advise([...deck.map(id => `cards:${id}`), ...relics.map(id => `relics:${id}`)], offered),
+      this.pickCoach(character, deck, relics, offered)
+    ])
+    if (pair === null && coach === null) return null
+    return Object.fromEntries(offered.map(id => [id, { pair: pair?.[id] ?? null, coach: coach?.offers[id] ?? null, target: coach?.target ?? null }]))
   }
 
   /**
@@ -1099,8 +1103,8 @@ export class CodexClient {
    * /api/draft-advice; the model is deck-aware and not subject to the pairings
    * top-12 cap. Returns a per-offered-id map, or null on failure.
    *
-   * NOTE on shapes (verified live): `score`/`base` are 0..1 probabilities (the
-   * deck-conditioned vs standalone value), and `reasons` are objects
+   * `score`/`base` are conditional/overall take rates, not card quality or
+   * win probabilities. `reasons` are objects
    * `{ from:"cards:ID", lift, winrate }`, not strings — we flatten them to
    * "Name 80%" here so the renderer never sees a raw object.
    */
@@ -1113,10 +1117,10 @@ export class CodexClient {
       const ranked: any[] = Array.isArray(res?.ranked) ? res.ranked : []
       const out: Record<string, DeckAdvice> = {}
       for (const r of ranked) {
-        if (!r?.id) continue
+        if (typeof r?.id !== 'string' || !Number.isFinite(r.score) || !Number.isFinite(r.base) || r.base <= 0 || r.score < 0) continue
         out[r.id] = {
-          score: typeof r.score === 'number' ? r.score : 0,
-          base: typeof r.base === 'number' ? r.base : 0,
+          score: r.score,
+          base: r.base,
           reasons: this.formatReasons(r.reasons),
           contributions: this.formatReasonDetails(r.reasons)
         }

@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict'
+import { NGame, NRun, NCardRewardAlternativeButton } from './models'
+import { readVisibleItems } from './readers'
+import type { GodotContext } from './godot'
+
+// Native Control fixture: local positions are top-left; fullscreen parent is
+// the origin. Execute the actual tree walk and card-reward reader branch.
+export function readSkipFixture(scale = 1, visible = true) {
+  const screen: [number, number] = [1000 * scale, 800 * scale]
+  const fullscreen = {castControl() {return this},getPosition:()=>[0,0],getSize:()=>screen,getBaseAddress:()=>2,getParent:()=>null}
+  const node = {castControl() {return this},getPosition:()=>[600*scale,600*scale],getSize:()=>[200*scale,40*scale],
+    getBaseAddress:()=>1,getParent:()=>fullscreen,isVisible:()=>visible}
+  const skip = new NCardRewardAlternativeButton({get:(key:string)=>key==='NativePtr'?1:false,getNode:()=>node,getControl:()=>node})
+  const game = {getCurrentScene:()=>({className:NRun.ClassName,GlobalUi:{getSize:()=>screen},getCurrentOverlay:()=>({
+    isNCardRewardSelectionScreen:()=>true,asNCardRewardSelectionScreen:()=>({_cardRow:{getCardHolders:()=>[]},getSkipButton:()=>skip})
+  })})}
+  const original = NGame.getInstance
+  try {
+    NGame.getInstance = (()=>game) as unknown as typeof NGame.getInstance
+    return readVisibleItems({} as GodotContext)!
+  } finally {NGame.getInstance=original}
+}
+export function runSkipGeometryTests() {
+  const raw=readSkipFixture()
+  assert.equal(raw.source,'cardReward')
+  assert.equal(raw.items.length,1)
+  assert.equal(raw.items[0]!.cx,.7,'Skip centre must include half button width')
+  assert.equal(raw.items[0]!.cy,.775,'Skip centre must include half button height')
+  assert.equal(raw.items[0]!.w,.2)
+  assert.equal(raw.items[0]!.h,.05)
+  assert.deepEqual(readSkipFixture(2),raw,'Uniform viewport/control scaling preserves normalized bounds')
+  assert.equal(readSkipFixture(1,false).items.length,0,'Invisible Skip is absent')
+}

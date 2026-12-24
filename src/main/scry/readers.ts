@@ -11,8 +11,87 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
+
+// Per-reader-process cursor for incremental reads from the game's live MCR list.
+let lastCombatReplayToken: string | null = null
+let lastCombatReplayEventCount = 0
+let lastCombatInventoryDiagnostic: string | null = null
+
+function resetCombatReplayCursor(): void {
+  lastCombatReplayToken = null
+  lastCombatReplayEventCount = 0
+}
+
+/** Reset the incremental cursor when the live state changed during a poll. */
+export function resetCombatReplayReadCursor(): void {
+  resetCombatReplayCursor()
+}
+
+/** Stable identity/count fence used to bracket all raw combat readers. */
+export interface CombatReplayFence {
+  token: string
+  eventCount: number
+}
+
+export function readCombatReplayFence(context: GodotContext): CombatReplayFence | null {
+  const manager = RunManager.getInstance(context)
+  const replay = manager?.CombatReplayWriter?.Replay ?? null
+  if (!replay) return null
+  const eventCount = replay.Events.length
+  if (!Number.isSafeInteger(eventCount) || eventCount < 0) {
+    throw new Error('Combat replay event count was invalid while fencing the raw snapshot.')
+  }
+  return { token: String(replay.baseAddress), eventCount }
+}
+
+function readErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+const lastCombatPowerDiagnostics = new Map<string, string>()
+const lastEnemyIdentityDiagnostics = new Map<string, string>()
+
+function reportEnemyIdentityDiagnostic(key: string, message: string | null): void {
+  const previous = lastEnemyIdentityDiagnostics.get(key) ?? null
+  if (previous === message) return
+  if (message === null) {
+    lastEnemyIdentityDiagnostics.delete(key)
+    if (previous !== null) console.info('[reader] ' + key + ' identity read recovered')
+    return
+  }
+  lastEnemyIdentityDiagnostics.set(key, message)
+  console.warn('[reader] ' + message)
+}
+
+function reportCombatPowerDiagnostic(label: string, message: string | null): void {
+  const previous = lastCombatPowerDiagnostics.get(label) ?? null
+  if (previous === message) return
+  if (message === null) {
+    lastCombatPowerDiagnostics.delete(label)
+    if (previous !== null) console.info(label + ' power list read recovered')
+    return
+  }
+  lastCombatPowerDiagnostics.set(label, message)
+  console.warn(message)
+}
+
+/** Log the first actionable cause, but do not flood the reader log every poll. */
+function reportCombatInventoryDiagnostic(relics: string | null, potions: string | null): void {
+  const parts = [relics, potions].filter((value): value is string => value !== null)
+  const next = parts.length > 0 ? parts.join('; ') : null
+  if (next === lastCombatInventoryDiagnostic) return
+  const previous = lastCombatInventoryDiagnostic
+  lastCombatInventoryDiagnostic = next
+  if (next) {
+    console.warn('[reader] combat inventory incomplete: ' + next)
+  } else if (previous !== null) {
+    console.log('[reader] combat inventory read recovered')
+  }
+}
+import { List, ScryObject } from './scryObject'
 import {
   CombatManager,
+  CombatReplayEventModel,
   NCombatRoom,
   NEventRoom,
   NGame,
@@ -87,10 +166,19 @@ function isPlausibleMeta(meta: RawCardMeta): boolean {
 
 /** A card as read from memory, plus its base address for cycle de-duplication. */
 export interface RawCard {
+  /** Stable while this live model instance exists; stringified address only, never a wrapper. */
+  instanceId: string
   id: string
   upgradeLevel: number
   enchantment: string | null
-  costsX: boolean
+  /** Read from EnchantmentModel.Amount; zero when no enchantment exists. */
+  enchantmentAmount?: number | null
+  /** Read from EnchantmentModel.Status; zero when no enchantment exists. */
+  enchantmentStatus?: number | null
+  affliction?: string | null
+  /** Read from AfflictionModel.Amount; zero when no affliction exists. */
+  afflictionAmount?: number | null
+  costsX: boolean | null
   cost: number | null
   defaultCost: number | null
   isPermanent: boolean
@@ -134,26 +222,49 @@ function cardMeta(card: CardModel, id: string): RawCardMeta | null {
  * `toCardData(c as CardModel)` over a `T | undefined`, which asserted away the
  * one case that actually happens and threw on it — losing the whole poll tick.
  */
+function stableInstanceAddress(value: any): string {
+  if (value === null || value === undefined) throw new Error("Missing model instance address")
+  const address = String(value)
+  if (!address || address === "null" || address === "undefined" || address === "[object Object]") {
+    throw new Error("Invalid model instance address")
+  }
+  return address
+}
+
 export function toCardData(card: CardModel | null | undefined): RawCard | null {
   if (!card) return null
-  const energyCost = card._energyCost
-  const id = card.Id.Entry
-  return {
-    id,
-    meta: cardMeta(card, id),
-    upgradeLevel: card._currentUpgradeLevel,
-    enchantment: card.Enchantment?.Id.Entry ?? null,
-    costsX: energyCost?.CostsX ?? false,
-    cost: energyCost?.getCurrentCost() ?? null,
-    defaultCost: energyCost?.Canonical ?? null,
-    isPermanent: card._deckVersion !== null,
-    baseAddress: card.baseAddress
+  try {
+    const energyCost = card._energyCost
+    const id = card.Id.Entry
+    const meta = cardMeta(card, id)
+    const enchantment = card.Enchantment
+    const affliction = card.Affliction
+    return {
+      instanceId: stableInstanceAddress(card.baseAddress),
+      id,
+      meta,
+      upgradeLevel: card._currentUpgradeLevel,
+      enchantment: enchantment?.Id.Entry ?? null,
+      enchantmentAmount: enchantment?.Amount ?? 0,
+      enchantmentStatus: enchantment ? enchantment.Status : 0,
+      affliction: affliction?.Id.Entry ?? null,
+      afflictionAmount: affliction?.Amount ?? 0,
+      costsX: energyCost ? energyCost.CostsX : null,
+      cost: energyCost?.getCurrentCost() ?? null,
+      defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
+      isPermanent: card._deckVersion !== null,
+      baseAddress: card.baseAddress
+    }
+  } catch {
+    // One torn card object invalidates only this identity, not the entire pile.
+    return null
   }
 }
 
 export interface RawPileState {
   draw: RawCard[]
   discard: RawCard[]
+  play: RawCard[]
   hand: RawCard[]
   /** Exhaust pile — not drawable this combat, but part of the owned deck. */
   exhaust: RawCard[]
@@ -166,6 +277,40 @@ export interface RawPileState {
   deck: RawCard[]
   /** IDs of the local player's currently owned relics, read outside combat too. */
   relics: string[] | null
+  relicInstances: Array<{
+    id: string
+    status: number | null
+    stackCount: number | null
+    isWax: boolean | null
+    isMelted: boolean | null
+  }> | null
+  relicInstancesComplete: boolean
+  potionSlots: Array<{ id: string | null; readable: boolean }> | null
+  potionSlotsComplete: boolean
+  /** Availability flags preserve the difference between empty and unreadable piles. */
+  availability: {
+    counts: {
+      draw: boolean
+      play: boolean
+      hand: boolean
+      discard: boolean
+      exhaust: boolean
+    }
+    compositions: {
+      draw: boolean
+      play: boolean
+      hand: boolean
+      discard: boolean
+      exhaust: boolean
+    }
+    relics: boolean
+  }
+  /** Native list sizes, independent of successfully materialised card identities. */
+  drawCount: number | null
+  playCount: number | null
+  handCount: number | null
+  discardCount: number | null
+  exhaustCount: number | null
   /**
    * The owned deck list's own `_size`, captured before the cards were
    * materialised, or null when the deck could not be reached at all this poll
@@ -198,31 +343,170 @@ export function readPileState(context: GodotContext): RawPileState | null {
   if (!scene || (scene as any).className !== NRun.ClassName) return null
   const run = scene as NRun
 
-  const cards = (list: { map: <R>(fn: (c: CardModel | undefined) => R) => R[] } | undefined | null): RawCard[] =>
-    list
-      ? list
-          .map((c: CardModel | undefined) => toCardData(c))
-          .filter((c: RawCard | null): c is RawCard => c !== null)
-      : []
+  const cards = (list: { length: number; at: (index: number) => CardModel | undefined } | undefined | null): RawCard[] => {
+    if (!list) return []
+    const result: RawCard[] = []
+    let length = 0
+    try { length = list.length } catch { return result }
+    for (let index = 0; index < length; index++) {
+      try {
+        const card = toCardData(list.at(index))
+        if (card) result.push(card)
+      } catch {
+        // Keep reading later slots; composition availability will expose the gap.
+      }
+    }
+    return result
+  }
+
+  const readPileCards = (
+    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null
+  ): { cards: RawCard[]; count: number | null; complete: boolean } => {
+    if (!list) return { cards: [], count: null, complete: false }
+    try {
+      const versionBefore = list.version
+      const count = list.number('_size')
+      if (count === null || !Number.isInteger(count) || count < 0) {
+        return { cards: [], count: null, complete: false }
+      }
+      const items = list.items
+      const result: RawCard[] = []
+      for (let index = 0; index < count; index++) {
+        try {
+          const card = toCardData(items.at(index))
+          if (card) result.push(card)
+        } catch {
+          // Keep the readable prefix/slots. Composition will be marked incomplete.
+        }
+      }
+      const versionAfter = list.version
+      const stable = versionBefore === versionAfter
+      if (!stable) return { cards: [], count: null, complete: false }
+      return {
+        cards: result,
+        count,
+        complete: result.length === count
+      }
+    } catch {
+      return { cards: [], count: null, complete: false }
+    }
+  }
 
   // Read the owned deck first and unconditionally: it is the thing advice needs,
   // and card offers happen outside combat where the piles below do not exist.
   let deck: RawCard[] = []
   let relics: string[] | null = null
+  let relicsComplete = false
+  let relicInstances: Array<{ id: string; status: number | null; stackCount: number | null; isWax: boolean | null; isMelted: boolean | null }> | null = null
+  let relicInstancesComplete = false
+  let potionSlots: Array<{ id: string | null; readable: boolean }> | null = null
+  let potionSlotsComplete = false
+  let relicsFailure: string | null = null
+  let potionsFailure: string | null = null
   let deckSize: number | null = null
   try {
     const player = findLocalPlayer(context, run)
+    if (!player) {
+      relicsFailure = 'local player could not be resolved from RunState._players and LocalContext.NetId'
+      potionsFailure = 'local player could not be resolved from RunState._players and LocalContext.NetId'
+    }
     try {
       if (player) {
+        const relicList = player.Relics
+        const relicVersion = relicList.version
+        const relicCount = relicList.number('_size')
+        if (relicCount === null || !Number.isInteger(relicCount) || relicCount < 0) throw new Error('Relics._size was invalid: ' + String(relicCount))
+        const relicItems = relicList.items
         relics = []
-        for (const relic of player.Relics) {
-          if (relic) relics.push(relic.Id.Entry)
+        relicsComplete = true
+        relicInstances = []
+        relicInstancesComplete = true
+        for (let relicIndex = 0; relicIndex < relicCount; relicIndex++) {
+          const relic = relicItems.at(relicIndex)
+          if (!relic) {
+            relicsComplete = false
+            relicInstancesComplete = false
+            relicsFailure = 'Relics slot ' + relicIndex + ' was null or unreadable'
+            break
+          }
+          let id: string
+          try {
+            id = relic.Id.Entry
+          } catch (error) {
+            relicsComplete = false
+            relicInstancesComplete = false
+            relicsFailure = 'Relics[' + relicIndex + '].Id.Entry: ' + readErrorMessage(error)
+            break
+          }
+          relics.push(id)
+          let status: number | null = null
+          let stackCount: number | null = null
+          let isWax: boolean | null = null
+          let isMelted: boolean | null = null
+          try { status = relic.Status } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].Status: ' + readErrorMessage(error)
+          }
+          try { stackCount = relic.StackCount } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].StackCount: ' + readErrorMessage(error)
+          }
+          try { isWax = relic.IsWax } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].IsWax: ' + readErrorMessage(error)
+          }
+          try { isMelted = relic.IsMelted } catch (error) {
+            relicInstancesComplete = false
+            relicsFailure ??= 'Relics[' + relicIndex + '].IsMelted: ' + readErrorMessage(error)
+          }
+          relicInstances.push({ id, status, stackCount, isWax, isMelted })
+        }
+        if (relicList.version !== relicVersion) {
+          relicsComplete = false
+          relicInstancesComplete = false
+          relicsFailure = 'Relics._version changed while the list was being read'
         }
       }
-    } catch {
-      // Relics are optional context. A transient relic-list read must not
-      // invalidate the owned-deck snapshot used by draft recommendations.
+    } catch (error) {
       relics = null
+      relicsComplete = false
+      relicInstances = null
+      relicInstancesComplete = false
+      relicsFailure ??= 'Player.Relics list access: ' + readErrorMessage(error)
+    }
+    try {
+      if (player) {
+        const potionList = player.PotionSlots
+        const potionVersion = potionList.version
+        const potionCount = potionList.number('_size')
+        if (potionCount === null || !Number.isInteger(potionCount) || potionCount < 0) throw new Error('PotionSlots._size was invalid: ' + String(potionCount))
+        const potionItems = potionList.items
+        potionSlots = []
+        potionSlotsComplete = true
+        for (let potionIndex = 0; potionIndex < potionCount; potionIndex++) {
+          const potion = potionItems.at(potionIndex)
+          if (!potion) {
+            potionSlots.push({ id: null, readable: true })
+          } else {
+            try {
+              potionSlots.push({ id: potion.Id.Entry, readable: true })
+            } catch (error) {
+              potionSlots.push({ id: null, readable: false })
+              potionSlotsComplete = false
+              potionsFailure ??= 'PotionSlots[' + potionIndex + '].Id.Entry: ' + readErrorMessage(error)
+            }
+          }
+        }
+        if (potionList.version !== potionVersion) {
+          potionSlots = null
+          potionSlotsComplete = false
+          potionsFailure = 'PotionSlots._version changed while the list was being read'
+        }
+      }
+    } catch (error) {
+      potionSlots = null
+      potionSlotsComplete = false
+      potionsFailure ??= 'Player.PotionSlots list access: ' + readErrorMessage(error)
     }
     const pile = player?.Deck
     // Take the list's `_size` BEFORE materialising, so a mutation that lands
@@ -250,32 +534,640 @@ export function readPileState(context: GodotContext): RawPileState | null {
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
-    return { draw: [], discard: [], hand: [], exhaust: [], deck, relics, deckSize, deckPartial }
+    reportCombatInventoryDiagnostic(null, null)
+    return {
+      draw: [],
+      discard: [],
+      play: [],
+      hand: [],
+      exhaust: [],
+      deck,
+      relics,
+      relicInstances,
+      relicInstancesComplete,
+      potionSlots,
+      potionSlotsComplete,
+      availability: {
+        counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+        compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+        relics: relics !== null && relicsComplete
+      },
+      drawCount: null,
+      playCount: null,
+      handCount: null,
+      discardCount: null,
+      exhaustCount: null,
+      deckSize,
+      deckPartial
+    }
   }
 
-  const combatRoom = currentRoom as NCombatRoom
-  const piles = combatRoom.Ui._combatPilesContainer
-  const draw = piles._drawPile._pile?._cards
-  const discard = piles._discardPile._pile?._cards
-  const exhaust = piles._exhaustPile._pile?._cards
-  const hand = findLocalPlayer(context, run)?.PlayerCombatState?.Hand._cards
+  const localPlayer = findLocalPlayer(context, run)
+  const combatState = localPlayer?.PlayerCombatState
+  // Read the model-owned CardPile lists, not UI pile containers. These are the
+  // exact ordered lists consumed by game mechanics, including the hidden draw pile.
+  const draw = combatState?.DrawPile._cards ?? null
+  const hand = combatState?.Hand._cards ?? null
+  const discard = combatState?.DiscardPile._cards ?? null
+  const exhaust = combatState?.ExhaustPile._cards ?? null
+  const play = combatState?.PlayPile._cards ?? null
+
+  const drawRead = readPileCards(draw)
+  const handRead = readPileCards(hand)
+  const discardRead = readPileCards(discard)
+  const exhaustRead = readPileCards(exhaust)
+  const playRead = readPileCards(play)
+  const drawCards = drawRead.cards
+  const handCards = handRead.cards
+  const discardCards = discardRead.cards
+  const exhaustCards = exhaustRead.cards
+  const playCards = playRead.cards
+
+  reportCombatInventoryDiagnostic(
+    relicInstancesComplete ? null : relicsFailure ?? 'relic instances were not confirmed complete',
+    potionSlotsComplete ? null : potionsFailure ?? 'potion slots were not confirmed complete'
+  )
 
   return {
-    draw: cards(draw),
-    discard: cards(discard),
-    hand: cards(hand),
-    exhaust: cards(exhaust),
+    draw: drawCards,
+    hand: handCards,
+    discard: discardCards,
+    exhaust: exhaustCards,
+    play: playCards,
     deck,
     relics,
+    relicInstances,
+    relicInstancesComplete,
+    potionSlots,
+    potionSlotsComplete,
+    availability: {
+      // Counts remain known when a card slot fails to materialize.
+      counts: {
+        draw: drawRead.count !== null,
+        play: playRead.count !== null,
+        hand: handRead.count !== null,
+        discard: discardRead.count !== null,
+        exhaust: exhaustRead.count !== null
+      },
+      compositions: {
+        draw: drawRead.complete,
+        play: playRead.complete,
+        hand: handRead.complete,
+        discard: discardRead.complete,
+        exhaust: exhaustRead.complete
+      },
+      relics: relics !== null && relicsComplete
+    },
+    drawCount: drawRead.count,
+    playCount: playRead.count,
+    handCount: handRead.count,
+    discardCount: discardRead.count,
+    exhaustCount: exhaustRead.count,
     deckSize,
     deckPartial
   }
 }
 
+export interface RawCombatPower {
+  id: string
+  amount: number
+  /** Public PowerModel lifecycle getter, nullable when this field cannot be read. */
+  skipNextDurationTick: boolean | null
+}
+
 export interface RawEnemiesState {
-  enemies: Array<{ intents: Array<{ type: string; valueLabel: string }> }>
-  isCombatInProgress: boolean
-  currentSide: number
+  enemiesComplete: boolean
+  enemies: Array<{
+    id: string
+    modelId: string | null
+    nextMoveId: string | null
+    name: string
+    currentHp: number | null
+    maxHp: number | null
+    block: number | null
+    powers: RawCombatPower[] | null
+    powersComplete: boolean
+    intents: Array<{
+      type: string
+      valueLabel: string
+      hitCount: number | null
+      damagePerHit: null
+      damageAlreadyModified: boolean | null
+      attackDataComplete: false
+    }> | null
+    intentsComplete: boolean
+  }>
+  player: {
+    energy: number | null
+    maxEnergy: number | null
+    stars: number | null
+    currentHp: number | null
+    maxHp: number | null
+    block: number | null
+    powers: RawCombatPower[] | null
+    powersComplete: boolean
+  } | null
+  roundNumber: number | null
+  isCombatInProgress: boolean | null
+  currentSide: number | null
+}
+
+/** A single ordered event read from the game's live CombatReplayWriter. */
+export interface RawCombatReplayEvent {
+  index: number
+  kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
+  actionType: string | null
+  playerId: string | null
+  modelId: string | null
+  cardIndex: number | null
+  targetId: number | null
+  targetPlayerId: string | null
+  potionIndex: number | null
+  enqueuedInCombat: boolean | null
+  potionSlotIndex: number | null
+  wasEnqueuedInCombat: boolean | null
+  combatRound: number | null
+  hookId: number | null
+  gameActionType: number | null
+  actionId: number | null
+  choiceId: number | null
+  choiceType: number | null
+  choicePlayerId: string | null
+  choiceIndexes: number[] | null
+  choiceCombatCardIndexes: number[] | null
+  choiceDeckCardIndexes: number[] | null
+  choiceCanonicalCardIds: string[] | null
+  complete: boolean
+  diagnostic?: string | null
+}
+
+/** Read-only, bounded delta from the game's CombatReplayWriter._replay. */
+export interface RawCombatReplay {
+  status: 'recording' | 'inactive' | 'unavailable'
+  replayToken: string | null
+  version: string | null
+  gitCommit: string | null
+  modelIdHash: number | null
+  checkpointPresent: boolean
+  headerComplete: boolean
+  checkpointStartTime: number | null
+  checkpointActIndex: number | null
+  checkpointPlayerCount: number | null
+  checkpointHasPreFinishedRoom: boolean | null
+  runStartTime: number | null
+  choiceIds: number[] | null
+  nextActionId: number | null
+  nextChecksumId: number | null
+  nextHookId: number | null
+  rewardIds: number[] | null
+  eventCount: number
+  eventsFrom: number
+  events: RawCombatReplayEvent[]
+  deltaComplete: boolean
+  replayReset: boolean
+  checksumCount: number
+  diag: string | null
+}
+
+type ReplayFieldRead<T> = { ok: true; value: T | null } | { ok: false; value: null };
+
+function safeReplay<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+function replayNumberField(owner: ScryObject, name: string): ReplayFieldRead<number> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    return typeof value === "number" && Number.isFinite(value)
+      ? { ok: true, value }
+      : { ok: false, value: null };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayBooleanField(owner: ScryObject, name: string): ReplayFieldRead<boolean> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    return typeof value === "boolean"
+      ? { ok: true, value }
+      : { ok: false, value: null };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayIdField(owner: ScryObject, name: string): ReplayFieldRead<string> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
+      return { ok: false, value: null };
+    }
+    return { ok: true, value: String(value) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<ScryObject> {
+  try {
+    const value = owner.field(name, true);
+    if (value === null || value === undefined) return { ok: true, value: null };
+    if (typeof value !== "object") return { ok: false, value: null };
+    return { ok: true, value: new ScryObject(value) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
+  const base: RawCombatReplayEvent = {
+    index,
+    kind: "unknown",
+    actionType: null,
+    playerId: null,
+    modelId: null,
+    cardIndex: null,
+    targetId: null,
+    targetPlayerId: null,
+    potionIndex: null,
+    enqueuedInCombat: null,
+    potionSlotIndex: null,
+    wasEnqueuedInCombat: null,
+    combatRound: null,
+    hookId: null,
+    gameActionType: null,
+    actionId: null,
+    choiceId: null,
+    choiceType: null,
+    choicePlayerId: null,
+    choiceIndexes: null,
+    choiceCombatCardIndexes: null,
+    choiceDeckCardIndexes: null,
+    choiceCanonicalCardIds: null,
+    complete: false,
+    diagnostic: null
+  };
+
+  try {
+    const eventType = event.EventType;
+    const playerId = eventType === 3 ? null : event.PlayerId;
+    switch (eventType) {
+      case 1: { // CombatReplayEventType.GameAction
+        const action = event.Action;
+        if (!action) return base;
+        const actionType = action.className.split(".").pop() ?? action.className;
+        const common = { ...base, kind: "game-action" as const, actionType, playerId };
+        if (playerId === null || playerId.length === 0) {
+          return { ...common, diagnostic: "GameAction replay event has no playerId." };
+        }
+
+        if (actionType === "NetPlayCardAction") {
+          const cardRead = replayObjectField(action, "card");
+          const modelRead = replayObjectField(action, "modelId");
+          const targetRead = replayNumberField(action, "targetId");
+          const missing: string[] = [];
+          let cardIndex: number | null = null;
+          let modelId: string | null = null;
+
+          if (cardRead.ok && cardRead.value) {
+            cardIndex = safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null);
+            if (!Number.isInteger(cardIndex)) {
+              cardIndex = null;
+              missing.push("card.CombatCardIndex");
+            }
+          } else {
+            missing.push("card");
+          }
+
+          if (modelRead.ok && modelRead.value) {
+            modelId = safeReplay(() => modelRead.value!.string("Entry", true), null);
+            if (typeof modelId !== "string" || modelId.length === 0) {
+              modelId = null;
+              missing.push("modelId.Entry");
+            }
+          } else {
+            missing.push("modelId");
+          }
+
+          if (!targetRead.ok) missing.push("targetId");
+          const diagnostic = missing.length > 0
+            ? "NetPlayCardAction unreadable fields: " + missing.join(", ")
+            : null;
+
+          return {
+            ...common,
+            modelId,
+            cardIndex,
+            targetId: targetRead.value,
+            diagnostic,
+            complete: missing.length === 0
+          };
+        }
+
+        if (actionType === "NetUsePotionAction") {
+          const potionIndex = replayNumberField(action, "potionIndex");
+          const targetId = replayNumberField(action, "targetId");
+          const targetPlayerId = replayIdField(action, "targetPlayerId");
+          const enqueuedInCombat = replayBooleanField(action, "enqueuedInCombat");
+          return {
+            ...common,
+            potionIndex: potionIndex.value,
+            targetId: targetId.value,
+            targetPlayerId: targetPlayerId.value,
+            enqueuedInCombat: enqueuedInCombat.value,
+            complete: potionIndex.ok && Number.isInteger(potionIndex.value) &&
+              targetId.ok && targetPlayerId.ok && enqueuedInCombat.ok &&
+              typeof enqueuedInCombat.value === "boolean"
+          };
+        }
+
+        if (actionType === "NetEndPlayerTurnAction" || actionType === "NetUndoEndPlayerTurnAction") {
+          // The v0.115 INetAction structs expose their turn index as the
+          // public field turnNumber, not combatRound. Normalize it to
+          // combatRound for the replay transport consumed by SpireNet.
+          const turnNumber = replayNumberField(action, "turnNumber");
+          return {
+            ...common,
+            combatRound: turnNumber.value,
+            complete: turnNumber.ok && Number.isInteger(turnNumber.value)
+          };
+        }
+
+        if (actionType === "NetDiscardPotionGameAction") {
+          const potionSlotIndex = replayNumberField(action, "potionSlotIndex");
+          const wasEnqueuedInCombat = replayBooleanField(action, "wasEnqueuedInCombat");
+          return {
+            ...common,
+            potionSlotIndex: potionSlotIndex.value,
+            wasEnqueuedInCombat: wasEnqueuedInCombat.value,
+            complete: potionSlotIndex.ok && Number.isInteger(potionSlotIndex.value) &&
+              wasEnqueuedInCombat.ok && typeof wasEnqueuedInCombat.value === "boolean"
+          };
+        }
+
+        if (actionType === "NetReadyToBeginEnemyTurnAction") {
+          return { ...common, complete: true };
+        }
+
+        // Do not skip unrecognized in-combat actions. The event stays visible
+        // but the replay prefix is marked incomplete so reconstruction fails closed.
+        return common;
+      }
+
+      case 2: { // CombatReplayEventType.HookAction
+        const hookId = event.HookId;
+        const gameActionType = event.GameActionType;
+        return {
+          ...base,
+          kind: "hook-action",
+          playerId,
+          hookId,
+          gameActionType,
+          complete: playerId !== null &&
+            Number.isInteger(hookId) &&
+            Number.isInteger(gameActionType)
+        };
+      }
+
+      case 3: { // CombatReplayEventType.ResumeAction
+        const actionId = event.ActionId;
+        return {
+          ...base,
+          kind: "resume-action",
+          actionId,
+          complete: Number.isInteger(actionId)
+        };
+      }
+
+      case 4: { // CombatReplayEventType.PlayerChoice
+        const choiceId = safeReplay(() => event.ChoiceId, null);
+        const choice = safeReplay(() => event.ChoiceResult, null);
+        const choiceType = choice?.ChoiceType ?? null;
+        const choiceIndexes = choiceType === 6 ? choice!.ChoiceIndexes : null;
+        const choiceCombatCardIndexes = choiceType === 2 ? choice!.ChoiceCombatCardIndexes : null;
+        const choiceDeckCardIndexes = choiceType === 3 ? choice!.ChoiceDeckCardIndexes : null;
+        const choiceCanonicalCardIds = choiceType === 1 ? choice!.ChoiceCanonicalCardIds : null;
+        const choicePlayerId = choice && choiceType === 5 ? replayIdField(choice, "playerId").value : null;
+        const missing = !playerId ? "playerId" :
+          choiceId === null || choiceId < 0 || choiceId > 0xffffffff ? "choiceId" :
+          !choice ? "playerChoiceResult" :
+          choiceType === 1 ? (choiceCanonicalCardIds ? null : "canonicalCards") :
+          choiceType === 2 ? (choiceCombatCardIndexes ? null : "combatCards") :
+          choiceType === 3 ? (choiceDeckCardIndexes ? null : "deckCards") :
+          choiceType === 5 ? (choicePlayerId ? null : "playerId target") :
+          choiceType === 6 ? (choiceIndexes ? null : "indexes") :
+          "unsupported choice type";
+        return {
+          ...base,
+          kind: "player-choice",
+          playerId,
+          choiceId,
+          choiceType,
+          choicePlayerId,
+          choiceIndexes,
+          choiceCombatCardIndexes,
+          choiceDeckCardIndexes,
+          choiceCanonicalCardIds,
+          complete: missing === null,
+          diagnostic: missing ? `choiceId=${choiceId}, choiceType=${choiceType}, failed to decode ${missing}` : null
+        };
+      }
+
+      default:
+        return base;
+    }
+  } catch {
+    return base;
+  }
+}
+
+/**
+ * Read newly appended game-replay events without walking the entire history
+ * every 250 ms. A list mutation during the read yields an incomplete delta,
+ * which is retried from the same absolute index on the next poll.
+ *
+ * The replay is still only an input log plus a map-point SerializableRun
+ * checkpoint. Event-triggered fights can require an unrecorded event choice,
+ * so consumers must separately validate the restored decision state.
+ */
+export function readCombatReplay(context: GodotContext): RawCombatReplay {
+  const unavailable = (diag: string): RawCombatReplay => ({
+    status: 'unavailable',
+    replayToken: null,
+    version: null,
+    gitCommit: null,
+    modelIdHash: null,
+    checkpointPresent: false,
+    headerComplete: false,
+    checkpointStartTime: null,
+    checkpointActIndex: null,
+    checkpointPlayerCount: null,
+    checkpointHasPreFinishedRoom: null,
+    runStartTime: null,
+    choiceIds: null,
+    nextActionId: null,
+    nextChecksumId: null,
+    nextHookId: null,
+    rewardIds: null,
+    eventCount: 0,
+    eventsFrom: 0,
+    events: [],
+    deltaComplete: false,
+    replayReset: false,
+    checksumCount: 0,
+    diag
+  })
+
+  try {
+    const manager = RunManager.getInstance(context)
+    const writer = manager?.CombatReplayWriter ?? null
+    const replay = writer?.Replay ?? null
+    if (!replay) {
+      resetCombatReplayCursor()
+      return {
+        status: 'inactive',
+        replayToken: null,
+        version: null,
+        gitCommit: null,
+        modelIdHash: null,
+        checkpointPresent: false,
+        headerComplete: false,
+        checkpointStartTime: null,
+        checkpointActIndex: null,
+        checkpointPlayerCount: null,
+        checkpointHasPreFinishedRoom: null,
+        runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
+        choiceIds: null,
+        nextActionId: null,
+        nextChecksumId: null,
+        nextHookId: null,
+        rewardIds: null,
+        eventCount: 0,
+        eventsFrom: 0,
+        events: [],
+        deltaComplete: true,
+        replayReset: true,
+        checksumCount: 0,
+        diag: null
+      }
+    }
+
+    const replayToken = String(replay.baseAddress)
+    const checkpoint = safeReplay(() => replay.Checkpoint, null)
+    const replayHeader = {
+      version: safeReplay(() => replay.Version, null),
+      gitCommit: safeReplay(() => replay.GitCommit, null),
+      modelIdHash: safeReplay(() => replay.ModelIdHash, null),
+      checkpointPresent: checkpoint !== null,
+      headerComplete: false,
+      checkpointStartTime: checkpoint ? safeReplay(() => checkpoint.number('StartTime', true), null) : null,
+      checkpointActIndex: checkpoint ? safeReplay(() => checkpoint.number('CurrentActIndex', true), null) : null,
+      checkpointPlayerCount: checkpoint ? safeReplay(() => new List(checkpoint.object('Players')).length, null) : null,
+      checkpointHasPreFinishedRoom: checkpoint
+        ? safeReplay(() => checkpoint.object('PreFinishedRoom', true) !== null, null)
+        : null,
+      runStartTime: manager ? safeReplay(() => manager._startTime, null) : null,
+      choiceIds: safeReplay(() => replay.ChoiceIds, null),
+      nextActionId: safeReplay(() => replay.NextActionId, null),
+      nextChecksumId: safeReplay(() => replay.NextChecksumId, null),
+      nextHookId: safeReplay(() => replay.NextHookId, null),
+      rewardIds: safeReplay(() => replay.RewardIds, null)
+    }
+    replayHeader.headerComplete =
+      typeof replayHeader.version === 'string' &&
+      typeof replayHeader.gitCommit === 'string' &&
+      typeof replayHeader.modelIdHash === 'number' &&
+      replayHeader.checkpointPresent &&
+      typeof replayHeader.checkpointStartTime === 'number' &&
+      typeof replayHeader.checkpointActIndex === 'number' &&
+      typeof replayHeader.checkpointPlayerCount === 'number' &&
+      typeof replayHeader.checkpointHasPreFinishedRoom === 'boolean' &&
+      typeof replayHeader.runStartTime === 'number' &&
+      replayHeader.runStartTime === replayHeader.checkpointStartTime &&
+      replayHeader.choiceIds !== null &&
+      typeof replayHeader.nextActionId === 'number' &&
+      typeof replayHeader.nextChecksumId === 'number' &&
+      typeof replayHeader.nextHookId === 'number' &&
+      replayHeader.rewardIds !== null
+
+    const events = replay.Events
+    const versionBefore = events.version
+    const eventCount = events.length
+    const replayReset = replayToken !== lastCombatReplayToken || eventCount < lastCombatReplayEventCount
+    const eventsFrom = replayReset ? 0 : lastCombatReplayEventCount
+    // Drain in bounded batches. Refusing a delta larger than the batch limit
+    // would deadlock after a reader restart on a long combat: the cursor would
+    // never advance far enough for the next poll to become readable.
+    const MAX_REPLAY_BATCH = 2048
+    const batchEnd = Math.min(eventCount, eventsFrom + MAX_REPLAY_BATCH)
+
+    const decoded: RawCombatReplayEvent[] = []
+    let readComplete = true
+    let readDiagnostic: string | null = null
+    for (let index = eventsFrom; index < batchEnd; index++) {
+      try {
+        const event = events.at(index)
+        if (!event) {
+          readComplete = false
+          readDiagnostic = `replay event ${index} is missing from the event list`
+          break
+        }
+        const item = replayEvent(event, index)
+        if (!item.complete) {
+          const eventType = safeReplay(() => event.EventType, null)
+          const actionType = eventType === 1
+            ? safeReplay(() => event.Action?.className.split('.').pop() ?? null, null)
+            : null
+          const modelType = safeReplay(() => event.className, null)
+          const details = [
+            `type=${eventType === null ? 'unreadable' : eventType}`,
+            modelType ? `model=${modelType.split('.').pop()}` : null,
+            actionType ? `action=${actionType}` : null
+          ].filter((value): value is string => value !== null)
+          readComplete = false
+          readDiagnostic = `replay event ${index} (${details.join(', ')}) is incomplete or unsupported` +
+            (item.diagnostic ? `: ${item.diagnostic}` : '')
+          break
+        }
+        decoded.push(item)
+      } catch (error) {
+        readComplete = false
+        readDiagnostic = `replay event ${index} threw while reading: ${error instanceof Error ? error.message : String(error)}`
+        break
+      }
+    }
+    const versionAfter = events.version
+    const stable = versionBefore === versionAfter
+    const deltaComplete = readComplete && stable
+
+    if (deltaComplete) {
+      lastCombatReplayToken = replayToken
+      lastCombatReplayEventCount = batchEnd
+    }
+
+    return {
+      status: 'recording',
+      replayToken,
+      ...replayHeader,
+      eventCount,
+      eventsFrom,
+      events: deltaComplete ? decoded : [],
+      deltaComplete,
+      replayReset,
+      checksumCount: safeReplay(() => replay.ChecksumCount, 0),
+      diag: stable ? (readComplete ? null : readDiagnostic ?? 'one or more replay events were not readable') : 'replay event list changed during read'
+    }
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : String(error))
+  }
 }
 
 /** Returns null when not in a combat room. */
@@ -289,19 +1181,230 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
 
   const room = currentRoom as NCombatRoom
   const combatManager = CombatManager.getInstance(context)
-  const enemies: RawEnemiesState['enemies'] = []
-  for (const enemy of room.getEnemyNCreatures()) {
-    if (enemy.Entity._currentHp <= 0) continue
-    const intents: Array<{ type: string; valueLabel: string }> = []
-    for (const intent of enemy.getIntents()) {
-      intents.push({ type: intent._intent.className, valueLabel: intent.getIntentLabelText() })
+  const readNumber = (read: () => number): number | null => {
+    try {
+      const value = read()
+      return Number.isFinite(value) ? value : null
+    } catch {
+      return null
     }
-    enemies.push({ intents })
   }
+  const readString = (read: () => string): string | null => {
+    try {
+      const value = read()
+      return typeof value === 'string' && value.length > 0 ? value : null
+    } catch {
+      return null
+    }
+  }
+  const readBoolean = (read: () => boolean): boolean | null => {
+    try {
+      const value = read()
+      return typeof value === 'boolean' ? value : null
+    } catch {
+      return null
+    }
+  }
+  const readPowers = (
+    creature: any,
+    label: string
+  ): { powers: RawCombatPower[] | null; complete: boolean } => {
+    try {
+      const list = creature._powers
+      const versionBefore = list.version
+      const count = list.number('_size')
+      if (count === null || !Number.isInteger(count) || count < 0) {
+        reportCombatPowerDiagnostic(label, label + ' power list has invalid size')
+        return { powers: null, complete: false }
+      }
+      const items = list.items
+      const powers: RawCombatPower[] = []
+      for (let index = 0; index < count; index++) {
+        try {
+          const power = items.at(index)
+          if (!power) {
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' of ' + count + ' was null')
+            return { powers, complete: false }
+          }
+          let id: string
+          let amount: number
+          try { id = power.Id.Entry } catch (error) {
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' Id.Entry: ' + readErrorMessage(error))
+            return { powers, complete: false }
+          }
+          try { amount = power.Amount } catch (error) {
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' Amount: ' + readErrorMessage(error))
+            return { powers, complete: false }
+          }
+          if (!id || !Number.isFinite(amount)) {
+            reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ' had invalid identity or amount')
+            return { powers, complete: false }
+          }
+          powers.push({
+            id,
+            amount,
+            // Lifecycle remains optional; the wrapper reads the PowerModel backing field.
+            skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
+          })
+        } catch (error) {
+          reportCombatPowerDiagnostic(label, label + ' power list incomplete: slot ' + index + ': ' + readErrorMessage(error))
+          return { powers, complete: false }
+        }
+      }
+      if (list.version !== versionBefore) {
+        reportCombatPowerDiagnostic(label, label + ' power list changed while being read')
+        return { powers: null, complete: false }
+      }
+      reportCombatPowerDiagnostic(label, null)
+      return { powers, complete: true }
+    } catch (error) {
+      reportCombatPowerDiagnostic(label, label + ' power list access failed: ' + readErrorMessage(error))
+      return { powers: null, complete: false }
+    }
+  }
+
+  const enemies: RawEnemiesState['enemies'] = []
+  let enemiesComplete = true
+  const enemyNodes = room.getEnemyNCreatures()
+  // The pinned game model stores the ordered enemy list in CombatState._enemies.
+  // This is the same list SpireNet's CombatHandler enumerates. The public
+  // "Enemies" property does not exist on this game build.
+  const orderedEnemies = room._visuals.CombatState._enemies
+  const enemyListVersion = orderedEnemies.version
+  const rawEnemyCount = orderedEnemies.number('_size')
+  const enemyCount = rawEnemyCount !== null && Number.isInteger(rawEnemyCount) && rawEnemyCount >= 0
+    ? rawEnemyCount
+    : 0
+  if (rawEnemyCount === null || !Number.isInteger(rawEnemyCount) || rawEnemyCount < 0) {
+    enemiesComplete = false
+  }
+  let enemyItems: { at: (index: number) => any } | null = null
+  try {
+    enemyItems = orderedEnemies.items
+  } catch {
+    enemiesComplete = false
+  }
+  for (let index = 0; enemyItems && index < enemyCount; index++) {
+    const entity = enemyItems.at(index)
+    if (!entity) {
+      enemiesComplete = false
+      continue
+    }
+    const enemy = enemyNodes.find((candidate) => {
+      try {
+        return candidate.Entity.baseAddress === entity.baseAddress
+      } catch {
+        return false
+      }
+    })
+    let instanceAddress: string
+    try { instanceAddress = stableInstanceAddress(entity.baseAddress) } catch {
+      enemiesComplete = false
+      continue
+    }
+    const currentHp = readNumber(() => entity._currentHp)
+    if (currentHp !== null && currentHp <= 0) continue
+    let name = 'Enemy ' + (index + 1)
+    let modelId: string | null = null
+    const identityKey = 'Enemy ' + index + '@' + instanceAddress
+    try {
+      // Creature.ModelId is a computed getter in the game. The native Scry
+      // member reader cannot invoke that getter. For enemies, the actual
+      // model identity is MonsterModel.Id (an AbstractModel auto-property).
+      modelId = entity.Monster!.Id.Entry
+      reportEnemyIdentityDiagnostic(identityKey, null)
+    } catch (error) {
+      reportEnemyIdentityDiagnostic(
+        identityKey,
+        'Enemy ' + index + ' Creature.Monster.Id.Entry is unreadable: ' + readErrorMessage(error)
+      )
+    }
+    try {
+      name = entity.Name || modelId || name
+    } catch {
+      // The stable fallback name is enough to identify this target in the panel.
+    }
+    let intents: RawEnemiesState['enemies'][number]['intents'] = null
+    let intentsComplete = false
+    if (enemy) {
+      try {
+        intents = []
+        intentsComplete = true
+        for (const intent of enemy.getIntents()) {
+          try {
+            const type = intent._intent.className
+            const isAttack = type.endsWith('SingleAttackIntent') || type.endsWith('MultiAttackIntent')
+            intents.push({
+              type,
+              valueLabel: intent.getIntentLabelText(),
+              // Repeats is a public game-model getter. DamageCalc is a delegate
+              // and GetSingleDamage is a hook-aware method, neither of which the
+              // Scry property reader can safely invoke.
+              hitCount: isAttack ? readNumber(() => intent._intent.number('Repeats') as number) : null,
+              damagePerHit: null,
+              damageAlreadyModified: isAttack ? true : null,
+              attackDataComplete: false
+            })
+          } catch {
+            // Retain the successfully read prefix but never call it complete.
+            intentsComplete = false
+            break
+          }
+        }
+      } catch {
+        intents = null
+        intentsComplete = false
+      }
+    }
+    const powers = readPowers(entity, 'Enemy ' + index)
+    enemies.push({
+      id: 'enemy@' + instanceAddress,
+      modelId,
+      nextMoveId: readString(() => entity.Monster!.NextMove.StateId),
+      name,
+      currentHp,
+      maxHp: readNumber(() => entity._maxHp),
+      block: readNumber(() => entity._block),
+      powers: powers.powers,
+      powersComplete: powers.complete,
+      intents,
+      intentsComplete
+    })
+  }
+
+  if (orderedEnemies.version !== enemyListVersion) enemiesComplete = false
+
+  let player: RawEnemiesState['player'] = null
+  try {
+    const localPlayer = findLocalPlayer(context, run)
+    if (localPlayer) {
+      const creature = localPlayer.Creature
+      const combatState = localPlayer.PlayerCombatState
+      const powers = readPowers(creature, 'Player')
+      player = {
+        energy: combatState
+          ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
+          : null,
+        maxEnergy: readNumber(() => localPlayer.MaxEnergy),
+        stars: combatState ? readNumber(() => combatState.Stars) : null,
+        currentHp: readNumber(() => creature._currentHp),
+        maxHp: readNumber(() => creature._maxHp),
+        block: readNumber(() => creature._block),
+        powers: powers.powers,
+        powersComplete: powers.complete
+      }
+    }
+  } catch {
+    // A partial player read is represented as unavailable fields, never fabricated values.
+  }
+
   return {
     enemies,
-    isCombatInProgress: combatManager?.isInProgress() ?? false,
-    currentSide: room._visuals.CombatState.CurrentSide
+    enemiesComplete,
+    player,
+    roundNumber: readNumber(() => room._visuals.CombatState.RoundNumber),
+    isCombatInProgress: combatManager?.isInProgress() ?? null,
+    currentSide: readNumber(() => room._visuals.CombatState.CurrentSide)
   }
 }
 
@@ -588,8 +1691,9 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
               kind: 'choice',
               id: 'SKIP',
               isHovered: safe(() => skip._isHovered, false),
-              cx,
-              cy,
+              // computeGlobalPosition is the button's top-left; panels use centres.
+              cx: cx + w / 2,
+              cy: cy + h / 2,
               w,
               h
             })

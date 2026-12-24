@@ -1,0 +1,194 @@
+import type { SpireNetShadowRequest, SpireNetShadowSummary } from './SpireNetHostClient'
+import type { SpireAdvisorInference } from './SpireAdvisorRuntime'
+import type { Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
+
+type Snapshot = NonNullable<SpireNetShadowSummary['decision_snapshot']>
+export type PolicyLegalAction = Snapshot['actions'][number]
+
+export function rankActions(inference: SpireAdvisorInference, snapshot: Snapshot) {
+  const rows = inference.actions
+  const legal = new Map(snapshot.actions.map(action => [action.index, action]))
+  if (!rows || rows.length !== snapshot.action_count || inference.n_actions !== snapshot.action_count ||
+      legal.size !== rows.length || new Set(rows.map(r => r.row)).size !== rows.length) {
+    throw new Error('Policy rows do not match the engine legal actions.')
+  }
+  return rows.map(row => {
+    const action = legal.get(row.row)
+    if (!action || !Number.isInteger(row.row) || !Number.isFinite(row.prob) || row.prob < 0) {
+      throw new Error('Invalid policy row for this decision.')
+    }
+    return { action, probability: row.prob, banned: row.banned }
+  }).filter(row => !row.banned)
+    .sort((a,b) => b.probability - a.probability || a.action.index - b.action.index)
+}
+
+export function onlyEndTurn(snapshot: Snapshot): PolicyLegalAction | undefined {
+  const action = snapshot.actions[0]
+  return snapshot.action_count === 1 && snapshot.actions.length === 1 && action?.verb === 'EndTurn'
+    ? action : undefined
+}
+
+export function energyOf(snapshot: Snapshot): number {
+  const energy = (snapshot.state.player as { energy?: unknown } | undefined)?.energy
+  if (typeof energy !== 'number' || !Number.isFinite(energy) || energy < 0) throw new Error('Invalid engine energy.')
+  return energy
+}
+
+/** Scope to one replay and one round. Keep compact decisions, never OBS buffers.
+ * A row number alone is not an identity: two targets can share a card name. */
+export class TurnMemory {
+  private scope = ''
+  private entries = new Map<string, {
+    inference?: SpireAdvisorInference
+    snapshot: Snapshot
+    edges: Map<string, string>
+  }>()
+  private visible = new Map<string, number>()
+
+  begin(scope: string): void {
+    if (this.scope !== scope || this.entries.size > 64) {
+      this.entries.clear()
+      this.visible.clear()
+      this.scope = scope
+    }
+  }
+
+  key(summary: SpireNetShadowSummary): string {
+    if (!summary.live_state_match || !summary.decision_snapshot?.state_signature || !summary.decision_hash ||
+        !summary.policy_history?.every(item => item.obs_hash)) return ''
+    return JSON.stringify([summary.decision_snapshot.state_signature, summary.decision_hash,
+      summary.policy_history.map(item => [item.obs_hash, item.step_id, item.action])])
+  }
+
+  get(key: string) { return this.entries.get(key) }
+
+  remember(key: string, snapshot: Snapshot, inference?: SpireAdvisorInference): void {
+    if (key && !this.entries.has(key)) this.entries.set(key, { snapshot, inference, edges: new Map() })
+  }
+
+  origin(key: string): number | undefined {
+    const line = this.visible.get(key)
+    this.visible.clear()
+    return line
+  }
+
+  follow(parent: string, action: PolicyLegalAction): string {
+    return this.get(parent)?.edges.get(JSON.stringify([action.index, action.fingerprint])) ?? ''
+  }
+
+  link(parent: string, action: PolicyLegalAction, child: string, line: number): void {
+    if (!parent || !child) return
+    this.get(parent)?.edges.set(JSON.stringify([action.index, action.fingerprint]), child)
+    this.visible.set(child, line)
+  }
+}
+
+export function distinctOpenings(inference: SpireAdvisorInference, snapshot: Snapshot) {
+  const seen = new Set<string>()
+  return rankActions(inference, snapshot).filter(({action}) => {
+    const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
+      action.source_id, action.potion_id, action.target_id, action.selection_kind])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, 3)
+}
+
+// Each branch starts from the same verified replay. The model sees the complete
+// observation/action history, including the hypothetical choices made so far.
+export async function planTurn(
+  request: SpireNetShadowRequest, root: SpireNetShadowSummary, first: PolicyLegalAction,
+  toStep: (action: PolicyLegalAction, energy: number) => Sts2CombatAdvisorStep,
+  run: (request: SpireNetShadowRequest) => Promise<SpireNetShadowSummary>,
+  infer: (result: SpireNetShadowSummary) => Promise<SpireAdvisorInference>,
+  current: () => boolean,
+  publish: (steps: Sts2CombatAdvisorStep[], note: string, complete: boolean) => void,
+  memory = new TurnMemory(), line = 0, cachedOnly = false
+): Promise<void> {
+  const start = root.decision_snapshot!
+  const steps = [toStep(first, energyOf(start))]
+  const seen = new Set([start.state_signature])
+  const indices: number[] = [], fingerprints: string[] = []
+  let action = first
+  let parent = memory.key(root)
+  const report = (note: string, complete = false): void => {
+    if (current()) publish(steps.slice(), note, complete)
+  }
+  try {
+    while (current()) {
+      if (action.verb === 'EndTurn') return report('End turn', true)
+      if (root.branch_depth !== 0) return report('Run SpireNet repair to enable full turns.')
+      if (line > 0 && steps.length >= 3) return report('Preview limit · 3 steps')
+      if (steps.length >= 24) return report('Preview limit reached')
+      indices.push(action.index)
+      fingerprints.push(action.fingerprint)
+      let child = memory.follow(parent, action)
+      const cached = memory.get(child)
+      let snapshot: Snapshot
+      let prediction: SpireAdvisorInference | undefined
+      if (cached) {
+        snapshot = cached.snapshot
+        prediction = cached.inference
+      } else {
+        if (cachedOnly) return report('Cached preview · continuation not evaluated')
+        report('Planning…')
+        const next = await run({ ...request, branch_actions: indices.slice(),
+          branch_action_fingerprints: fingerprints.slice(), max_steps: indices.length + 1 })
+        if (!current()) return
+        if (!next.live_state_match || next.branch_depth !== indices.length) {
+          throw new Error(next.detail || 'Unverified turn prefix')
+        }
+        if (next.status === 'turn_finished' || next.status === 'run_won' || next.status === 'won') {
+          return report('Turn or combat ends', true)
+        }
+        if (!next.ok || next.status !== 'decision' || !next.decision_snapshot || !next.trailing_obs ||
+            next.policy_history?.length !== root.policy_history!.length + indices.length ||
+            !indices.every((index, i) => next.policy_history![root.policy_history!.length + i]?.action === index)) {
+          throw new Error(next.detail || 'Incomplete branch observation')
+        }
+        snapshot = next.decision_snapshot
+        if (snapshot.state.round_number !== start.state.round_number ||
+            snapshot.state.current_side !== start.state.current_side) return report('Turn ends', true)
+        child = memory.key(next)
+        if (!onlyEndTurn(snapshot)) {
+          prediction = memory.get(child)?.inference ?? await infer(next)
+          if (!current()) return
+        }
+      }
+      const forced = onlyEndTurn(snapshot)
+      if (forced) {
+        memory.remember(child, snapshot)
+        memory.link(parent, action, child, line)
+        const energy = energyOf(snapshot)
+        steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy }
+        steps.push(toStep(forced, energy))
+        return report('End turn', true)
+      }
+      if (!prediction) throw new Error('Missing policy for nonterminal decision')
+      if (seen.has(snapshot.state_signature)) return report('Repeated state · partial plan')
+      seen.add(snapshot.state_signature)
+      const energy = energyOf(snapshot)
+      steps[steps.length - 1] = { ...steps[steps.length - 1]!, energyAfter: energy }
+      const best = rankActions(prediction, snapshot)[0]
+      if (!best) return report('No further policy choice')
+      memory.remember(child, snapshot, prediction)
+      memory.link(parent, action, child, line)
+      parent = child
+      action = best.action
+      steps.push(toStep(action, energy))
+    }
+  } catch (error) {
+    if (current()) {
+      console.warn('[SpireNet] Turn preview stopped', String(error))
+      report('Partial plan · continuation unavailable')
+    }
+  }
+}
+
+/** Preserve the stop reason for each row; complete describes the plan only. */
+export function withTurnPreview(
+  recommendation: NonNullable<Sts2HeadlessAdvisorState['recommendation']>,
+  sequence: Sts2CombatAdvisorStep[], note: string, complete: boolean
+): NonNullable<Sts2HeadlessAdvisorState['recommendation']> {
+  return { ...recommendation, sequence, preview: { note, complete } }
+}

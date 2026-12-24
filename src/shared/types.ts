@@ -1,3 +1,4 @@
+import type { RecommendationEvidence } from './recommendationScore'
 /**
  * Types shared across the main process, preload bridge, and renderer.
  * One source of truth for the IPC contract and the StS2 domain model.
@@ -61,16 +62,22 @@ export interface TrackerState {
 
 /** A single card instance in a pile. */
 export interface Sts2Card {
+  /** Stable live model identity string; never a Scry/Godot object reference. */
+  instanceId?: string
   id: string
   upgradeLevel: number
   enchantment: string | null
+  /** A non-null affliction can change card behavior; such cards are not simulated. */
+  affliction?: string | null
   isPermanent: boolean
   hasBeenCycled: boolean
-  /** Current energy cost; null = "use default". */
+  /** Local-only cost after card-local modifiers; excludes global combat hooks. */
   cost: number | null
+  /** True only when the producer has verified global cost hooks are included. */
+  costIsHookComplete?: boolean
   /** Printed/base cost; null = variable. */
   defaultCost: number | null
-  costsX: boolean
+  costsX: boolean | null
   /** Populated by the DeckTracker grouping pass (not from scry). */
   count?: number
   total?: number
@@ -103,31 +110,172 @@ export interface Sts2CardInfo {
 
 export type Sts2CardData = Record<string, Sts2CardInfo>
 
-/** The three combat piles. */
+/**
+ * Count and composition availability are independent. Composition is marked
+ * available only when every entry in that pile was materialized. Internal-state
+ * planning may use ordered draw and play pile identities when the read is complete.
+ */
+export interface Sts2PileAvailability {
+  counts: {
+    draw: boolean
+    play?: boolean
+    hand: boolean
+    discard: boolean
+    exhaust: boolean
+  }
+  compositions: {
+    draw?: boolean
+    play?: boolean
+    hand: boolean
+    discard: boolean
+    exhaust: boolean
+  }
+  relics: boolean
+}
+
+/**
+ * Combat pile snapshot. Pile arrays preserve the game's ordered CardPile
+ * contents. Composition availability independently certifies every slot.
+ */
+export interface Sts2RelicInstance {
+  id: string
+  status: number | null
+  stackCount: number | null
+  isWax: boolean | null
+  isMelted: boolean | null
+}
+
+export interface Sts2PotionSlot {
+  /** null is a known-empty slot only when readable is true. */
+  id: string | null
+  readable: boolean
+}
+
 export interface Sts2PileState {
   draw: Sts2Card[]
   hand: Sts2Card[]
   discard: Sts2Card[]
+  /** Current-turn play pile, when the combat model list was readable. */
+  play?: Sts2Card[]
+  /** Present when the exhaust pile was read. */
+  exhaust?: Sts2Card[]
+  /** Native list sizes, independent of successful card materialisation. */
+  drawCount?: number | null
+  playCount?: number | null
+  handCount?: number | null
+  discardCount?: number | null
+  exhaustCount?: number | null
+  /** Owned local-player relic IDs, or null when their list could not be read. */
+  relics?: string[] | null
+  relicInstances?: Sts2RelicInstance[] | null
+  relicInstancesComplete?: boolean
+  potionSlots?: Sts2PotionSlot[] | null
+  potionSlotsComplete?: boolean
+  /** Explicitly distinguishes an empty readable list from an unavailable list. */
+  availability?: Sts2PileAvailability
 }
 
 /** One enemy intent (attack/defend/buff/etc). */
 export interface Sts2Intent {
-  /** Fully-qualified node type, e.g. "…SingleAttackIntent". */
+  /** Fully-qualified runtime intent model class. */
   type: string
-  /** Raw label from the game, e.g. "12" or "6x3". */
+  /** Rendered game label retained for diagnostics only, never parsed as mechanics. */
   valueLabel: string
+  /** Runtime Repeats getter for attack intents. Null when not safely readable. */
+  hitCount?: number | null
+  /** Not currently readable without invoking the game's hook-aware method. */
+  damagePerHit?: number | null
+  /** GetSingleDamage applies Hook.ModifyDamage before returning its value. */
+  damageAlreadyModified?: boolean | null
+  /** False until every required structured attack field is read and validated. */
+  attackDataComplete?: boolean
+}
+
+/** A power observed on a player or enemy. Mechanical effects are resolved only by verified rules. */
+export interface Sts2CombatPower {
+  id: string
+  amount: number
+  /** Public PowerModel lifecycle flag; null when the read is unavailable. */
+  skipNextDurationTick?: boolean | null
+}
+
+/** Verified mechanical interpretation of a power or a card-applied status. */
+export interface Sts2CombatModifier extends Sts2CombatPower {
+  damageDealtMultiplier?: number
+  damageReceivedMultiplier?: number
+  flatDamageReduction?: number
+  retaliationDamagePerHit?: number
+  damageDealtBonusPerStack?: number
+  /** Extra damage per stack when playing a Shiv-tagged card. */
+  shivDamageBonusPerStack?: number
+  /** Block gained per stack, e.g. Dexterity. */
+  blockBonusPerStack?: number
+  /** Damage per stack applied by poison at the next enemy turn boundary. */
+  poisonDamagePerStack?: number
+  /** Block gained each time the player plays a card, e.g. Afterimage. */
+  blockPerCardPlayed?: number
+  /** Block gained after each Attack card is played, e.g. Rage. */
+  blockPerAttackCard?: number
+  /** Prevents playing effects from drawing additional cards this turn, e.g. Battle Trance. */
+  preventsDraw?: boolean
+  /** Maximum HP loss from a single incoming hit, e.g. Intangible. */
+  damageCapPerHit?: number
+  /** Block gained for each card exhausted, e.g. Feel No Pain. */
+  blockPerExhaustedCard?: number
+  /** Strength gained for each card generated for combat, e.g. Arsenal. */
+  strengthPerGeneratedCard?: number
+  /** Number of incoming HP-damage instances fully prevented per stack, e.g. Buffer. */
+  preventDamageHitCount?: number
+  drawPerExhaustedCard?: number
+  skillsCostZero?: boolean
+  skillsExhaust?: boolean
+  preservesBlock?: boolean
+}
+
+/** Combat resources read from the player's live combat state. */
+export interface Sts2CombatPlayerState {
+  energy: number | null
+  maxEnergy?: number | null
+  stars?: number | null
+  currentHp: number | null
+  maxHp: number | null
+  block: number | null
+  /** null means the powers list could not be read, not that it was empty. */
+  powers: Sts2CombatPower[] | null
+  /** False when one or more list entries could not be materialized. */
+  powersComplete?: boolean
 }
 
 export interface Sts2Enemy {
+  id?: string | null
+  /** Stable game model ID, e.g. the enemy model entry. */
+  modelId?: string | null
+  /** Current MonsterModel.NextMove.StateId, not the action implementation. */
+  nextMoveId?: string | null
   name?: string
-  intents: Sts2Intent[]
+  currentHp?: number | null
+  maxHp?: number | null
+  block?: number | null
+  /** null means the powers list could not be read, not that it was empty. */
+  powers?: Sts2CombatPower[] | null
+  /** False when one or more list entries could not be materialized. */
+  powersComplete?: boolean
+  /** null means the intent list could not be read; [] can be a known-empty list. */
+  intents?: Sts2Intent[] | null
+  /** False means the returned prefix may be incomplete. */
+  intentsComplete?: boolean
 }
 
 export interface Sts2EnemiesState {
   enemies: Sts2Enemy[]
-  isCombatInProgress: boolean
-  /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide). */
-  currentSide: number
+  /** False when one or more CombatState._enemies entries failed to materialize. */
+  enemiesComplete?: boolean
+  /** null means the local player's combat state could not be read. */
+  player?: Sts2CombatPlayerState | null
+  isCombatInProgress: boolean | null
+  /** 1 = Player turn, 2 = Enemy turn (mirrors CombatSide); null when unreadable. */
+  currentSide: number | null
+  roundNumber?: number | null
 }
 
 export interface Sts2Room {
@@ -181,10 +329,10 @@ export interface Sts2ChoiceBadgeStats {
   smithPicks?: number | null
 }
 
-/** Relative Skip-vs-take comparison for the current card reward. */
+/** Offer context only; no independent Skip-vs-take evaluation. */
 export interface Sts2SkipRecommendation {
-  /** 100 minus the strongest offered card's deck-adjusted score. Not a probability. */
-  skipScore: number
+  /** Unavailable until unchanged-deck and card-addition utility can be compared. */
+  skipScore: null
   /** Historical win rate of the nearest winning archetype for the current deck. */
   runWinRate: number | null
   /** Current deck similarity to its nearest winning archetype, in percent. */
@@ -192,9 +340,13 @@ export interface Sts2SkipRecommendation {
   bestCardId: string
   bestCardName: string
   bestCardScore: number
+  scoreEvidence?: RecommendationEvidence
   /** Aggregate community skip frequency, independent of the current deck. */
   communitySkipRate: number | null
-  decision: 'SKIP' | 'TAKE'
+  communitySkipOffers?: number | null
+  ratedOffers?: number
+  totalOffers?: number
+  decision: 'UNAVAILABLE'
 }
 
 /** A single "hover tip" style stat panel positioned at a screen fraction. */
@@ -228,8 +380,9 @@ export interface Sts2StatPanel {
   // ── Spire Codex enrichment (all optional; absent on stub/no-data paths) ──
   /** metrics tier (A/B/C/…) for the item, from the primed snapshot. */
   tier?: string | null
-  /** Codex score 0–100 (baseline-corrected, sample-aware). */
+  /** Display score 0–100; additive cards use scoreEvidence, other surfaces retain their baseline. */
   score?: number | null
+  scoreEvidence?: RecommendationEvidence
   /** Take/skip verdict — only set once scoring is deck-conditioned (phase 2). */
   verdict?: 'TAKE' | 'SITUATIONAL' | 'SKIP' | 'NO_DATA'
   /** Sample-size confidence for the win-rate figure. */
@@ -267,10 +420,11 @@ export interface Sts2WatchlistItem {
   name: string
   /** Final 0–100 score: pairwise-adjusted card quality blended with archetype coach fit when available. */
   score: number
-  /** Unadjusted Bayesian Codex Score, falling back to nearby winning-deck support when unavailable. */
-  baseScore: number
-  /** Product of the offer-conditioned pairwise lifts; 1.0 is neutral. */
-  synergyLift: number
+  /** Unadjusted community Codex Score; null when unavailable. Support is not a rating. */
+  baseScore: number | null
+  scoreEvidence?: RecommendationEvidence
+  /** Product of measured pairwise lifts; 1.0 is neutral, null is unavailable. */
+  synergyLift: number | null
   /** Share of nearby winning decks carrying this card, when available. */
   winnerSupport: number | null
   /** Pick-coach score for movement toward the nearest winning archetype, when available. */
@@ -352,6 +506,7 @@ export interface Sts2Settings {
    */
   enableFreeTrackerLayout: boolean
   enableAttackSummary: boolean
+  enableCombatAdvisor: boolean
   enableCardRewardStats: boolean
   enableShopStats: boolean
   enableAncientChoiceStats: boolean
@@ -364,10 +519,200 @@ export const DEFAULT_SETTINGS: Sts2Settings = {
   enableDeckTracker: true,
   enableFreeTrackerLayout: false,
   enableAttackSummary: true,
+  enableCombatAdvisor: false,
   enableCardRewardStats: true,
   enableShopStats: true,
   enableAncientChoiceStats: true,
   enableDebugStats: true
+}
+
+/** One ordered action/choice from the game's own CombatReplayWriter. */
+export interface Sts2CombatReplayEvent {
+  index: number
+  kind: 'game-action' | 'hook-action' | 'resume-action' | 'player-choice' | 'unknown'
+  actionType: string | null
+  playerId: string | null
+  modelId: string | null
+  cardIndex: number | null
+  targetId: number | null
+  targetPlayerId: string | null
+  potionIndex: number | null
+  enqueuedInCombat: boolean | null
+  potionSlotIndex: number | null
+  wasEnqueuedInCombat: boolean | null
+  combatRound: number | null
+  hookId: number | null
+  gameActionType: number | null
+  actionId: number | null
+  choiceId: number | null
+  choiceType: number | null
+  choicePlayerId: string | null
+  choiceIndexes: number[] | null
+  choiceCombatCardIndexes: number[] | null
+  choiceDeckCardIndexes: number[] | null
+  choiceCanonicalCardIds: string[] | null
+  complete: boolean
+}
+
+/**
+ * Accumulated live replay stream. \`complete\` is true only when the ordered
+ * event history has been read through \`eventCount\`; an incomplete or
+ * unavailable stream must never be treated as a reconstructed decision state.
+ */
+export interface Sts2CombatReplayState {
+  status: 'recording' | 'inactive' | 'unavailable' | 'incomplete' | 'overflow'
+  replayToken: string | null
+  version: string | null
+  gitCommit: string | null
+  modelIdHash: number | null
+  checkpointPresent: boolean
+  headerComplete: boolean
+  checkpointStartTime: number | null
+  checkpointActIndex: number | null
+  checkpointPlayerCount: number | null
+  checkpointHasPreFinishedRoom: boolean | null
+  runStartTime: number | null
+  choiceIds: number[] | null
+  nextActionId: number | null
+  nextChecksumId: number | null
+  nextHookId: number | null
+  rewardIds: number[] | null
+  eventCount: number
+  events: Sts2CombatReplayEvent[]
+  eventsComplete: boolean
+  complete: boolean
+  checksumCount: number
+  diag: string | null
+}
+
+export interface SpireNetModelFileState {
+  character: string
+  filename: string
+  sizeBytes: number
+  downloadedBytes: number
+  status: 'missing' | 'downloading' | 'ready' | 'error'
+  error: string | null
+}
+
+export interface SpireNetModelLibraryState {
+  release: string
+  directory: string
+  status: 'checking' | 'missing' | 'partial' | 'downloading' | 'ready' | 'error'
+  files: SpireNetModelFileState[]
+  totalBytes: number
+  installedBytes: number
+  downloadedBytes: number
+  progressPercent: number
+  updatedAt: number
+  error: string | null
+}
+
+/** Runtime, installation and setup health for the isolated SpireNet host. */
+export interface SpireNetRuntimeState {
+  status: 'checking' | 'unsupported' | 'not-installed' | 'installing' | 'ready' | 'error'
+  detail: string
+  progress: string | null
+  /** Last completed setup milestone, 0-100. Long-running stages hold this value. */
+  progressPercent?: number
+  gameDir: string | null
+  gameVersion: string | null
+  gameCommit: string | null
+  hostGameVersion: string | null
+  hostGameCommit: string | null
+  hostAvailable: boolean
+  hostRunningWorkers: number
+  hostWorkerCount: number
+  /** Persistent, checksum-verified local Standard-mode model checkpoints. */
+  modelLibrary?: SpireNetModelLibraryState
+  updatedAt: number
+  error: string | null
+}
+
+export type Sts2CombatAdvisorStepKind =
+  | 'play-card' | 'use-potion' | 'discard-potion' | 'discard-card' | 'remove-card'
+  | 'upgrade-card' | 'transform-card' | 'enchant-card' | 'select-card'
+  | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
+
+/** One actual SpireNet legal action, including its target or card-selection context. */
+export interface Sts2CombatAdvisorStep {
+  kind: Sts2CombatAdvisorStepKind
+  label: string
+  verb: string
+  decisionKind: string
+  selectionKind: string | null
+  selectionPrompt: string | null
+  selectionPile: string | null
+  sourceKind: string
+  sourceIndex: number
+  sourceId: string | null
+  cardId: string | null
+  cardUpgrade: number | null
+  potionId: string | null
+  targetId: number | null
+  targetModelId: string | null
+  targetName: string | null
+  targetSide: 'ally' | 'enemy' | null
+  targetIsSelf: boolean
+  targetType: string | null
+  /** Engine-reported available energy immediately before this action. */
+  energyBefore?: number | null
+  /** Engine-reported available energy at the next decision after this action. */
+  energyAfter?: number | null
+}
+
+export interface Sts2HeadlessAdvisorState {
+  status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
+  detail: string | null
+  replayEvents: number
+  comparedFields: number
+  liveStateMatch: boolean | null
+  gameVersion: string | null
+  gameCommit: string | null
+  updatedAt: number
+  /** RNG was replayed from the saved checkpoint but is not independently observable through the Scry contract. */
+  rngValidation: 'replayed-not-directly-compared' | null
+  turnNote?: string
+  advancedFrom?: number
+  recommendation: {
+    label: string
+    verb: string
+    cardId: string | null
+    targetId: number | null
+    score: number
+    probability?: number
+    /** Preview coverage, not a simulated outcome or calibrated action value. */
+    preview?: { note: string; complete: boolean }
+    sequence: Sts2CombatAdvisorStep[]
+  } | null
+  alternatives: Array<{
+    label: string
+    verb: string
+    cardId: string | null
+    targetId: number | null
+    score: number
+    probability?: number
+    /** Preview coverage, not a simulated outcome or calibrated action value. */
+    preview?: { note: string; complete: boolean }
+    sequence: Sts2CombatAdvisorStep[]
+  }>
+  searchNodes: number
+  /** Legal first actions with a successfully evaluated successor. */
+  rootActionsEvaluated: number
+  /** Total legal first actions offered by SpireNet at this decision. */
+  rootActionsTotal: number
+  searchDepth: number
+  searchBudgetMs: number
+  searchElapsedMs: number
+  searchComplete: boolean
+  confidence: 'policy' | 'approximate' | 'uncertain' | null
+  /** Values returned directly by the selected pretrained SpireNet checkpoint. */
+  policyWinProbability?: number | null
+  policyValue?: number | null
+  policyEntropy?: number | null
+  policyModel?: string | null
+  policyModelFile?: string | null
+  policyCharacter?: string | null
+  policyInferenceMs?: number | null
 }
 
 /** The keyed data contract. `useIpc(key)` returns the matching value type. */
@@ -376,6 +721,8 @@ export interface Sts2StateMap {
   'sts2.cardData': Sts2CardData
   'sts2.pileState': Sts2PileState
   'sts2.enemiesState': Sts2EnemiesState
+  'sts2.combatReplay': Sts2CombatReplayState
+  'sts2.headlessAdvisor': Sts2HeadlessAdvisorState
   'sts2.layoutState': Sts2LayoutState
   'sts2.settings': Sts2Settings
   /**
@@ -440,6 +787,17 @@ export interface DiagnosticsState {
   scenario: StubScenario
   /** Spire Codex advisor snapshot status (null until first prime attempt). */
   codex?: CodexStatus | null
+  /** Readiness of the live game-authored combat replay and matching save checkpoint. */
+  combatReplay?: {
+    status: Sts2CombatReplayState['status']
+    headerComplete: boolean
+    eventsComplete: boolean
+    complete: boolean
+    eventCount: number
+    decodedEvents: number
+    checkpointStatus: string | null
+    checkpointDiag: string | null
+  } | null
 }
 
 /** Status of the primed Spire Codex snapshot, surfaced on the dashboard. */
@@ -474,6 +832,16 @@ export const IPC = {
   SetScenario: 'spectra:set-scenario',
   /** renderer -> main: patch overlay settings */
   SetSettings: 'spectra:set-settings',
+  /** main -> renderer: SpireNet installation and worker health updates. */
+  SpireNetStatus: 'spectra:spirenet-status',
+  /** renderer -> main: read the current SpireNet runtime snapshot. */
+  SpireNetStatusRequest: 'spectra:spirenet-status-get',
+  /** renderer -> main: install or repair the game-specific SpireNet host. */
+  SpireNetInstall: 'spectra:spirenet-install',
+  /** renderer -> main: ask the user to select the Slay the Spire 2 install directory. */
+  SpireNetChooseGameDir: 'spectra:spirenet-choose-game-dir',
+  /** renderer -> main: download and verify any missing Standard-mode policy checkpoints. */
+  SpireNetDownloadModels: 'spectra:spirenet-download-models',
   /** main -> renderer: captured log line(s) for the Logs tab (array; 1 live, N on replay) */
   Log: 'spectra:log',
   /** renderer -> main: perform a window control action on the dashboard window */
@@ -591,6 +959,11 @@ export interface SpectraApi {
   /** Report a renderer error or diagnostic event to the main-process telemetry. */
   report(event: RendererTelemetryEvent): void
 
+  onSpireNetStatus(cb: (state: SpireNetRuntimeState) => void): () => void
+  spireNetStatus(): Promise<SpireNetRuntimeState>
+  spireNetInstall(): Promise<SpireNetRuntimeState>
+  spireNetChooseGameDirectory(): Promise<SpireNetRuntimeState>
+  spireNetDownloadModels(): Promise<SpireNetRuntimeState>
   onUpdate(cb: (state: UpdateState) => void): () => void
   updateAction(command: UpdateCommand): void
   onData(cb: (snapshot: KeyedSnapshot) => void): () => void

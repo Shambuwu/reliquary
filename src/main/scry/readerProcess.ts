@@ -20,6 +20,9 @@ import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
 import {
   readEnemiesState,
+  readCombatReplay,
+  readCombatReplayFence,
+  resetCombatReplayReadCursor,
   readGameVersion,
   readHoverTips,
   readNGameState,
@@ -157,6 +160,11 @@ function poll(): void {
     }
   }
 
+  // Fence the core live-state reads with the replay writer's identity and event
+  // count. A replay event can be appended while the pile/enemy readers run,
+  // otherwise producing a complete but impossible cross-tick state (for
+  // example, a round-2 hand paired with a round-3 replay).
+  const replayFenceBefore = safe(() => readCombatReplayFence(context), null)
   const snapshot = {
     nGame: read('nGame', () => readNGameState(context)),
     pile: read('pile', () => readPileState(context)),
@@ -174,8 +182,58 @@ function poll(): void {
       card: [],
       partial: true,
       diag: 'readHoverTips threw'
+    }),
+    // The game's own action replay is supplemental combat evidence. A failed
+    // replay read must never degrade the four existing core snapshot readers.
+    combatReplay: safe(() => readCombatReplay(context), {
+      status: 'unavailable' as const,
+      replayToken: null,
+      version: null,
+      gitCommit: null,
+      modelIdHash: null,
+      checkpointPresent: false,
+      headerComplete: false,
+        checkpointStartTime: null,
+        checkpointActIndex: null,
+        checkpointPlayerCount: null,
+        checkpointHasPreFinishedRoom: null,
+        runStartTime: null,
+        choiceIds: null,
+        nextActionId: null,
+        nextChecksumId: null,
+        nextHookId: null,
+        rewardIds: null,
+      eventCount: 0,
+      eventsFrom: 0,
+      events: [],
+      deltaComplete: false,
+      replayReset: false,
+      checksumCount: 0,
+      diag: 'readCombatReplay threw'
     })
   }
+  const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
+  const replay = snapshot.combatReplay
+  const replayFenceStable =
+    replayFenceBefore?.token === replayFenceAfter?.token &&
+    replayFenceBefore?.eventCount === replayFenceAfter?.eventCount &&
+    (replay.status !== 'recording' ||
+      (replay.replayToken === replayFenceAfter?.token && replay.eventCount === replayFenceAfter?.eventCount)) &&
+    (replay.status !== 'inactive' || replayFenceAfter === null)
+  if (!replayFenceStable) {
+    // readCombatReplay may already have advanced its incremental cursor. Reset
+    // it so the next stable poll replays the full prefix instead of losing the
+    // events from this rejected cross-tick read.
+    resetCombatReplayReadCursor()
+    snapshot.combatReplay = {
+      ...replay,
+      events: [],
+      deltaComplete: false,
+      replayReset: false,
+      diag: 'Combat state changed while the raw snapshot was being read; retrying the complete replay prefix on the next poll.'
+    }
+  }
+
   send({ type: 'snapshot', ...snapshot, readFailures })
 
   if (failures === 0) {

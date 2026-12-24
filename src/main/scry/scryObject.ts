@@ -90,8 +90,24 @@ export class ScryObject {
       }
     })()
     throw new ScryError(
-      `reading '${key}' on ${cls}: ${last instanceof Error ? last.message : String(last)}`
+      `reading member '${key}' on ${cls}: ${last instanceof Error ? last.message : String(last)}`
     )
+  }
+
+  /**
+   * Named access for call sites that describe a value as a backing field.
+   *
+   * The Scry native wrapper exposes get(), not getFieldValue(); the native
+   * get() path is also how its .NET backing members (_size, _items, etc.) are
+   * read. Keep this helper as a semantic alias, never as a separate native API.
+   */
+  field(key: string, nullable?: boolean): any {
+    const value = this.read(key)
+    if (value === null || value === undefined) {
+      if (nullable) return null
+      throw new ScryError(`field ${key} is null`)
+    }
+    return value
   }
 
   unsafe(key: string): any {

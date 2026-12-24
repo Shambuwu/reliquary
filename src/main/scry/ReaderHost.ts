@@ -74,10 +74,16 @@ export class ReaderHost {
     this.spawn()
   }
 
-  stop(): void {
+  stop(): Promise<void> {
     this.stopping = true
     if (this.restartTimer) clearTimeout(this.restartTimer)
     this.restartTimer = null
+    const child = this.child
+    if (!child) return Promise.resolve()
+    const exited = new Promise<void>(resolve => {
+      const timeout = setTimeout(resolve, 3000)
+      child.once('exit', () => { clearTimeout(timeout); resolve() })
+    })
     this.send({ type: 'stop' })
     try {
       this.child?.kill()
@@ -85,6 +91,7 @@ export class ReaderHost {
       /* already gone */
     }
     this.child = null
+    return exited
   }
 
   send(msg: HostToReader): void {
@@ -163,6 +170,7 @@ export class ReaderHost {
               enemies: msg.enemies,
               items: msg.items,
               hoverTips: msg.hoverTips ?? null,
+              combatReplay: msg.combatReplay ?? null,
               readFailures: msg.readFailures
             }
             for (const field of RAW_READ_FIELDS) {

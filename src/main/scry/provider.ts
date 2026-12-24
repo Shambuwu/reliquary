@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { applyCardRecommendation } from './recommendationPanel'
 import { get as httpsGet } from 'https'
 import { telemetry } from '../telemetry/Telemetry'
 import { ReaderHost } from './ReaderHost'
 import type { RawSnapshot, ReaderToHost } from './readerProtocol'
-import { CodexClient, type DeckAdvice } from '../codex/CodexClient'
+import { CodexClient, type RunCardAdvice } from '../codex/CodexClient'
 import {
   UNTAPPED_FALLBACK_BUILDS,
   cardsFromCodex,
@@ -18,6 +19,8 @@ import {
   type UntappedPayload
 } from './cardData'
 import { GamePack } from './gamePack'
+import { CombatReplayAccumulator } from './combatReplayAccumulator'
+import { CurrentRunSaveReader, type LiveRunSaveResult } from './currentRunSaveReader'
 // Types only: the reads themselves now happen in the forked reader process.
 import type {
   RawCard,
@@ -32,6 +35,7 @@ import type {
   Sts2Card,
   Sts2CardData,
   Sts2CardInfo,
+  Sts2CombatReplayState,
   Sts2EnemiesState,
   Sts2LayoutState,
   Sts2NGameState,
@@ -92,6 +96,12 @@ export interface RawTapContext {
   gameVersion: string | null
 }
 
+/** Replay prefix and checkpoint paired with one raw reader poll. */
+export interface RawCombatReplayTap {
+  replay: Sts2CombatReplayState
+  save: LiveRunSaveResult | null
+}
+
 /**
  * Lifecycle facts the raw snapshot stream cannot carry, because they arrive
  * *instead* of a snapshot. `processGone` is deliberately not treated as gospel
@@ -116,9 +126,11 @@ export interface ScryProviderCallbacks {
    * tap is what journal-plan §2.2 asked for ("the provider exposes a tap") and
    * it is additive: nothing above it changes shape or cadence.
    */
-  onRaw?(raw: RawSnapshot, ctx: RawTapContext): void
+  onRaw?(raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint: RawCombatReplayTap | null): void
   /** The out-of-band half of the same tap. */
   onRawSignal?(signal: RawTapSignal): void
+  /** A verified run-save checkpoint matched to the game's native MCR. Never contains game writes. */
+  onCombatReplay?(state: Sts2CombatReplayState, checkpoint: LiveRunSaveResult | null): void
   /**
    * Spire Codex's card catalog rows (the compendium's cached `/api/cards`), or
    * null when unavailable. A card-data source in its own right now that
@@ -129,6 +141,13 @@ export interface ScryProviderCallbacks {
 
 export class Sts2ScryProvider {
   private reader: ReaderHost
+  private replayAccumulator = new CombatReplayAccumulator()
+  private replayStatePublished = false
+  private currentRunSaveReader: CurrentRunSaveReader | null = null
+  private currentRunSave: LiveRunSaveResult | null = null
+  private currentRunSaveToken: string | null = null
+  private currentRunSaveReadInFlightToken: string | null = null
+  private currentRunSaveNextAttemptAt = 0
   private readerPid: number | null = null
   private connectError: string | null = null
   private moduleLoaded = false
@@ -149,7 +168,7 @@ export class Sts2ScryProvider {
 
   // Transition-only audit logging (fires on change, not every poll).
   private lastRoomType: string | null = null
-  private lastCombatInProgress = false
+  private lastCombatInProgress: boolean | null = false
   private lastObscured = false
   private lastLoggedDeckHash = ''
 
@@ -187,6 +206,7 @@ export class Sts2ScryProvider {
   // Last-combat deck snapshot: union of draw+hand+discard ids from the most
   // recent non-empty pile read. Used to deck-condition draft-advice without a
   // full-deck memory reader (piles are the only owned-card surface we read).
+  private runScoreEpoch = 0
   private deckSnapshot: string[] = []
   private deckSnapshotComplete = false
   /** Complete owned-deck snapshot of cards that have not been upgraded yet. */
@@ -219,10 +239,10 @@ export class Sts2ScryProvider {
   private skipRecommendationRequestedFor = ''
   private skipRecommendationResultFor = ''
   private skipRecommendationInFlight = ''
-  private skipRecommendationPairAdviceFor = ''
+  private skipRecommendationEvidenceFor = ''
   private skipRecommendationRetryAt = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
-  private adviceCache = new Map<string, Record<string, DeckAdvice>>()
+  private adviceCache = new Map<string, Record<string, RunCardAdvice>>()
   private adviceInFlight = new Set<string>()
   // offerKey -> earliest epoch ms to retry after a failed/no-data advise call.
   private adviceBackoff = new Map<string, number>()
@@ -235,8 +255,9 @@ export class Sts2ScryProvider {
   private lastOfferKey = ''
   private offerKeyStreak = 0
 
-  constructor(private readonly cb: ScryProviderCallbacks) {
+  constructor(private readonly cb: ScryProviderCallbacks, appDataDir: string | null = null) {
     this.reader = new ReaderHost((msg) => this.onReaderMessage(msg))
+    this.currentRunSaveReader = appDataDir ? new CurrentRunSaveReader(appDataDir) : null
   }
 
   start(): void {
@@ -260,14 +281,14 @@ export class Sts2ScryProvider {
     }, 3 * 60_000)
   }
 
-  stop(): void {
+  stop(): Promise<void> {
     this.running = false
     if (this.cardDataRetryTimer) clearTimeout(this.cardDataRetryTimer)
     if (this.cardDataStaleReload) clearTimeout(this.cardDataStaleReload)
     if (this.reprimeTimer) clearInterval(this.reprimeTimer)
     this.cardDataRetryTimer = null
     this.reprimeTimer = null
-    this.reader.stop()
+    return this.reader.stop()
   }
 
   get scryError(): string | null {
@@ -355,6 +376,15 @@ export class Sts2ScryProvider {
 
       case 'snapshot':
         this.errorStreak = 0
+        if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay)
+        // Pair the accumulated replay and matched save with this exact raw
+        // reader message. The separate onCombatReplay callback can also fire
+        // asynchronously when the save-file read completes, so its mutable
+        // latest value is not a safe source for a raw poll's replay checkpoint.
+        const replayState = this.replayAccumulator.current
+        const replayCheckpoint: RawCombatReplayTap | null = replayState.status === 'inactive'
+          ? null
+          : { replay: replayState, save: this.currentRunSave }
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a
@@ -375,9 +405,11 @@ export class Sts2ScryProvider {
                   pile: msg.pile,
                   enemies: msg.enemies,
                   items: msg.items,
+                  combatReplay: msg.combatReplay ?? null,
                   readFailures: msg.readFailures
                 },
-                ctx
+                ctx,
+                replayCheckpoint
               ),
             undefined
           )
@@ -399,7 +431,11 @@ export class Sts2ScryProvider {
           errorStreak: msg.errorStreak,
           transient: msg.transient
         })
-        console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
+        if (msg.transient) {
+          console.info(`[reader] transient memory read miss (${msg.fields.join(', ') || 'unknown fields'}); retrying on the next poll: ${msg.message}`)
+        } else {
+          console.warn(`[reader] partial memory read failed (${msg.fields.join(', ') || 'unknown fields'}): ${msg.message}`)
+        }
         telemetry.issue(
           msg.transient ? 'poll_read_transient' : 'poll_read_failed',
           msg.transient ? 'warn' : 'error',
@@ -414,6 +450,32 @@ export class Sts2ScryProvider {
         break
 
       case 'processGone':
+        this.publishCombatReplay({
+          status: 'inactive',
+          replayToken: null,
+          version: null,
+          gitCommit: null,
+          modelIdHash: null,
+          checkpointPresent: false,
+          headerComplete: false,
+        checkpointStartTime: null,
+        checkpointActIndex: null,
+        checkpointPlayerCount: null,
+        checkpointHasPreFinishedRoom: null,
+        runStartTime: null,
+        choiceIds: null,
+        nextActionId: null,
+        nextChecksumId: null,
+        nextHookId: null,
+        rewardIds: null,
+          eventCount: 0,
+          eventsFrom: 0,
+          events: [],
+          deltaComplete: true,
+          replayReset: true,
+          checksumCount: 0,
+          diag: null
+        })
         this.handleProcessGone()
         break
 
@@ -447,6 +509,116 @@ export class Sts2ScryProvider {
     }
   }
 
+  private publishCombatReplay(delta: import('./readers').RawCombatReplay): void {
+    const update = this.replayAccumulator.apply(delta)
+    if (delta.status === 'inactive') {
+      this.currentRunSave = null
+      this.currentRunSaveToken = null
+      this.currentRunSaveReadInFlightToken = null
+      this.currentRunSaveNextAttemptAt = 0
+    } else if (delta.status === 'recording') {
+      if (this.currentRunSaveToken !== delta.replayToken) {
+        this.currentRunSave = null
+        this.currentRunSaveToken = delta.replayToken
+        this.currentRunSaveReadInFlightToken = null
+        this.currentRunSaveNextAttemptAt = 0
+      }
+      this.readCurrentRunSave(delta)
+    }
+    if (update.changed || !this.replayStatePublished) {
+      this.replayStatePublished = true
+      this.cb.emit({ key: 'sts2.combatReplay', value: update.state })
+    }
+    this.cb.onCombatReplay?.(update.state, this.currentRunSave)
+  }
+
+  private readCurrentRunSave(delta: import('./readers').RawCombatReplay): void {
+    const reader = this.currentRunSaveReader
+    const token = delta.replayToken
+    if (!reader || !token || !delta.headerComplete) return
+    if (this.currentRunSaveReadInFlightToken === token) return
+    if (this.currentRunSave?.status === 'matched' || this.currentRunSave?.status === 'mismatch') return
+    if (Date.now() < this.currentRunSaveNextAttemptAt) return
+    if (
+      !delta.checkpointPresent ||
+      delta.checkpointStartTime === null ||
+      delta.runStartTime === null ||
+      delta.checkpointStartTime !== delta.runStartTime
+    ) {
+      this.currentRunSave = {
+        status: 'invalid-start-time',
+        startTime: delta.checkpointStartTime ?? 0,
+        actIndex: null,
+        playerCount: null,
+        hasPreFinishedRoom: null,
+        saveJson: null,
+        sizeBytes: null,
+        mtimeMs: null,
+        diag: 'The live run timestamp does not match the replay checkpoint timestamp.'
+      }
+      return
+    }
+
+    const checkpointStartTime = delta.checkpointStartTime
+    this.currentRunSaveReadInFlightToken = token
+    this.currentRunSaveNextAttemptAt = Date.now() + 2_000
+
+    void reader.read(checkpointStartTime).then((result) => {
+      if (!this.running || this.currentRunSaveToken !== token) return
+
+      let verified = result
+      if (result.status === 'matched') {
+        const mismatches: string[] = []
+        if (result.actIndex === null || result.actIndex !== delta.checkpointActIndex) {
+          mismatches.push('act index')
+        }
+        if (result.playerCount === null || result.playerCount !== delta.checkpointPlayerCount) {
+          mismatches.push('player count')
+        }
+        if (
+          result.hasPreFinishedRoom === null ||
+          result.hasPreFinishedRoom !== delta.checkpointHasPreFinishedRoom
+        ) {
+          mismatches.push('pre-finished room')
+        }
+        if (mismatches.length) {
+          verified = {
+            ...result,
+            status: 'mismatch',
+            saveJson: null,
+            diag: 'current_run.save does not match the in-memory MCR checkpoint: ' +
+              mismatches.join(', ')
+          }
+        }
+      }
+
+      this.currentRunSave = verified
+      if (verified.status === 'matched' || verified.status === 'mismatch') {
+        this.currentRunSaveNextAttemptAt = Number.POSITIVE_INFINITY
+      }
+      this.cb.onCombatReplay?.(this.replayAccumulator.current, verified)
+    }).catch((error) => {
+      if (this.currentRunSaveToken === token) {
+        this.currentRunSave = {
+          status: 'unreadable',
+          startTime: checkpointStartTime,
+          actIndex: null,
+          playerCount: null,
+          hasPreFinishedRoom: null,
+          saveJson: null,
+          sizeBytes: null,
+          mtimeMs: null,
+          diag: error instanceof Error ? error.message : String(error)
+        }
+        this.currentRunSaveNextAttemptAt = Date.now() + 2_000
+      }
+    }).finally(() => {
+      if (this.currentRunSaveReadInFlightToken === token) {
+        this.currentRunSaveReadInFlightToken = null
+      }
+    })
+  }
+
   private handleProcessGone(): void {
     telemetry.capture('scry_process_gone', { error_streak: this.errorStreak })
     this.cb.onRawSignal?.({ type: 'processGone', errorStreak: this.errorStreak })
@@ -456,7 +628,7 @@ export class Sts2ScryProvider {
     this.cb.emit({ key: 'sts2.pileState', value: { draw: [], hand: [], discard: [] } })
     this.cb.emit({
       key: 'sts2.enemiesState',
-      value: { enemies: [], isCombatInProgress: false, currentSide: 1 }
+      value: { enemies: [], enemiesComplete: true, isCombatInProgress: false, currentSide: null }
     })
     this.cb.emit({ key: 'sts2.layoutState', value: { source: 'none', panels: [] } })
   }
@@ -563,7 +735,27 @@ export class Sts2ScryProvider {
   private pollPile(raw: RawPileState | null): void {
     const value: Sts2PileState = raw
       ? this.toPileState(raw)
-      : { draw: [], hand: [], discard: [] }
+      : {
+          draw: [],
+          hand: [],
+          discard: [],
+          play: [],
+          exhaust: [],
+          drawCount: null,
+          handCount: null,
+          discardCount: null,
+          exhaustCount: null,
+          relics: null,
+          relicInstances: null,
+          relicInstancesComplete: false,
+          potionSlots: null,
+          potionSlotsComplete: false,
+          availability: {
+            counts: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+            compositions: { draw: false, play: false, hand: false, discard: false, exhaust: false },
+            relics: false
+          }
+        }
     const json = JSON.stringify(value)
     if (json !== this.lastPile) {
       this.lastPile = json
@@ -574,20 +766,35 @@ export class Sts2ScryProvider {
   private pollEnemies(raw: RawEnemiesState | null): void {
     const value: Sts2EnemiesState = raw
       ? {
-          enemies: raw.enemies.map((e) => ({ intents: e.intents })),
+          enemies: raw.enemies.map((enemy) => ({
+            id: enemy.id,
+            modelId: enemy.modelId,
+            nextMoveId: enemy.nextMoveId,
+            name: enemy.name,
+            currentHp: enemy.currentHp,
+            maxHp: enemy.maxHp,
+            block: enemy.block,
+            powers: enemy.powers,
+            powersComplete: enemy.powersComplete,
+            intents: enemy.intents,
+            intentsComplete: enemy.intentsComplete
+          })),
+          player: raw.player,
+          enemiesComplete: raw.enemiesComplete,
           isCombatInProgress: raw.isCombatInProgress,
-          currentSide: raw.currentSide
+          currentSide: raw.currentSide,
+          roundNumber: raw.roundNumber
         }
-      : { enemies: [], isCombatInProgress: false, currentSide: 1 }
+      : { enemies: [], player: null, isCombatInProgress: false, currentSide: 1 }
     if (value.isCombatInProgress !== this.lastCombatInProgress) {
       this.dbg(
-        `combat ${value.isCombatInProgress ? 'START' : 'END'} ` +
+        `combat ${value.isCombatInProgress === true ? 'START' : value.isCombatInProgress === false ? 'END' : 'UNKNOWN'} ` +
           `(enemies=${value.enemies.length}, side=${value.currentSide})`
       )
       // The cycled-address set is per-combat: freed godot addresses get reused for
       // new temporaries next fight, so a stale entry would mis-flag them. Reset it
       // when a combat ends.
-      if (!value.isCombatInProgress) this.cycledCardAddrs.clear()
+      if (value.isCombatInProgress === false) this.cycledCardAddrs.clear()
       this.lastCombatInProgress = value.isCombatInProgress
     }
     const json = JSON.stringify(value)
@@ -604,7 +811,7 @@ export class Sts2ScryProvider {
           source: 'none',
           panels: [],
           watchlist: {
-            items: this.watchlistCache,
+            items: this.watchlistCacheHash === this.watchlistKey() ? this.watchlistCache : [],
             pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
           }
         }
@@ -679,31 +886,28 @@ export class Sts2ScryProvider {
    * unknown ids into plausible names, so we gate every id on the vocabulary).
    */
   private toLayoutState(raw: RawVisibleItems): Sts2LayoutState {
-    // Card offers on add-a-card screens are the only deck-conditioned surface.
+    // Only additive card offers receive run-conditioned scores.
     const offerIds = raw.items
       .filter((i) => i.kind === 'card' && i.id)
       .map((i) => i.id as string)
     const offerKey = this.ensureAdvise(raw.source, offerIds)
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
 
-    // Evaluate Skip on a stable, genuine card reward as soon as the complete
-    // owned-deck snapshot exists. The archetype coach can score independently;
-    // pairwise draft advice upgrades the result when it arrives, but must not
-    // block the entire Skip recommendation when that separate request is slow
-    // or unavailable.
+    // Skip uses exactly the settled evidence shown on the current offers.
+    // Ratings and historical frequency are context, never an inverse Skip utility.
     const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
     const skipKey =
       skipOfferIds.length >= 2 &&
       this.deckSnapshotComplete &&
       !!offerKey &&
       this.offerKeyStreak >= OFFER_STABLE_POLLS
-        ? `${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
+        ? `${this.runScoreEpoch}|${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
         : ''
-    if (skipKey) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
+    if (skipKey && advice) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
     const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
       ? this.skipRecommendationCache
       : null
-    const skipRecommendationPending = !!skipKey && this.skipRecommendationInFlight === skipKey
+    const skipRecommendationPending = !!skipKey && (this.skipRecommendationInFlight === skipKey || (!advice && !this.adviceNoData.has(offerKey)))
     // Deck advice is expected (additive offer, key assigned) but hasn't arrived and
     // isn't known-empty → the renderer shows an animated placeholder meanwhile.
     const advicePending = !!offerKey && !advice && !this.adviceNoData.has(offerKey)
@@ -737,8 +941,6 @@ export class Sts2ScryProvider {
     if (isSmithingSurface) this.requestSmithingMetrics(this.character)
 
     const panels: Sts2StatPanel[] = []
-    const currentWatchlistKey = this.watchlistKey(this.watchlistCandidateIds())
-    const watchlistIsCurrent = this.watchlistCacheHash === currentWatchlistKey
     for (const item of raw.items) {
       if (!item.id) continue
       const remainingGold =
@@ -761,13 +963,11 @@ export class Sts2ScryProvider {
         }
       }
 
-      const recommendation = item.kind === 'card' && watchlistIsCurrent
-        ? this.watchlistCache.find((candidate) => candidate.id === item.id)
-        : undefined
+      const additiveCard = item.kind === 'card' && ['cardReward', 'chooseACard', 'merchant'].includes(raw.source)
+      const evidence = additiveCard ? this.codex.cardRecommendation(item.id, advice?.[item.id]) : null
 
       if (!ctx || !ctx.known) {
-        // Unresolved metric id: keep the no-data detail rows, but use the live
-        // run recommendation when available so the choice still gets its score.
+        // Keep missing metrics explicit; any score uses only current-offer evidence.
         const panel: Sts2StatPanel = {
           id: item.id,
           x: item.cx,
@@ -783,12 +983,11 @@ export class Sts2ScryProvider {
           score: ctx?.score ?? null,
           known: false
         }
-        if (recommendation) applyRecommendationScore(panel, recommendation.score)
+        if (evidence) applyCardRecommendation(panel, evidence, advice?.[item.id]?.pair?.reasons)
         panels.push(panel)
         continue
       }
 
-      const deckAdvice = advice?.[item.id]
       const panel: Sts2StatPanel = {
         id: item.id,
         x: item.cx,
@@ -809,11 +1008,7 @@ export class Sts2ScryProvider {
         // Only card offers get deck-conditioned advice; relics/potions never do.
         deckAdvicePending: advicePending && item.kind === 'card'
       }
-      if (deckAdvice) applyDeckAdvice(panel, deckAdvice)
-      // The Run Intelligence score is the final card score everywhere it is
-      // available. This ensures a watchlist score (synergy ratio or support
-      // percentage) is exactly the same number shown on the in-game badge.
-      if (recommendation) applyRecommendationScore(panel, recommendation.score)
+      if (evidence) applyCardRecommendation(panel, evidence, advice?.[item.id]?.pair?.reasons)
       panels.push(panel)
     }
     return {
@@ -821,7 +1016,7 @@ export class Sts2ScryProvider {
       panels,
       shopGold: raw.source === 'merchant' ? raw.gold ?? null : null,
       watchlist: {
-        items: this.watchlistCache,
+        items: this.watchlistCacheHash === this.watchlistKey() ? this.watchlistCache : [],
         pending: this.watchlistInFlight || (this.deckSnapshotComplete && !!(this.deckSnapshot.length || this.relicSnapshot.length) && this.watchlistRequestedHash !== this.watchlistKey(this.watchlistCandidateIds()))
       },
       ...(raw.source === 'cardReward' ? {
@@ -841,26 +1036,23 @@ export class Sts2ScryProvider {
   private requestSkipRecommendation(
     key: string,
     offered: string[],
-    pairAdvice: Record<string, DeckAdvice> | null
+    runAdvice: Record<string, RunCardAdvice> | null
   ): void {
     if (!this.deckSnapshotComplete || !this.character || this.skipRecommendationInFlight === key) return
 
-    const hasPairAdvice = pairAdvice !== null
+    const hasEvidence = runAdvice !== null
     const hasResult = this.skipRecommendationResultFor === key && this.skipRecommendationCache !== null
-    const resultAlreadyUsesPairAdvice = this.skipRecommendationPairAdviceFor === key
-    // A coach-only result is useful immediately. Re-run it once when pairwise
-    // advice arrives so the final score uses both independent deck signals.
-    if (hasResult && (!hasPairAdvice || resultAlreadyUsesPairAdvice)) return
+    const resultAlreadyUsesEvidence = this.skipRecommendationEvidenceFor === key
+    // One settled batch contains all available pair/coach evidence.
+    if (hasResult && (!hasEvidence || resultAlreadyUsesEvidence)) return
     if (
       this.skipRecommendationRequestedFor === key &&
-      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
+      (!hasEvidence || resultAlreadyUsesEvidence)
     ) return
-    // Retry unavailable results after a short cooldown. Newly arrived pairwise
-    // evidence may bypass a coach-only failure, but the same failed evidence set
-    // must not be retried on every 150 ms reader poll.
+    // Do not retry the same unavailable settled evidence on every reader poll.
     if (
       Date.now() < this.skipRecommendationRetryAt &&
-      (!hasPairAdvice || resultAlreadyUsesPairAdvice)
+      (!hasEvidence || resultAlreadyUsesEvidence)
     ) return
 
     this.skipRecommendationRequestedFor = key
@@ -868,26 +1060,26 @@ export class Sts2ScryProvider {
     const character = this.character
     const deck = [...this.deckSnapshot]
     const relics = [...this.relicSnapshot]
-    void this.codex.skipRecommendation(character, deck, relics, offered, pairAdvice).then((result) => {
+    void this.codex.skipRecommendation(character, deck, relics, offered, runAdvice).then((result) => {
       if (this.skipRecommendationInFlight !== key) return
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = result
-      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationEvidenceFor = hasEvidence ? key : ''
       this.skipRecommendationRequestedFor = result ? key : ''
       this.skipRecommendationRetryAt = result ? 0 : Date.now() + 15_000
       this.lastLayout = ''
       if (result) {
         this.dbg(
-          `skip advice: ${result.decision} (${result.skipScore}% relative skip score), ` +
+          `skip advice: ${result.decision} (no independent Skip utility), ` +
           `best offer=${result.bestCardName} ${result.bestCardScore}, ` +
           `nearest archetype WR=${result.runWinRate == null ? '—' : `${result.runWinRate.toFixed(1)}%`} ` +
-          `(pairwise=${hasPairAdvice ? 'yes' : 'pending'})`
+          `(evidence=${hasEvidence ? 'yes' : 'pending'})`
         )
       } else {
         this.dbg(
           `skip advice unavailable for the current card reward ` +
-          `(deck=${deck.length}, relics=${relics.length}, pairwise=${hasPairAdvice ? 'ready' : 'pending'})`
+          `(deck=${deck.length}, relics=${relics.length}, evidence=${hasEvidence ? 'ready' : 'pending'})`
         )
       }
     }).catch((err) => {
@@ -895,7 +1087,7 @@ export class Sts2ScryProvider {
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = null
-      this.skipRecommendationPairAdviceFor = hasPairAdvice ? key : ''
+      this.skipRecommendationEvidenceFor = hasEvidence ? key : ''
       this.skipRecommendationRequestedFor = ''
       this.skipRecommendationRetryAt = Date.now() + 15_000
       this.lastLayout = ''
@@ -948,7 +1140,7 @@ export class Sts2ScryProvider {
     // completely different fixes. Reported once per distinct reason per offer.
     const skip = !additive
       ? `source:${source}`
-      : offerIds.length < 2
+      : offerIds.length < 1
         ? `offers:${offerIds.length}`
         : !this.codex.isReady()
           ? `advisor:${this.codex.status().state}`
@@ -961,7 +1153,7 @@ export class Sts2ScryProvider {
       telemetry.capture('deck_advice_skipped', { reason: skip, source, offers: offerIds.length })
     }
     if (!skip) this.lastAdviceSkip = ''
-    if (!additive || offerIds.length < 2 || !this.codex.isReady()) {
+    if (!additive || offerIds.length < 1 || !this.codex.isReady() || !this.deckSnapshotComplete) {
       this.lastOfferKey = ''
       this.offerKeyStreak = 0
       return ''
@@ -969,7 +1161,7 @@ export class Sts2ScryProvider {
     // Key includes the API snapshot version so advice computed under an old
     // aggregate is invalidated when the API rebuilds.
     const apiVersion = this.codex.status().apiVersion ?? 0
-    const key = `${apiVersion}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
+    const key = `${this.runScoreEpoch}|${apiVersion}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
 
     // Debounce: require the same offer set on OFFER_STABLE_POLLS consecutive reads
     // before spending an API call (memory can flicker mid-transition).
@@ -987,17 +1179,15 @@ export class Sts2ScryProvider {
     if (backoffUntil && Date.now() < backoffUntil) return key
 
     this.adviceInFlight.add(key)
-    const deck = [
-      ...this.deckSnapshot.map((id) => `cards:${id}`),
-      ...this.relicSnapshot.map((id) => `relics:${id}`)
-    ]
+    const epoch = this.runScoreEpoch
     this.dbg(
       `firing draft-advice: char=${this.character || '?'} deck=${this.deckSnapshot.length} cards, ` +
         `relics=${this.relicSnapshot.length}, offer=[${offerIds.join(', ')}]`
     )
     void this.codex
-      .advise(deck, offerIds)
+      .adviseForRun(this.character, [...this.deckSnapshot], [...this.relicSnapshot], offerIds)
       .then((res) => {
+        if (epoch !== this.runScoreEpoch) return
         this.adviceInFlight.delete(key)
         if (res) {
           this.adviceBackoff.delete(key)
@@ -1020,6 +1210,7 @@ export class Sts2ScryProvider {
         }
       })
       .catch((err) => {
+        if (epoch !== this.runScoreEpoch) return
         this.adviceInFlight.delete(key)
         this.adviceBackoff.set(key, Date.now() + 15_000)
         console.warn('[codex-provider] advise handler failed', err)
@@ -1033,18 +1224,38 @@ export class Sts2ScryProvider {
     for (const c of raw.discard) this.cycledCardAddrs.add(String(c.baseAddress))
     const conv = (cards: RawCard[]): Sts2Card[] =>
       cards.map((c) => ({
+        instanceId: c.instanceId,
         id: c.id,
         upgradeLevel: c.upgradeLevel,
         enchantment: c.enchantment,
+        affliction: c.affliction,
         isPermanent: c.isPermanent,
         hasBeenCycled: this.cycledCardAddrs.has(String(c.baseAddress)),
         cost: c.cost,
+        costIsHookComplete: false,
         defaultCost: c.defaultCost,
         costsX: c.costsX
       }))
     this.captureDeckSnapshot(raw)
     this.noteUnknownCards(raw)
-    return { draw: conv(raw.draw), hand: conv(raw.hand), discard: conv(raw.discard) }
+    return {
+      draw: conv(raw.draw),
+      hand: conv(raw.hand),
+      discard: conv(raw.discard),
+      play: conv(raw.play),
+      exhaust: conv(raw.exhaust),
+      drawCount: raw.drawCount,
+      playCount: raw.playCount,
+      handCount: raw.handCount,
+      discardCount: raw.discardCount,
+      exhaustCount: raw.exhaustCount,
+      relics: raw.relics,
+      relicInstances: raw.relicInstances,
+      relicInstancesComplete: raw.relicInstancesComplete,
+      potionSlots: raw.potionSlots,
+      potionSlotsComplete: raw.potionSlotsComplete,
+      availability: raw.availability
+    }
   }
 
   /**
@@ -1092,16 +1303,17 @@ export class Sts2ScryProvider {
     for (const c of source) {
       if (c.id && (fromOwned || c.isPermanent)) ids.push(c.id)
     }
+    const contextHash = source.filter(c => c.id && (fromOwned || c.isPermanent)).map(c => `${c.id}:${c.upgradeLevel}:${c.enchantment ?? ''}:${c.enchantmentAmount ?? ''}`).sort().join(',')
     if (fromOwned) {
       // A successful empty deck is still authoritative and clears a previous run snapshot.
       this.deckSnapshot = ids
-      this.deckHash = [...ids].sort().join(',')
+      this.deckHash = contextHash
       this.deckSnapshotComplete = true
     } else if (!this.deckSnapshotComplete && ids.length) {
       // Combat piles are a useful warm-up fallback, but can omit cards in play.
       // Never let them replace a complete owned-deck snapshot.
       this.deckSnapshot = ids
-      this.deckHash = [...ids].sort().join(',')
+      this.deckHash = contextHash
     }
     if (raw.relics !== null) {
       this.relicSnapshot = [...new Set(raw.relics)]
@@ -1165,7 +1377,7 @@ export class Sts2ScryProvider {
   }
 
   private watchlistKey(candidateIds = this.watchlistCandidateIds()): string {
-    return `${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
+    return `${this.runScoreEpoch}|${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
   }
 
   /**
@@ -1173,6 +1385,7 @@ export class Sts2ScryProvider {
    * previous one. Called on character change and on process loss.
    */
   private resetRunState(): void {
+    this.runScoreEpoch++
     this.deckSnapshot = []
     this.deckSnapshotComplete = false
     this.upgradeableDeckSnapshot = []
@@ -1192,7 +1405,7 @@ export class Sts2ScryProvider {
     this.skipRecommendationRequestedFor = ''
     this.skipRecommendationResultFor = ''
     this.skipRecommendationInFlight = ''
-    this.skipRecommendationPairAdviceFor = ''
+    this.skipRecommendationEvidenceFor = ''
     this.skipRecommendationRetryAt = 0
     this.adviceCache.clear()
     this.adviceInFlight.clear()
@@ -1427,75 +1640,6 @@ function prettifyId(id: string): string {
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
     .trim()
-}
-
-/**
- * Merge deck-conditioned draft-advice into a panel.
- *
- * Spire Codex's `score/base` ratio is a multiplicative combination of
- * offer-conditioned pairwise lifts. It is not a standalone 0–100 card rating:
- * 1.0× is neutral. Compose that signal with the Bayesian Codex Score so the
- * global card baseline remains visible and the pair data moves it up or down.
- */
-function applyDeckAdvice(panel: Sts2StatPanel, a: DeckAdvice): void {
-  panel.deckScored = true
-  panel.reasons = a.reasons
-  // When the global Codex Score exists, adjust that same baseline with the
-  // offer-conditioned pairwise multiplier used by the Run Intelligence list.
-  // Never turn a neutral 1× multiplier into a score of 50.
-  if (panel.score != null) {
-    applyRecommendationScore(panel, composeDeckScore(panel.score, a))
-  }
-}
-
-function composeDeckScore(baseScore: number, a: DeckAdvice): number {
-  const lift = a.base > 0 ? a.score / a.base : 1
-  const boundedLift = Math.max(0.25, Math.min(4, lift))
-  const adjustment = 12 * Math.log2(boundedLift)
-  return Math.max(0, Math.min(100, Math.round(baseScore + adjustment)))
-}
-
-function applyRecommendationScore(panel: Sts2StatPanel, score: number): void {
-  const finalScore = Math.max(0, Math.min(100, Math.round(score)))
-  const previous = panel.badge
-  // Some card surfaces can have a deck recommendation before the metric badge
-  // is resolved. Still create the visible shield and fill unavailable fields
-  // honestly rather than silently dropping the badge.
-  panel.badge = {
-    score: finalScore,
-    tier: previous?.tier ?? panel.tier ?? null,
-    pickRate: previous?.pickRate ?? null,
-    actWinDelta: previous?.actWinDelta ?? null,
-    runWinDelta: previous?.runWinDelta ?? null,
-    winRate: previous?.winRate ?? null,
-    sample: previous?.sample ?? null,
-    pickLabel: previous?.pickLabel ?? 'Pick',
-    sampleLabel: previous?.sampleLabel ?? 'Offers'
-  }
-
-  // Keep every visible deck-score representation in agreement with the badge.
-  const rows = panel.rows.filter(
-    ([label]) => label !== 'For your deck' && label !== 'Deck score' && label !== 'Final deck score'
-  )
-  panel.rows = [
-    ['For your deck', deckScoreGrade(finalScore)],
-    ['Base score', String(panel.score ?? '—')],
-    ['Final deck score', String(finalScore)],
-    ...rows
-  ]
-}
-
-/**
- * Final combined 0–100 card score → the same letter bands used by Spire Codex.
- * The deck adjustment changes the score, not the meaning of the grade.
- */
-function deckScoreGrade(n: number): string {
-  if (n >= 90) return 'S'
-  if (n >= 78) return 'A'
-  if (n >= 65) return 'B'
-  if (n >= 50) return 'C'
-  if (n >= 35) return 'D'
-  return 'F'
 }
 
 function idleNGameState(): Sts2NGameState {

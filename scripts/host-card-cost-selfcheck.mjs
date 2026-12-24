@@ -1,0 +1,88 @@
+// Compile the unchanged production card matcher/serializer methods against a
+// minimal source-grounded game cost contract. No game assembly or private save.
+import assert from 'node:assert/strict'
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+export async function checkHostCardCosts(fixtures) {
+  const sdk=spawnSync('dotnet',['--version'],{encoding:'utf8'})
+  if(sdk.error || sdk.status!==0) {
+    if(process.platform==='win32') throw Error('dotnet SDK required for host cost verification')
+    console.log('SKIP compiled host card-cost check: dotnet SDK unavailable; Windows CI requires it.')
+    return
+  }
+  const major=Number(sdk.stdout.trim().split('.')[0]);assert.ok(major>=8)
+  const matcher=await readFile('headless/spirenet-patches/ShadowLiveStateMatcher.cs','utf8')
+  const snapshot=await readFile('headless/spirenet-patches/ShadowDecisionSnapshot.cs','utf8')
+  const compare=matcher.slice(matcher.indexOf('    private static void CompareCards('),matcher.indexOf('    private static int ReadRelicStackCount('))
+  const helpers=matcher.slice(matcher.indexOf('    private static int? ReadInt('),matcher.lastIndexOf('}'))
+  const cards=snapshot.slice(snapshot.indexOf('    private static JsonArray Cards('),snapshot.indexOf('    public static string Fingerprint('))
+  assert.ok(compare && helpers && cards)
+  const dir=await mkdtemp(join(tmpdir(),'reliquary-cost-'))
+  try {
+    await writeFile(join(dir,'check.csproj'),`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net${major}.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>`)
+    await writeFile(join(dir,'fixtures.json'),JSON.stringify(fixtures))
+    await writeFile(join(dir,'Program.cs'),`using System;
+using System.Collections.Generic;
+using System.Text.Json.Nodes;
+[Flags] enum CostModifiers { None=0, Local=2, Global=4, All=-1 }
+class ModelId { public string Entry="ROCKET_PUNCH"; }
+class Modifier { public ModelId Id=new(); public int Amount; public int Status; }
+class CardModel {
+ public ModelId Id=new(); public int CurrentUpgradeLevel=1;
+ public Modifier? Enchantment=new(){Id=new(){Entry="SHARP"},Amount=2};
+ public Modifier? Affliction=new(){Id=new(){Entry="TAINTED"},Amount=3};
+ public CardEnergyCost EnergyCost=new();
+}
+// Source contract: CardEnergyCost.GetWithModifiers + LocalCostModifier.Modify,
+// hongyipan152/STS2SourceCode d3db818409984371aa5582b94c55877ee2f72e3e.
+class CardEnergyCost {
+ public int Base, Canonical; public bool CostsX; public JsonArray Locals=new();
+ public int GetWithModifiers(CostModifiers flags) {
+  int n=Base;
+  if(n<0 || CostsX)return n;
+  if(flags.HasFlag(CostModifiers.Local)) foreach(JsonNode? m in Locals) {
+   int amount=m!["amount"]!.GetValue<int>(), type=m["type"]!.GetValue<int>();
+   bool reduce=m["reduceOnly"]?.GetValue<bool>() ?? false;
+   int changed=type==1?amount:type==2?n+amount:throw new Exception("invalid type");
+   n=reduce?Math.Min(n,changed):changed;
+  }
+  return Math.Max(0,n);
+ }
+}
+class Program {
+${compare}
+${helpers}
+${cards}
+ static void Must(bool value,string label) {if(!value)throw new Exception(label);}
+ static void Main(string[] args) {
+  var fixtures=JsonNode.Parse(System.IO.File.ReadAllText(args[0]))!.AsArray();
+  foreach(var fixture in fixtures) {
+   var f=fixture!; string name=f["name"]!.GetValue<string>();
+   var card=new CardModel {EnergyCost=new(){Base=f["base"]!.GetValue<int>(),Canonical=f["canonical"]?.GetValue<int>() ?? f["base"]!.GetValue<int>(),CostsX=f["x"]?.GetValue<bool>() ?? false,Locals=f["mods"]!.AsArray()}};
+   var expected=f["expectedCards"]!.DeepClone().AsArray();
+   var errors=new List<string>();int compared=0;
+   CompareCards(expected,new[]{card},"piles.draw",errors,ref compared);
+   Must(errors.Count==0,name+": "+string.Join(";",errors));
+   Must(Cards(new[]{card})[0]!["current_cost"]!.GetValue<int>()==expected[0]!["current_cost"]!.GetValue<int>(),name+" serializer parity");
+   expected[0]!["current_cost"]=expected[0]!["current_cost"]!.GetValue<int>()+1;
+   CompareCards(expected,new[]{card},"piles.draw",errors,ref compared);
+   Must(errors.Exists(e=>e.Contains("current_cost: expected")),name+" mismatch must reject");
+   errors.Clear();expected[0]!.AsObject().Remove("current_cost");
+   CompareCards(expected,new[]{card},"piles.draw",errors,ref compared);
+   Must(errors.Exists(e=>e.Contains("current_cost missing or invalid")),name+" missing cost must reject");
+   if(name.StartsWith("Rocket Punch")) {
+    errors.Clear();expected=f["expectedCards"]!.DeepClone().AsArray();card.EnergyCost.Locals=new();
+    CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
+    Must(errors.Exists(e=>e.Contains("current_cost: expected 0, host 2")),"Missing replayed discount must still reject");
+   }
+  }
+  Console.WriteLine("Compiled production card matcher/serializer: local-cost parity and fail-closed checks passed.");
+ }
+}`)
+    const result=spawnSync('dotnet',['run','--project',join(dir,'check.csproj'),'--',join(dir,'fixtures.json')],{encoding:'utf8',timeout:120000})
+    if(result.status!==0)throw Error(result.stdout+'\n'+result.stderr)
+    console.log(result.stdout.trim())
+  } finally {await rm(dir,{recursive:true,force:true})}
+}

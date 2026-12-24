@@ -1,0 +1,293 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Rooms;
+using SpireHost.Driver;
+
+namespace SpireHost.Search;
+
+/// <summary>
+/// Compares the reconstructed game-engine state to the read-only Scry snapshot.
+/// The comparison deliberately fails closed on absent fields or incomplete lists.
+/// RNG stream internals are not exposed by Scry and are reported as inferred from
+/// deterministic checkpoint replay rather than claimed as independently observed.
+/// </summary>
+internal static class ShadowLiveStateMatcher
+{
+    public static (bool Matched, string Detail, int ComparedFields) Compare(RunContext ctx, JsonObject expected)
+    {
+        List<string> mismatches = new List<string>();
+        int compared = 0;
+        if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
+        {
+            return (false, "The restored host is not in an active combat room.", 0);
+        }
+
+        var combat = room.CombatState;
+        Player player = ctx.LocalPlayer;
+        var pcs = player.PlayerCombatState;
+        if (pcs == null)
+        {
+            return (false, "The reconstructed player has no PlayerCombatState.", 0);
+        }
+
+        CheckInt(expected, "round_number", combat.RoundNumber, mismatches, ref compared);
+        CheckInt(expected, "current_side", (int)combat.CurrentSide, mismatches, ref compared);
+
+        if (expected["player"] is not JsonObject expectedPlayer)
+        {
+            mismatches.Add("player object missing");
+        }
+        else
+        {
+            CheckInt(expectedPlayer, "energy", pcs.Energy, mismatches, ref compared);
+            CheckInt(expectedPlayer, "max_energy", player.MaxEnergy, mismatches, ref compared);
+            CheckInt(expectedPlayer, "stars", pcs.Stars, mismatches, ref compared);
+            CheckInt(expectedPlayer, "current_hp", player.Creature.CurrentHp, mismatches, ref compared);
+            CheckInt(expectedPlayer, "max_hp", player.Creature.MaxHp, mismatches, ref compared);
+            CheckInt(expectedPlayer, "block", player.Creature.Block, mismatches, ref compared);
+            ComparePowers(expectedPlayer["powers"], player.Creature.Powers, "player.powers", mismatches, ref compared);
+        }
+
+        if (expected["enemies"] is not JsonArray expectedEnemies)
+        {
+            mismatches.Add("enemies array missing");
+        }
+        else
+        {
+            List<Creature> actualEnemies = combat.Enemies.Where(enemy => enemy.IsAlive).ToList();
+            if (actualEnemies.Count != expectedEnemies.Count)
+            {
+                mismatches.Add("enemy count: expected " + expectedEnemies.Count + ", host " + actualEnemies.Count);
+            }
+            int count = Math.Min(actualEnemies.Count, expectedEnemies.Count);
+            for (int i = 0; i < count; i++)
+            {
+                if (expectedEnemies[i] is not JsonObject item)
+                {
+                    mismatches.Add("enemies[" + i + "] is not an object");
+                    continue;
+                }
+                Creature enemy = actualEnemies[i];
+                string prefix = "enemies[" + i + "]";
+                CheckString(item, "model_id", enemy.ModelId.Entry, prefix + ".model_id", mismatches, ref compared);
+                CheckString(item, "next_move_id", enemy.Monster?.NextMove?.StateId, prefix + ".next_move_id", mismatches, ref compared);
+                CheckInt(item, "current_hp", enemy.CurrentHp, prefix + ".current_hp", mismatches, ref compared);
+                CheckInt(item, "max_hp", enemy.MaxHp, prefix + ".max_hp", mismatches, ref compared);
+                CheckInt(item, "block", enemy.Block, prefix + ".block", mismatches, ref compared);
+                ComparePowers(item["powers"], enemy.Powers, prefix + ".powers", mismatches, ref compared);
+            }
+        }
+
+        if (expected["piles"] is not JsonObject piles)
+        {
+            mismatches.Add("piles object missing");
+        }
+        else
+        {
+            CompareCards(piles["hand"], pcs.Hand.Cards, "piles.hand", mismatches, ref compared);
+            CompareCards(piles["draw"], pcs.DrawPile.Cards, "piles.draw", mismatches, ref compared);
+            CompareCards(piles["discard"], pcs.DiscardPile.Cards, "piles.discard", mismatches, ref compared);
+            CompareCards(piles["play"], pcs.PlayPile.Cards, "piles.play", mismatches, ref compared);
+            CompareCards(piles["exhaust"], pcs.ExhaustPile.Cards, "piles.exhaust", mismatches, ref compared);
+        }
+
+        CompareRelics(expected["relics"], player.Relics, mismatches, ref compared);
+        ComparePotions(expected["potion_slots"], player.PotionSlots, mismatches, ref compared);
+
+        if (mismatches.Count > 0)
+        {
+            string detail = string.Join("; ", mismatches.Take(24));
+            if (mismatches.Count > 24) detail += "; +" + (mismatches.Count - 24) + " additional mismatches";
+            return (false, detail, compared);
+        }
+
+        return (true,
+            "Matched " + compared + " live combat fields, including ordered piles, modifiers, powers, relics, potions and enemy intents. RNG streams were replayed from the saved checkpoint but are not independently readable through Scry.",
+            compared);
+    }
+
+    private static void ComparePowers(
+        JsonNode? node,
+        IReadOnlyList<PowerModel> actual,
+        string label,
+        List<string> mismatches,
+        ref int compared)
+    {
+        if (node is not JsonArray expected)
+        {
+            mismatches.Add(label + " array missing");
+            return;
+        }
+        if (expected.Count != actual.Count)
+            mismatches.Add(label + " count: expected " + expected.Count + ", host " + actual.Count);
+        int count = Math.Min(expected.Count, actual.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (expected[i] is not JsonObject item)
+            {
+                mismatches.Add(label + "[" + i + "] is not an object");
+                continue;
+            }
+            CheckString(item, "id", actual[i].Id.Entry, label + "[" + i + "].id", mismatches, ref compared);
+            CheckInt(item, "amount", actual[i].Amount, label + "[" + i + "].amount", mismatches, ref compared);
+            // The lifecycle flag is optional in Scry. Compare it only when observed.
+            bool? expectedTick = ReadBool(item, "skip_next_duration_tick");
+            if (expectedTick.HasValue)
+                CheckBool(item, "skip_next_duration_tick", actual[i].SkipNextDurationTick, label + "[" + i + "].skip_next_duration_tick", mismatches, ref compared);
+        }
+    }
+
+    private static void CompareCards(
+        JsonNode? node,
+        IReadOnlyList<CardModel> actual,
+        string label,
+        List<string> mismatches,
+        ref int compared)
+    {
+        if (node is not JsonArray expected)
+        {
+            mismatches.Add(label + " array missing");
+            return;
+        }
+        if (expected.Count != actual.Count)
+            mismatches.Add(label + " count: expected " + expected.Count + ", host " + actual.Count);
+        int count = Math.Min(expected.Count, actual.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (expected[i] is not JsonObject item)
+            {
+                mismatches.Add(label + "[" + i + "] is not an object");
+                continue;
+            }
+            CardModel card = actual[i];
+            string prefix = label + "[" + i + "]";
+            CheckString(item, "id", card.Id.Entry, prefix + ".id", mismatches, ref compared);
+            CheckInt(item, "upgrade_level", card.CurrentUpgradeLevel, prefix + ".upgrade_level", mismatches, ref compared);
+            CheckString(item, "enchantment", card.Enchantment?.Id.Entry, prefix + ".enchantment", mismatches, ref compared);
+            CheckString(item, "affliction", card.Affliction?.Id.Entry, prefix + ".affliction", mismatches, ref compared);
+            CheckInt(item, "enchantment_amount", card.Enchantment?.Amount ?? 0, prefix + ".enchantment_amount", mismatches, ref compared);
+            CheckInt(item, "enchantment_status", card.Enchantment == null ? 0 : (int)card.Enchantment.Status, prefix + ".enchantment_status", mismatches, ref compared);
+            CheckInt(item, "affliction_amount", card.Affliction?.Amount ?? 0, prefix + ".affliction_amount", mismatches, ref compared);
+            CheckBool(item, "costs_x", card.EnergyCost.CostsX, prefix + ".costs_x", mismatches, ref compared);
+            // Scry includes local cost modifiers (e.g. Rocket Punch), not global hooks.
+            // Keep negative game cost sentinels normalized to zero as in getCurrentCost().
+            // Apply the same normalization before comparing the reconstructed host state.
+            CheckInt(item, "current_cost", Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)), prefix + ".current_cost", mismatches, ref compared);
+            CheckInt(item, "default_cost", card.EnergyCost.Canonical, prefix + ".default_cost", mismatches, ref compared);
+        }
+    }
+
+    private static int ReadRelicStackCount(RelicModel relic)
+    {
+        object? value = relic.GetType().GetProperty("StackCount")?.GetValue(relic);
+        if (value is int count) return count;
+        if (value is IConvertible) return Convert.ToInt32(value);
+        return -1;
+    }
+
+    private static void CompareRelics(
+        JsonNode? node,
+        IReadOnlyList<RelicModel> actual,
+        List<string> mismatches,
+        ref int compared)
+    {
+        if (node is not JsonArray expected)
+        {
+            mismatches.Add("relics array missing");
+            return;
+        }
+        if (expected.Count != actual.Count)
+            mismatches.Add("relic count: expected " + expected.Count + ", host " + actual.Count);
+        int count = Math.Min(expected.Count, actual.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (expected[i] is not JsonObject item)
+            {
+                mismatches.Add("relics[" + i + "] is not an object");
+                continue;
+            }
+            RelicModel relic = actual[i];
+            CheckString(item, "id", relic.Id.Entry, "relics[" + i + "].id", mismatches, ref compared);
+            CheckInt(item, "status", (int)relic.Status, "relics[" + i + "].status", mismatches, ref compared);
+            CheckInt(item, "stack_count", ReadRelicStackCount(relic), "relics[" + i + "].stack_count", mismatches, ref compared);
+            CheckBool(item, "is_wax", relic.IsWax, "relics[" + i + "].is_wax", mismatches, ref compared);
+            CheckBool(item, "is_melted", relic.IsMelted, "relics[" + i + "].is_melted", mismatches, ref compared);
+        }
+    }
+
+    private static void ComparePotions(
+        JsonNode? node,
+        IReadOnlyList<PotionModel?> actual,
+        List<string> mismatches,
+        ref int compared)
+    {
+        if (node is not JsonArray expected)
+        {
+            mismatches.Add("potion_slots array missing");
+            return;
+        }
+        if (expected.Count != actual.Count)
+            mismatches.Add("potion slot count: expected " + expected.Count + ", host " + actual.Count);
+        int count = Math.Min(expected.Count, actual.Count);
+        for (int i = 0; i < count; i++)
+        {
+            string? expectedId = expected[i] is JsonValue value && value.TryGetValue(out string? id) ? id : null;
+            string? actualId = actual[i]?.Id.Entry;
+            if (expectedId != actualId)
+                mismatches.Add("potion_slots[" + i + "].id: expected " + (expectedId ?? "<empty>") + ", host " + (actualId ?? "<empty>"));
+            compared++;
+        }
+    }
+
+    private static int? ReadInt(JsonObject obj, string key)
+    {
+        if (obj[key] is not JsonValue value) return null;
+        if (value.TryGetValue(out int number)) return number;
+        if (value.TryGetValue(out long wide) && wide >= int.MinValue && wide <= int.MaxValue) return (int)wide;
+        return null;
+    }
+
+    private static string? ReadString(JsonObject obj, string key)
+    {
+        return obj[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+    }
+
+    private static bool? ReadBool(JsonObject obj, string key)
+    {
+        return obj[key] is JsonValue value && value.TryGetValue(out bool flag) ? flag : null;
+    }
+
+    private static void CheckInt(JsonObject obj, string key, int actual, List<string> mismatches, ref int compared) =>
+        CheckInt(obj, key, actual, key, mismatches, ref compared);
+
+    private static void CheckInt(JsonObject obj, string key, int actual, string label, List<string> mismatches, ref int compared)
+    {
+        int? expected = ReadInt(obj, key);
+        if (!expected.HasValue) mismatches.Add(label + " missing or invalid");
+        else if (expected.Value != actual) mismatches.Add(label + ": expected " + expected.Value + ", host " + actual);
+        else compared++;
+    }
+
+    private static void CheckString(JsonObject obj, string key, string? actual, string label, List<string> mismatches, ref int compared)
+    {
+        string? expected = ReadString(obj, key);
+        if (expected == null && actual == null) { compared++; return; }
+        if (expected == null || actual == null || !string.Equals(expected, actual, StringComparison.Ordinal))
+            mismatches.Add(label + ": expected " + (expected ?? "<null>") + ", host " + (actual ?? "<null>"));
+        else compared++;
+    }
+
+    private static void CheckBool(JsonObject obj, string key, bool actual, string label, List<string> mismatches, ref int compared)
+    {
+        bool? expected = ReadBool(obj, key);
+        if (!expected.HasValue) mismatches.Add(label + " missing or invalid");
+        else if (expected.Value != actual) mismatches.Add(label + ": expected " + expected.Value + ", host " + actual);
+        else compared++;
+    }
+}

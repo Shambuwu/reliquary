@@ -1,0 +1,81 @@
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+const require = createRequire(import.meta.url);
+const result = await build({
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
+  plugins: [{ name: 'no-electron-or-network', setup(b) {
+    b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
+    b.onResolve({ filter: /telemetry\/Telemetry$/ }, () => ({ path: 'telemetry', namespace: 'test' }));
+    b.onResolve({ filter: /codex\/http$|^\.\/http$/ }, () => ({ path: 'http', namespace: 'test' }));
+    b.onLoad({ filter: /.*/, namespace: 'test' }, ({path}) => ({ contents: path === 'electron'
+      ? 'export const app = { getPath: () => "/unused", isPackaged: false }; export const utilityProcess = {};'
+      : path === 'telemetry' ? 'export const telemetry = { capture() {}, issue() {} };'
+      : 'export const codexHttp = { get() { throw Error("Unexpected network call") }, post() { throw Error("Unexpected network call") } };', loader: 'js' }));
+  }}]
+});
+const mod = { exports: {} };
+runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, URLSearchParams, URL, setTimeout, clearTimeout });
+await mod.exports.runRecommendationTests();
+const sparseContextPanel = await mod.exports.runContextCoverageTests();
+
+// Render the production badge component with provider-shaped evidence; no DOM geometry claims.
+const ui = await build({
+  stdin: { contents: `import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StatPanels } from './src/renderer/src/overlays/sts2/StatPanels';
+import { recommendationScore } from './src/shared/recommendationScore';
+import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
+export const renderSkip = (panel, extra = {}) => renderToStaticMarkup(React.createElement(StatPanels, {panels:[panel],showHoverPanels:false,...extra}));
+const panel = { isCard: true, id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
+applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
+export const badSizes = [0, -1, NaN, Infinity, 2].map(w => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, w}], showHoverPanels: false})));
+export const hidden = [NaN, Infinity, -1, 2, 0.01, 0.99].map(x => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, x}], showHoverPanels: false})));
+export const skipHtml = renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, id: 'SKIP', isCard: false}], showHoverPanels: false, skipRecommendation: {decision: 'UNAVAILABLE', skipScore: null, bestCardName: 'A', bestCardScore: 93, runWinRate: 0, communitySkipRate: 12, communitySkipOffers: 100, ratedOffers: 1, totalOffers: 2}}));
+export const html = renderToStaticMarkup(React.createElement(StatPanels, {panels: [panel], showHoverPanels: false}));`, resolveDir: process.cwd(), loader: 'tsx' },
+  tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+  external: ['react', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
+});
+const rendered = { exports: {} };
+// Normalize styled-components v5's CommonJS default for esbuild's Node interop.
+const uiRequire = (id) => id === 'styled-components'
+  ? Object.assign(require(id).default, require(id)) : require(id);
+runInNewContext(ui.outputFiles[0].text, {module: rendered, exports: rendered.exports, require: uiRequire, console, process});
+const assert = require('node:assert/strict');
+assert.ok(rendered.exports.html.includes('A: score 93'));
+assert.ok(rendered.exports.html.includes('3/3 sources: community, pairwise, coach; heuristic, uncalibrated'));
+assert.ok(rendered.exports.html.includes('44.0%'));
+console.log('Production StatPanels rendered score, evidence coverage and retained pickrate passed.');
+
+for (const html of rendered.exports.hidden) assert.equal(html, '', 'invalid/offscreen cards must not render badges');
+console.log('Production card bounds rejection passed.');
+for (const html of rendered.exports.badSizes) assert.equal(html, '', 'invalid dimensions must not render badges');
+
+assert.ok(rendered.exports.skipHtml.includes('OFFER CONTEXT'));
+assert.ok(rendered.exports.skipHtml.includes('No independent Skip estimate'));
+assert.ok(!rendered.exports.skipHtml.includes('ARCHETYPE RUN WR'));
+assert.ok(!rendered.exports.skipHtml.includes('SKIP EVALUATION'));
+assert.ok(!rendered.exports.skipHtml.includes('TAKE A CARD'));
+assert.ok(!rendered.exports.skipHtml.includes('SKIP RECOMMENDED'));
+assert.ok(rendered.exports.skipHtml.includes('Highest rated'));
+assert.ok(rendered.exports.skipHtml.includes('1/2 cards rated'));
+assert.ok(rendered.exports.skipHtml.includes('100 offers'));
+assert.ok(!rendered.exports.skipHtml.includes('0.0%'));
+const skipPanel = mod.exports.skipLayoutFixture().panels[0];
+const anchored = rendered.exports.renderSkip(skipPanel);
+assert.ok(anchored.includes('left:70%'));
+assert.ok(anchored.includes('top:calc(80% + 8px)'));
+for (const bad of [{x:NaN},{w:0},{h:-1},{x:0},{y:1}]) assert.equal(rendered.exports.renderSkip({...skipPanel,...bad}), '');
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100}}).includes('Community skipped 0.0%'));
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:0,sample:100}}).includes('100 offers'));
+assert.ok(rendered.exports.renderSkip({...skipPanel,badge:{pickRate:null,sample:null}}).includes('Community skip rate unavailable'));
+assert.ok(rendered.exports.renderSkip(skipPanel, {skipRecommendationPending:true}).includes('Loading card ratings'));
+console.log('Skip reader → provider → renderer: button centre/bottom, scaling, visibility, guards and zero/missing context passed.');
+
+await import('./badge-readability-selfcheck.mjs');
+
+const sparseHtml = rendered.exports.renderSkip(sparseContextPanel);
+assert.ok(sparseHtml.includes('A: score 80'));
+assert.ok(sparseHtml.includes('2/3 sources: community, pairwise'));
+assert.ok(!sparseHtml.includes('community, pairwise, coach'));

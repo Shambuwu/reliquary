@@ -145,7 +145,7 @@ export function FreeDeckTracker({
           panel.onLeave()
         }}
       >
-        <TitleBar $active={active} {...panel.gripHandlers}>
+        <TitleBar title="Drag to move · Double-click to reset" onDoubleClick={panel.reset} $active={active} {...panel.gripHandlers}>
           <GripDots />
           <Title>Draw pile</Title>
           <Remaining>{drawLeft}</Remaining>

@@ -3,6 +3,7 @@ import type {
   RawEnemiesState,
   RawHoverTips,
   RawNGameState,
+  RawCombatReplay,
   RawPileState,
   RawVisibleItems
 } from './readers'
@@ -39,6 +40,8 @@ export interface RawSnapshot {
    * fabricating one, so they are not made to.
    */
   hoverTips?: RawHoverTips | null
+  /** Supplemental game-authored combat replay. It is not a core reader failure. */
+  combatReplay?: RawCombatReplay | null
 }
 
 export type ReaderToHost =

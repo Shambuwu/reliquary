@@ -1,0 +1,402 @@
+import assert from 'node:assert/strict';
+import { readCombatReplay } from './readers';
+import { CombatReplayAccumulator } from './combatReplayAccumulator';
+import type { GodotContext } from './godot';
+
+class FakeArray<T> {
+  constructor(public values: T[]) {}
+  get length(): number { return this.values.length; }
+  at(index: number): T | undefined { return this.values[index]; }
+}
+
+class FakeObject {
+  constructor(
+    private readonly properties: Record<string, unknown> = {},
+    private readonly fields: Record<string, unknown> = {},
+    private readonly className = 'FakeObject',
+    private readonly address: string = className
+  ) {}
+
+  get(key: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(this.properties, key)) {
+      return this.properties[key];
+    }
+    return this.getFieldValue(key);
+  }
+
+  getFieldValue(key: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(this.fields, key)) {
+      return this.fields[key];
+    }
+    throw new Error('No such field: ' + key);
+  }
+
+  getClassName(): string { return this.className; }
+  getBaseAddress(): string { return this.address; }
+}
+
+class FakeList extends FakeObject {
+  constructor(private values: unknown[], private revision = 1) {
+    super({}, {}, 'System.Collections.Generic.List', 'list');
+  }
+
+  override get(key: string): unknown {
+    if (key === '_size') return this.values.length;
+    if (key === '_version') return this.revision;
+    if (key === '_items') return new FakeArray(this.values);
+    return super.get(key);
+  }
+
+  append(value: unknown): void {
+    this.values.push(value);
+    this.revision++;
+  }
+
+  replace(index: number, value: unknown): void {
+    this.values[index] = value;
+    this.revision++;
+  }
+
+  bumpRevision(): void { this.revision++; }
+}
+
+function modelId(entry: string): FakeObject {
+  return new FakeObject({ Entry: entry }, {}, 'ModelId');
+}
+
+function netCard(index: number): FakeObject {
+  return new FakeObject({ CombatCardIndex: index }, {}, 'NetCombatCard');
+}
+
+function netAction(type: string, fields: Record<string, unknown>): FakeObject {
+  return new FakeObject({}, fields, type);
+}
+
+function gameActionEvent(action: FakeObject, playerId = 123): FakeObject {
+  return new FakeObject({}, { eventType: 1, playerId, action }, 'CombatReplayEvent');
+}
+
+function hookEvent(hookId: number, gameActionType: number): FakeObject {
+  return new FakeObject({}, {
+    eventType: 2,
+    playerId: 123,
+    hookId,
+    gameActionType
+  }, 'CombatReplayEvent');
+}
+
+function resumeEvent(actionId: number): FakeObject {
+  return new FakeObject({}, {
+    eventType: 3,
+    actionId
+  }, 'CombatReplayEvent');
+}
+
+function choiceEvent(choiceId: number, indexes: number[], combatCardIndexes: number[]): FakeObject {
+  return new FakeObject({}, {
+    eventType: 4,
+    playerId: 123,
+    choiceId,
+    playerChoiceResult: new FakeObject({}, {
+      type: 6,
+      indexes: new FakeList(indexes),
+      combatCards: new FakeList(combatCardIndexes.map(netCard))
+    }, 'NetPlayerChoiceResult')
+  }, 'CombatReplayEvent');
+}
+
+function makeReplay(address: string, events: FakeList): FakeObject {
+  return new FakeObject({}, {
+    _replay: new FakeObject({}, {
+      version: 'v0.113.1',
+      gitCommit: 'd09d48e5',
+      modelIdHash: 123,
+      serializableRun: new FakeObject({
+        StartTime: 123456,
+        CurrentActIndex: 1,
+        Players: new FakeList([new FakeObject({}, {}, 'SerializablePlayer')]),
+        PreFinishedRoom: null
+      }, {}, 'SerializableRun'),
+      choiceIds: new FakeList([2, 4]),
+      nextActionId: 10,
+      nextChecksumId: 12,
+      nextHookId: 14,
+      rewardIds: new FakeList([]),
+      events,
+      checksumData: new FakeList([])
+    }, 'CombatReplay', address)
+  }, 'CombatReplayWriter');
+}
+
+function contextWithReplay(replay: FakeObject | null): GodotContext {
+  const writer = replay ?? new FakeObject({}, { _replay: null }, 'CombatReplayWriter');
+  const manager = new FakeObject({ CombatReplayWriter: writer, _startTime: 123456 }, {}, 'RunManager');
+  const klass = new FakeObject({ Instance: manager }, {}, 'RunManagerType');
+  return {
+    getClass: () => klass as never
+  } as unknown as GodotContext;
+}
+
+export function runCombatReplayTests(): void {
+  // A complete first delta preserves the exact event ordering and payloads.
+  const play = netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+    modelId: modelId('STRIKE'),
+    card: netCard(17),
+    targetId: 3
+  });
+  const events = new FakeList([
+    gameActionEvent(play),
+    hookEvent(22, 4),
+    resumeEvent(7),
+    choiceEvent(91, [1, 3], [17, 18])
+  ]);
+  const replay = makeReplay('replay-1', events);
+  const first = readCombatReplay(contextWithReplay(replay));
+
+  assert.equal(first.status, 'recording', first.diag ?? undefined);
+  assert.equal(first.replayReset, true);
+  assert.equal(first.deltaComplete, true, first.diag ?? undefined);
+  assert.equal(first.eventsFrom, 0);
+  assert.equal(first.eventCount, 4);
+  assert.deepEqual(first.events.map((event) => event.kind), [
+    'game-action', 'hook-action', 'resume-action', 'player-choice'
+  ]);
+  assert.equal(first.events[0].actionType, 'NetPlayCardAction');
+  assert.equal(first.events[0].modelId, 'STRIKE');
+  assert.equal(first.events[0].cardIndex, 17);
+  assert.equal(first.events[0].targetId, 3);
+  assert.equal(first.events[0].playerId, '123');
+  assert.equal(first.events[1].hookId, 22);
+  assert.equal(first.events[1].gameActionType, 4);
+  assert.equal(first.events[2].actionId, 7);
+  assert.equal(first.events[3].choiceId, 91);
+  assert.equal(first.events[3].choiceType, 6);
+  assert.deepEqual(first.events[3].choiceIndexes, [1, 3]);
+  assert.equal(first.events[3].choiceCombatCardIndexes, null); // only the active union arm is read
+  assert.equal(first.headerComplete, true);
+  assert.equal(first.checkpointPresent, true);
+  assert.equal(first.checkpointStartTime, 123456);
+  assert.equal(first.checkpointActIndex, 1);
+  assert.equal(first.checkpointPlayerCount, 1);
+  assert.equal(first.checkpointHasPreFinishedRoom, false);
+  assert.equal(first.runStartTime, 123456);
+  assert.deepEqual(first.choiceIds, [2, 4]);
+  assert.equal(first.nextActionId, 10);
+  assert.equal(first.nextChecksumId, 12);
+  assert.equal(first.nextHookId, 14);
+  assert.equal(first.modelIdHash, 123);
+
+  // The next poll includes only the newly appended absolute event index.
+  events.append(gameActionEvent(netAction('NetEndPlayerTurnAction', { turnNumber: 2 })));
+  const appended = readCombatReplay(contextWithReplay(replay));
+  assert.equal(appended.replayReset, false);
+  assert.equal(appended.deltaComplete, true, appended.diag ?? undefined);
+  assert.equal(appended.eventsFrom, 4);
+  assert.equal(appended.eventCount, 5);
+  assert.equal(appended.events.length, 1);
+  assert.equal(appended.events[0].index, 4);
+  assert.equal(appended.events[0].combatRound, 2);
+
+  // A later card play is appended as a new ordered event, including nullable
+  // target IDs for non-target cards. Player ID 0 is valid, not an absent owner.
+  events.append(gameActionEvent(netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+    modelId: modelId('DEFEND'),
+    card: netCard(21),
+    targetId: null
+  }), 0));
+  const laterPlay = readCombatReplay(contextWithReplay(replay));
+  assert.equal(laterPlay.deltaComplete, true, laterPlay.diag ?? undefined);
+  assert.equal(laterPlay.eventsFrom, 5);
+  assert.equal(laterPlay.eventCount, 6);
+  assert.equal(laterPlay.events.length, 1);
+  assert.equal(laterPlay.events[0].actionType, 'NetPlayCardAction');
+  assert.equal(laterPlay.events[0].modelId, 'DEFEND');
+  assert.equal(laterPlay.events[0].cardIndex, 21);
+  assert.equal(laterPlay.events[0].targetId, null);
+  assert.equal(laterPlay.events[0].playerId, '0');
+  assert.equal(laterPlay.events[0].diagnostic, null);
+
+  // A non-null but malformed target ID must not be silently treated as a valid null target.
+  const malformedPlayReplay = makeReplay('replay-malformed-play', new FakeList([
+    gameActionEvent(netAction('MegaCrit.Sts2.Core.GameActions.NetPlayCardAction', {
+      modelId: modelId('DEFEND'),
+      card: netCard(22),
+      targetId: 'invalid'
+    }))
+  ]));
+  const malformedPlay = readCombatReplay(contextWithReplay(malformedPlayReplay));
+  assert.equal(malformedPlay.deltaComplete, false);
+  assert.match(malformedPlay.diag ?? '', /targetId/);
+
+  // The undo variant shares the same v0.115 INetAction field name.
+  const undoReplay = makeReplay('replay-undo-end-turn', new FakeList([
+    gameActionEvent(netAction('NetUndoEndPlayerTurnAction', { turnNumber: 3 }))
+  ]));
+  const undo = readCombatReplay(contextWithReplay(undoReplay));
+  assert.equal(undo.deltaComplete, true, undo.diag ?? undefined);
+  assert.equal(undo.events.length, 1);
+  assert.equal(undo.events[0].combatRound, 3);
+
+  // Skill Potion -> option zero -> resume -> play Modded. A torn result
+  // must block the delta until the same absolute choice becomes readable.
+  const potionEvents = new FakeList([
+    ...Array.from({ length: 6 }, (_, index) => hookEvent(index, 1)),
+    gameActionEvent(netAction('NetUsePotionAction', {
+      potionIndex: 0, targetId: null, targetPlayerId: 0, enqueuedInCombat: true
+    }), 0)
+  ]);
+  const potionContext = contextWithReplay(makeReplay('skill-potion', potionEvents));
+  const prefix = readCombatReplay(potionContext);
+  assert.equal(prefix.events.length, 7);
+  const wrappedChoice = (index: unknown) => new FakeObject({}, {
+    eventType: 4, playerId: 0, choiceId: new FakeObject({ hasValue: true, value: 0 }),
+    playerChoiceResult: new FakeObject({ hasValue: true, value: new FakeObject({
+      type: new FakeObject({ value__: 6 }), indexes: new FakeList([index])
+    }) })
+  }, 'CombatReplayEvent');
+  potionEvents.append(wrappedChoice(null));
+  potionEvents.append(resumeEvent(9));
+  potionEvents.append(gameActionEvent(netAction('NetPlayCardAction', {
+    modelId: modelId('MODDED'), card: netCard(24), targetId: null
+  }), 0));
+  const torn = readCombatReplay(potionContext);
+  assert.equal(torn.deltaComplete, false);
+  assert.match(torn.diag ?? '', /event 7 .*choiceType=6.*indexes/);
+  assert.equal(torn.events.length, 0);
+  potionEvents.replace(7, wrappedChoice(BigInt(0)));
+  const potionRetry = readCombatReplay(potionContext);
+  assert.equal(potionRetry.deltaComplete, true, potionRetry.diag ?? undefined);
+  assert.equal(potionRetry.eventsFrom, 7);
+  assert.deepEqual(potionRetry.events.map(event => event.index), [7, 8, 9]);
+  assert.deepEqual(potionRetry.events[0].choiceIndexes, [0]);
+  assert.equal(potionRetry.events[0].choiceId, 0);
+  assert.equal(potionRetry.events[2].modelId, 'MODDED');
+  assert.equal(readCombatReplay(potionContext).events.length, 0);
+  potionEvents.append(choiceEvent(1, [-1], []));
+  assert.deepEqual(readCombatReplay(potionContext).events[0].choiceIndexes, [-1]);
+  potionEvents.append(new FakeObject({}, {
+    eventType: 4, playerId: 0, choiceId: 2,
+    playerChoiceResult: new FakeObject({ type: 2, combatCards: new FakeList([netCard(17), netCard(18)]) })
+  }));
+  assert.deepEqual(readCombatReplay(potionContext).events[0].choiceCombatCardIndexes, [17, 18]);
+
+  // Unknown event kinds block the cursor. Replacing the unreadable entry later
+  // must return it at the same index, rather than silently skipping it.
+  const retryEvents = new FakeList([new FakeObject({}, { eventType: 99 }, 'CombatReplayEvent')]);
+  const retryReplay = makeReplay('replay-retry', retryEvents);
+  const unreadable = readCombatReplay(contextWithReplay(retryReplay));
+  assert.equal(unreadable.deltaComplete, false);
+  assert.equal(unreadable.events.length, 0);
+  assert.match(unreadable.diag ?? '', /replay event 0 .*type=99/);
+  retryEvents.replace(0, hookEvent(44, 2));
+  const retried = readCombatReplay(contextWithReplay(retryReplay));
+  assert.equal(retried.replayReset, true);
+  assert.equal(retried.deltaComplete, true, retried.diag ?? undefined);
+  assert.equal(retried.eventsFrom, 0);
+  assert.equal(retried.events[0].hookId, 44);
+
+  // A concurrent list mutation invalidates the entire delta. A stable retry
+  // returns the same event index, proving that no half-read is committed.
+  let mutateDuringRead = true;
+  const mutatingEvent = new FakeObject({}, { eventType: 2, playerId: 123, hookId: 55, gameActionType: 3 }, 'CombatReplayEvent');
+  const originalGetField = mutatingEvent.getFieldValue.bind(mutatingEvent);
+  mutatingEvent.getFieldValue = (key: string) => {
+    const value = originalGetField(key);
+    if (key === 'eventType' && mutateDuringRead) {
+      mutateDuringRead = false;
+      unstableEvents.bumpRevision();
+    }
+    return value;
+  };
+  const unstableEvents = new FakeList([mutatingEvent]);
+  const unstableReplay = makeReplay('replay-unstable', unstableEvents);
+  const unstable = readCombatReplay(contextWithReplay(unstableReplay));
+  assert.equal(unstable.deltaComplete, false);
+  assert.equal(unstable.events.length, 0);
+  const stable = readCombatReplay(contextWithReplay(unstableReplay));
+  assert.equal(stable.deltaComplete, true, stable.diag ?? undefined);
+  assert.equal(stable.eventsFrom, 0);
+  assert.equal(stable.events[0].hookId, 55);
+
+  // A reader restart can recover an arbitrarily long combat in bounded,
+  // ordered batches instead of getting permanently stuck behind a size guard.
+  const longEvents = new FakeList(
+    Array.from({ length: 2050 }, (_, index) => hookEvent(index, 1))
+  );
+  const longReplay = makeReplay('replay-long', longEvents);
+  const firstBatch = readCombatReplay(contextWithReplay(longReplay));
+  assert.equal(firstBatch.deltaComplete, true, firstBatch.diag ?? undefined);
+  assert.equal(firstBatch.eventCount, 2050);
+  assert.equal(firstBatch.eventsFrom, 0);
+  assert.equal(firstBatch.events.length, 2048);
+  assert.equal(firstBatch.events[2047].index, 2047);
+  const secondBatch = readCombatReplay(contextWithReplay(longReplay));
+  assert.equal(secondBatch.deltaComplete, true, secondBatch.diag ?? undefined);
+  assert.equal(secondBatch.eventsFrom, 2048);
+  assert.equal(secondBatch.events.length, 2);
+  assert.equal(secondBatch.events[0].index, 2048);
+  assert.equal(secondBatch.events[1].index, 2049);
+
+  // The main-process accumulator checks ordering independently and only
+  // marks a long replay ready after every bounded batch has been appended.
+  const accumulator = new CombatReplayAccumulator();
+  const accumulatedFirst = accumulator.apply(firstBatch);
+  assert.equal(accumulatedFirst.state.status, 'recording');
+  assert.equal(accumulatedFirst.state.headerComplete, true);
+  assert.equal(accumulatedFirst.state.eventsComplete, false);
+  assert.equal(accumulatedFirst.state.complete, false);
+  assert.equal(accumulatedFirst.state.events.length, 2048);
+  const accumulatedSecond = accumulator.apply(secondBatch);
+  assert.equal(accumulatedSecond.state.status, 'recording');
+  assert.equal(accumulatedSecond.state.eventsComplete, true);
+  assert.equal(accumulatedSecond.state.complete, true);
+  assert.equal(accumulatedSecond.state.events.length, 2050);
+  assert.equal(accumulatedSecond.state.events[2049]?.index, 2049);
+  const unavailableDelta = {
+    ...secondBatch,
+    status: 'unavailable' as const,
+    diag: 'temporary Scry read failure'
+  };
+  const preserved = accumulator.apply(unavailableDelta);
+  assert.equal(preserved.state.status, 'unavailable');
+  assert.equal(preserved.state.complete, false);
+  assert.equal(preserved.state.events.length, 2050);
+  const recovered = accumulator.apply({ ...secondBatch, status: 'recording', events: [], eventsFrom: 2050, deltaComplete: true });
+  assert.equal(recovered.state.status, 'recording');
+  assert.equal(recovered.state.complete, true);
+  assert.equal(recovered.state.events.length, 2050);
+
+  const gap = accumulator.apply({
+    ...secondBatch,
+    eventsFrom: 3,
+    events: [hookEvent(88, 1) as never]
+  });
+  assert.equal(gap.state.status, 'incomplete');
+  assert.equal(gap.state.complete, false);
+  assert.match(gap.state.diag ?? '', /replay gap/);
+
+  // Replacing the replay object resets the absolute event cursor.
+  const replacementEvents = new FakeList([resumeEvent(99)]);
+  const replacement = makeReplay('replay-2', replacementEvents);
+  const reset = readCombatReplay(contextWithReplay(replacement));
+  assert.equal(reset.replayReset, true);
+  assert.equal(reset.eventsFrom, 0);
+  assert.equal(reset.events[0].actionId, 99);
+
+  // Writer inactive is an explicit reset, not a stale replay.
+  const inactive = readCombatReplay(contextWithReplay(null));
+  assert.equal(inactive.status, 'inactive');
+  assert.equal(inactive.deltaComplete, true, inactive.diag ?? undefined);
+  assert.equal(inactive.replayReset, true);
+
+  // Missing private-field access must fail closed rather than inventing an empty replay.
+  const brokenWriter = new FakeObject({}, {}, 'CombatReplayWriter');
+  const brokenManager = new FakeObject({ CombatReplayWriter: brokenWriter }, {}, 'RunManager');
+  const brokenClass = new FakeObject({ Instance: brokenManager }, {}, 'RunManagerType');
+  const unavailable = readCombatReplay({
+    getClass: () => brokenClass as never
+  } as unknown as GodotContext);
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.deltaComplete, false);
+  assert.match(unavailable.diag ?? '', /field/i);
+}

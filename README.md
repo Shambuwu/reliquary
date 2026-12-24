@@ -44,15 +44,26 @@ rebuilt from scratch on Electron + React.
   per-group draw-% and card counts. Collapsible, and draggable to reposition — and with the
   **Movable deck tracker** setting on, you can place it anywhere and drag its corner to set the
   space it may use; the cards arrange themselves to fit.
-- **Draft advice** — deck-conditioned *"for your deck"* letter grades on card rewards,
-  choose-a-card, and shop cards, alongside global tier, win-rate, pick-rate, and the owned
-  cards driving each pick. An animated placeholder shows while a grade is still loading.
+- **Draft advice** — a shared 0–100 heuristic rating for card rewards, choose-a-card,
+  shops and the run watchlist, alongside community tier, pick rate, run-win impact and
+  the evidence available for your deck. An unavailable observation is not a zero.
+  The Skip panel shows the highest available card rating and historical community skip
+  frequency, not an independently calculated Skip recommendation.
 - **Attack forecast** — total incoming damage and hit count from enemy intents, in combat.
 - **The Codex** — a full in-app compendium of every card, relic, and potion, powered by
   Spire Codex community data (1M+ runs). Four views per kind — art grid, reading list,
   S–F tier list, and a sortable metrics table — filtered by search, type, rarity, keyword,
   and colour, sliced by cohort (Solo/2P/…/A10) and character, with pinning, comparisons,
   and keyword tooltips throughout.
+- **SpireNet combat engine** — a dedicated dashboard tab explains the local simulation engine,
+  checks the exact installed game build, shows host and worker status, and installs or repairs
+  the game-specific host directly from Reliquary. Game assemblies and localization stay on
+  your PC; Reliquary prepares the isolated host locally and starts workers automatically for
+  complete live combat replays. Supported builds are shown in the tab.
+- **Combat Advisor** — when a live state and its replay are verified against the local host,
+  displays SpireNet policy suggestions and bounded action previews. Each preview identifies
+  its stopping reason or hidden steps; planned End Turn does not simulate the enemy phase.
+  A rejected or incomplete state deliberately withholds advice rather than guessing.
 - **Living Spire home** — the companion window opens on a living title scene: four relic gems
   orbit the spire's crown carrying Game / Overlay / Advisor / Live-data health, and one line
   under the title names what is happening (and what to do next, when something is needed).
@@ -133,8 +144,8 @@ every score shown.
 ## Requirements
 
 - Windows 10/11
-- Node.js 20+
 - Slay the Spire 2
+- Node.js 20+ for building from source (not needed by the packaged overlay)
 
 ## Getting started
 
@@ -143,17 +154,28 @@ every score shown.
 Grab the installer from the
 [latest release](https://github.com/Shambuwu/reliquary/releases/latest) —
 `Reliquary-<version>-KZS-Edition-setup.exe` — and run it. It installs for the current user with no prompts
-and no elevation, which is also what lets updates apply silently later. Everything it needs is
-bundled; there are no extra steps. Launch Reliquary, then start Slay the Spire 2 (either order works).
+and no elevation, which is also what lets updates apply silently later. The standard overlay
+is bundled. The optional SpireNet combat engine additionally needs a supported local game build
+and its managed setup. Launch Reliquary, then start Slay the Spire 2 (either order works).
 
 Windows SmartScreen will warn on first run because the installer is unsigned: choose
 **More info → Run anyway**. When a new version ships, Reliquary
 [offers it to you](#updates) — nothing installs unless you ask.
 
+### Set up or repair the Combat Advisor
+
+Open the **SpireNet** tab and use its setup action for your supported installed game build.
+The dashboard reports the verified profile, host status and replay matching. After updating
+from a build with older host patches to development build 0.10.94 or later, select
+**Repair SpireNet** and let it finish so the locally compiled host uses the updated card-cost
+comparison. An app update alone does not replace an already-installed host. If matching fails,
+report the exact mismatch and supported game profile; see [combat diagnostics](docs/combat-preview-coverage.md)
+and [local card-cost parity](docs/card-cost-parity.md).
+
 ### Build from source (development)
 
 ```bash
-npm install
+npm ci
 npm run dev          # launches the dashboard + overlay (electron-vite)
 ```
 
@@ -166,7 +188,7 @@ $env:SPECTRA_STUB = 1; npm run dev
 Build a Windows installer (NSIS → `release/`):
 
 ```bash
-npm install --save-dev electron-builder
+npm ci
 npm run dist
 ```
 
@@ -175,6 +197,31 @@ Regenerate the app icon (`build/icon.ico` + `resources/icon.png`):
 ```bash
 npm run icon
 ```
+
+## Tests and development builds
+
+```bash
+npm run recommendation:selfcheck
+npm run combat:selfcheck
+npm run scry:reader:selfcheck
+npm run spirenet:selfcheck
+npm run typecheck
+npm run build
+```
+
+Windows CI also runs the SpireNet host/patch and installer checks and publishes a CI artifact.
+The full game-backed beta smoke test requires the configured archive secrets; otherwise it is
+explicitly skipped. Automated fixtures are not a live game test. CI artifacts from pull requests
+are test builds, not published releases; the release download above always points to the latest
+published release. See the [development changelog](CHANGELOG.md).
+
+**Known limits:** current ratings are uncalibrated heuristics. The data source does not establish
+an independent Skip utility, the actual Act-clear effect of a card, or prospective build-starter
+value. Incomplete coach evidence is excluded, while true zeros and supported negative context
+remain meaningful. Card badge positioning is based on available game-memory geometry; exact
+native transforms, clipping and animation attachment still need live validation. See
+[score evidence](docs/recommendation-evidence.md), [context evidence](docs/context-evidence-coverage.md)
+and [Skip anchoring](docs/skip-context-anchor.md).
 
 ## The native module
 

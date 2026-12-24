@@ -2,10 +2,10 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, spirenet-policy-integration]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, spirenet-policy-integration, fix/card-modifier-readability, fix/recommendation-score-evidence, fix/card-badge-bounds, fix/skip-abstention, fix/search-diagnostics, fix/badge-readability, fix/local-card-cost-parity, fix/skip-context-anchor]
   workflow_dispatch:
 
 concurrency:
@@ -28,6 +28,44 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.14.11
+
+      - name: SpireNet Windows setup bootstrap smoke test
+        shell: powershell
+        run: ./scripts/spirenet-install-bootstrap-smoke.ps1
+
+      # Configure these repository secrets to enable the full game-backed test:
+      # STS2_BETA_ARCHIVE_URL, STS2_BETA_ARCHIVE_SHA256, and optionally
+      # STS2_BETA_ARCHIVE_TOKEN for a private HTTPS download.
+      - name: SpireNet full beta installation smoke test
+        shell: powershell
+        env:
+          STS2_BETA_ARCHIVE_URL: ${{ secrets.STS2_BETA_ARCHIVE_URL }}
+          STS2_BETA_ARCHIVE_SHA256: ${{ secrets.STS2_BETA_ARCHIVE_SHA256 }}
+          STS2_BETA_ARCHIVE_TOKEN: ${{ secrets.STS2_BETA_ARCHIVE_TOKEN }}
+        run: ./scripts/spirenet-install-full-smoke.ps1
+
+      - name: Recommendation evidence and provider regression checks
+        run: npm run recommendation:selfcheck
+
+      - name: Combat model self-check
+        run: npm run combat:selfcheck
+
+      - name: Scry enemy reader and overlay persistence self-check
+        run: npm run scry:reader:selfcheck
+
+      - name: SpireNet v1.1 and v2.2 pretrained-policy host compatibility
+        run: npm run headless:patch:selfcheck
+
+      - name: SpireNet dashboard and installer contract self-check
+        run: npm run spirenet:selfcheck
 
       - name: Typecheck
         run: npm run typecheck

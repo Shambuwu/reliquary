@@ -20,6 +20,7 @@ import {
   type UpdateCommand,
   type UpdateState,
   type Sts2Settings,
+  type SpireNetRuntimeState,
   type StubScenario,
   type TrackerState,
   type WindowAction
@@ -140,6 +141,28 @@ const api: SpectraApi = {
     const listener = (_e: unknown, message: JournalPushMessage): void => cb(message)
     ipcRenderer.on(IPC.JournalPush, listener)
     return () => ipcRenderer.removeListener(IPC.JournalPush, listener)
+  },
+
+  onSpireNetStatus(cb: (state: SpireNetRuntimeState) => void): () => void {
+    const listener = (_e: unknown, state: SpireNetRuntimeState): void => cb(state)
+    ipcRenderer.on(IPC.SpireNetStatus, listener)
+    return () => ipcRenderer.removeListener(IPC.SpireNetStatus, listener)
+  },
+
+  spireNetStatus(): Promise<SpireNetRuntimeState> {
+    return ipcRenderer.invoke(IPC.SpireNetStatusRequest)
+  },
+
+  spireNetInstall(): Promise<SpireNetRuntimeState> {
+    return ipcRenderer.invoke(IPC.SpireNetInstall)
+  },
+
+  spireNetChooseGameDirectory(): Promise<SpireNetRuntimeState> {
+    return ipcRenderer.invoke(IPC.SpireNetChooseGameDir)
+  },
+
+  spireNetDownloadModels(): Promise<SpireNetRuntimeState> {
+    return ipcRenderer.invoke(IPC.SpireNetDownloadModels)
   },
 
   onUpdate(cb: (state: UpdateState) => void): () => void {

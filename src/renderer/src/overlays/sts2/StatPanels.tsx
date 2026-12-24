@@ -1,3 +1,5 @@
+import { hasVisibleCardBounds } from '@shared/cardBadgeBounds'
+import { scoreCoverage } from '@shared/recommendationScore'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import styled, { keyframes } from 'styled-components'
 import type { Sts2LayoutState, Sts2Rect, Sts2SkipRecommendation, Sts2StatPanel } from '@shared/types'
@@ -30,6 +32,8 @@ export function StatPanels({
   skipRecommendationPending?: boolean
   showHoverPanels?: boolean
 }): JSX.Element {
+  // Never clamp invalid/offscreen card geometry into visible ghost badges.
+  panels = panels.filter(panel => !(panel.isCard || panel.id?.toUpperCase() === 'SKIP') || hasVisibleCardBounds(panel))
   // Match the original: only the item the game reports as hovered shows its full
   // stat tip (renderer `hoveredCard = cards?.find(x => x.isHovered)`), so at most
   // one panel is on screen at a time instead of every item's tip overlapping.
@@ -72,56 +76,38 @@ function GoldIndicator({ gold }: { gold: number }): JSX.Element {
 }
 
 function SkipRecommendationBadge({
-  panel,
-  recommendation,
-  pending
+  panel, recommendation, pending
 }: {
   panel: Sts2StatPanel
   recommendation: Sts2SkipRecommendation | null
   pending: boolean
-}): JSX.Element {
-  const left = Math.max(12, Math.min(88, panel.x * 100))
-  const bottom = Math.max(3, Math.min(90, (panel.y + panel.h / 2) * 100))
-  const skipFavoured = recommendation?.decision === 'SKIP'
+}): JSX.Element | null {
+  // Do not clamp an unreadable/offscreen Skip button into a visible badge.
+  if (!hasVisibleCardBounds(panel)) return null
+  const bottom = panel.y + panel.h / 2
   const communitySkipRate = recommendation?.communitySkipRate ?? panel.badge?.pickRate ?? null
-  const title = recommendation
-    ? `Relative skip score ${recommendation.skipScore}/100. ${recommendation.decision === 'SKIP' ? 'Skipping is favoured.' : 'Taking a card is favoured.'} This is a relative comparison score, not a probability. Run WR is the historical win rate of the nearest winning archetype for the current deck, not a prediction of this run. Best offered card: ${recommendation.bestCardName} (${recommendation.bestCardScore}/100).`
-    : pending
-      ? 'Comparing the offered cards against the current deck and relics.'
-      : 'No deck-specific Skip estimate is available for this reward. The community skip rate is shown as context only.'
+  const offers = recommendation?.communitySkipOffers ?? panel.badge?.sample ?? null
+  const coverage = recommendation?.ratedOffers != null && recommendation.totalOffers != null
+    ? `${recommendation.ratedOffers}/${recommendation.totalOffers} cards rated` : 'rating coverage unavailable'
+  const best = recommendation
+    ? `Highest rated: ${recommendation.bestCardName} · ${recommendation.bestCardScore}/100 (${coverage})`
+    : pending ? 'Loading card ratings…' : 'Card ratings unavailable'
+  const frequency = communitySkipRate == null ? 'Community skip rate unavailable'
+    : `Community skipped ${communitySkipRate.toFixed(1)}% · ${offers == null ? 'sample unavailable' : `${offers.toLocaleString()} offers`}`
+  const title = `${best}. ${frequency}. Historical frequency is not advice. No independent Skip estimate.` +
+    (recommendation?.scoreEvidence ? ` ${scoreCoverage(recommendation.scoreEvidence)}` : '')
   return (
-    <SkipDecisionAnchor style={{ left: `${left}%`, top: `calc(${bottom}% + 8px)` }}>
-      <SkipDecisionButton
-        type="button"
-        disabled
-        $skip={skipFavoured}
-        title={title}
-        aria-label={title}
-      >
-        <SkipDecisionHeading>
-          {pending ? 'COMPARING OFFER' : recommendation ? (skipFavoured ? 'SKIP RECOMMENDED' : 'TAKE A CARD') : 'DECK SIGNAL UNAVAILABLE'}
-        </SkipDecisionHeading>
-        <SkipDecisionMetrics>
-          <SkipDecisionMetric>
-            <SkipDecisionLabel>RELATIVE SCORE</SkipDecisionLabel>
-            <SkipDecisionValue>{recommendation ? `${recommendation.skipScore}/100` : pending ? '…' : '—'}</SkipDecisionValue>
-          </SkipDecisionMetric>
-          <SkipDecisionDivider />
-          <SkipDecisionMetric>
-            <SkipDecisionLabel>ARCHETYPE RUN WR</SkipDecisionLabel>
-            <SkipDecisionValue>{recommendation?.runWinRate == null ? '—' : `${recommendation.runWinRate.toFixed(1)}%`}</SkipDecisionValue>
-          </SkipDecisionMetric>
-        </SkipDecisionMetrics>
-        {recommendation ? (
-          <SkipDecisionBest>
-            Best offer: {recommendation.bestCardName} · {recommendation.bestCardScore}
-            {communitySkipRate == null ? '' : ` · Community skip ${communitySkipRate.toFixed(1)}%`}
-          </SkipDecisionBest>
-        ) : (
-          <SkipDecisionBest>
-            {communitySkipRate == null ? 'Deck-specific estimate unavailable' : `Community skip ${communitySkipRate.toFixed(1)}% · historical frequency, not advice`}
-          </SkipDecisionBest>
-        )}
+    <SkipDecisionAnchor style={{
+      left: `${panel.x * 100}%`, top: `calc(${bottom * 100}% + 8px)`,
+      // Keep the centre on the real button; clip to available viewport space.
+      maxWidth: `${Math.min(panel.x, 1 - panel.x) * 200}vw`,
+      maxHeight: `max(0px, calc(${(1 - bottom) * 100}vh - 8px))`
+    }}>
+      <SkipDecisionButton role="note" title={title} aria-label={title}>
+        <SkipDecisionHeading>OFFER CONTEXT</SkipDecisionHeading>
+        <SkipDecisionBest>{best}</SkipDecisionBest>
+        <SkipDecisionBest>{frequency}</SkipDecisionBest>
+        <SkipDecisionBest>No independent Skip estimate</SkipDecisionBest>
       </SkipDecisionButton>
     </SkipDecisionAnchor>
   )
@@ -164,19 +150,19 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const top = `calc(${Math.max(2, Math.min(98, cardBottom))}% + 6px)`
   const heat = heatFor(stats.score)
   const label = stats.smithing
-    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 0} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
+    ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 'unavailable'} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
     : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
-  const title = stats.smithing
+  const baseTitle = stats.smithing
     ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
     : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act WR unavailable (Codex does not publish per-act card win impact) · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
+
+  const title = baseTitle + (panel.scoreEvidence ? ` · ${scoreCoverage(panel.scoreEvidence)}` : '')
 
   const emblem = (
     <BadgeEmblem>
       <ShieldArtwork score={stats.score} />
-      {stats.score != null && Math.round(stats.score) > 0 ? (
-        <ScoreNumber>{Math.round(stats.score)}</ScoreNumber>
-      ) : null}
-      <ScoreCaption>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreCaption>
+      <ScoreNumber>{stats.score == null ? '—' : Math.round(stats.score)}</ScoreNumber>
+      <ScoreCaption>SCORE</ScoreCaption>
     </BadgeEmblem>
   )
   const metrics = (
@@ -461,13 +447,15 @@ function heatFor(score: number | null): BadgeHeat {
 }
 
 function formatPercent(value: number | null): string {
-  return value == null ? '—' : `${Math.round(value)}%`
+  return value == null ? '—' : `${value.toFixed(1)}%`
 }
 
 function formatDelta(value: number | null): string {
   if (value == null) return '—'
-  const rounded = Math.round(value)
-  return `${rounded > 0 ? '+' : ''}${rounded}%`
+  if (value === 0) return '0.0%'
+  const magnitude = Math.abs(value)
+  const text = magnitude < 0.05 ? '<0.1' : magnitude.toFixed(1)
+  return `${value > 0 ? '+' : '−'}${text}%`
 }
 
 function toneFor(value: number | null): 'good' | 'bad' | 'muted' {
@@ -779,70 +767,35 @@ const SkipDecisionAnchor = styled.div`
   position: absolute;
   z-index: 24;
   transform: translateX(-50%);
+  width: 216px;
+  overflow: hidden;
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(0 3px 4px rgba(0,0,0,0.82));
 `
-const SkipDecisionButton = styled.button<{ $skip: boolean }>`
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  min-width: 154px;
-  max-width: 194px;
-  padding: 5px 8px 4px;
+const SkipDecisionButton = styled.div`
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
   color: #fff2d6;
-  background: ${(p) => p.$skip
-    ? 'linear-gradient(180deg, rgba(89, 39, 28, 0.97), rgba(38, 21, 21, 0.98))'
-    : 'linear-gradient(180deg, rgba(33, 72, 53, 0.97), rgba(16, 34, 30, 0.98))'};
-  border: 1px solid ${(p) => p.$skip ? 'rgba(255, 131, 79, 0.76)' : 'rgba(120, 214, 153, 0.72)'};
+  background: linear-gradient(180deg, #282734, #181820);
+  border: 1px solid rgba(208,174,116,0.55);
   border-radius: 7px;
-  box-shadow: inset 0 1px rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.6);
-  opacity: 1;
-  &:disabled { opacity: 1; cursor: default; }
+  box-shadow: inset 0 1px rgba(255,255,255,0.12);
 `
-const SkipDecisionHeading = styled.span`
-  margin-bottom: 4px;
+const SkipDecisionHeading = styled.div`
   color: #f5d69c;
   text-align: center;
-  font: 800 8px/1 'Montserrat', sans-serif;
+  font: 700 8px/1.3 system-ui, sans-serif;
   letter-spacing: 0.08em;
-  text-shadow: 0 1px 2px #000;
 `
-const SkipDecisionMetrics = styled.span`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-`
-const SkipDecisionMetric = styled.span`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-`
-const SkipDecisionLabel = styled.span`
-  color: #c6c1b5;
-  font: 700 7px/1 'Montserrat', sans-serif;
-  letter-spacing: 0.05em;
-`
-const SkipDecisionValue = styled.strong`
-  color: #fff1d2;
-  font: 800 13px/1 'Cascadia Code', monospace;
-  text-shadow: 0 1px 3px #000;
-`
-const SkipDecisionDivider = styled.span`
-  width: 1px;
-  align-self: stretch;
-  background: rgba(255,255,255,0.22);
-`
-const SkipDecisionBest = styled.span`
-  margin-top: 4px;
-  color: rgba(255, 239, 211, 0.78);
+const SkipDecisionBest = styled.div`
+  margin-top: 3px;
+  color: #d9d3c7;
   text-align: center;
-  white-space: nowrap;
-  font: 7px/1.2 'Montserrat', sans-serif;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  font: 10px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
 `
 
 const GoldAnchor = styled.div`
@@ -958,7 +911,8 @@ const ScoreNumber = styled.span`
   transform: translateY(-50%);
   color: #f7f1df;
   text-align: center;
-  font: 800 14px/1 'Kreon', Georgia, serif;
+  font: 800 18px/1 'Kreon', Georgia, serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.5px;
   text-shadow: 1px 2px 2px #000, 0 0 4px #000, 0 0 6px rgba(255, 238, 193, 0.26);
   pointer-events: none;
@@ -969,16 +923,19 @@ const ScoreCaption = styled.span`
   bottom: 1px;
   left: 0;
   right: 0;
-  color: #90949a;
+  color: #e0d9c8;
   text-align: center;
-  font: 600 9px/1 'Kreon', Georgia, serif;
+  font: 700 7px/1 system-ui, sans-serif;
+  letter-spacing: 1px;
   text-shadow: 0 1px 2px #000;
   pointer-events: none;
 `
 
 const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
+  min-width: 141px;
   align-items: stretch;
   min-height: 27px;
   overflow: hidden;
@@ -999,7 +956,7 @@ const MetricStrip = styled.div<{ $heat: BadgeHeat }>`
 
 const MetricCell = styled.div`
   display: flex;
-  min-width: 37px;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -1009,14 +966,17 @@ const MetricCell = styled.div`
 
 const MetricLabel = styled.span`
   color: #c1c9ca;
-  font: 700 8px/1 'Kreon', Georgia, serif;
+  font: 600 9px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
   text-shadow: 1px 1px 1px #000;
 `
 
 const MetricValue = styled.span<{ $tone?: 'good' | 'bad' | 'muted' }>`
   margin-top: 2px;
-  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ff9b72' : '#f0d47a'};
-  font: 700 11px/1 'Kreon', Georgia, serif;
+  color: ${(p) => p.$tone === 'good' ? '#9ee66b' : p.$tone === 'bad' ? '#ffb69c' : '#f0d47a'};
+  font: 700 11px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-shadow: 1px 1px 1px #000;
 `
 

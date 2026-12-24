@@ -13,6 +13,7 @@
 import {
   Dictionary,
   List,
+  ScryError,
   ScryObject,
   ScryGodotObject,
   Stack,
@@ -50,9 +51,11 @@ export class LocalCostModifier extends ScryObject {
   }
   modify(cost: number): number {
     const amount = this.Amount
-    if (this.Type === LOCAL_COST_ABSOLUTE) {
+    const type = this.Type
+    if (type === LOCAL_COST_ABSOLUTE) {
       return this.IsReduceOnly ? Math.min(cost, amount) : amount
     }
+    if (type !== 2) throw new Error('Unknown local cost modifier type')
     return this.IsReduceOnly ? Math.min(cost, cost + amount) : cost + amount
   }
 }
@@ -72,10 +75,28 @@ export class CardEnergyCost extends ScryObject {
   }
   getCurrentCost(): number {
     let cost = this._base
-    for (const modifier of this._localModifiers) {
-      if (modifier) cost = modifier.modify(cost)
+    // Match GetWithModifiers(Local): X costs and negative sentinels bypass locals.
+    if (cost < 0 || this.CostsX) return Math.max(0, cost)
+    const modifiers = this._localModifiers
+    const version = modifiers.version
+    for (const modifier of modifiers) {
+      if (!modifier) throw new Error('Unreadable local cost modifier')
+      cost = modifier.modify(cost)
     }
+    if (modifiers.version !== version) throw new Error('Local cost modifiers changed during read')
     return Math.max(0, cost)
+  }
+}
+
+export class CardModifierModel extends AbstractModel {
+  // EnchantmentModel and AfflictionModel both store Amount in _amount.
+  // Their inherited computed getters are not exposed reliably by native Scry.
+  get Amount(): number {
+    return this.number('_amount') as number
+  }
+  // Only enchantments have Status; afflictions never read this member.
+  get Status(): number {
+    return this.number('_status') as number
   }
 }
 
@@ -87,13 +108,13 @@ export class CardModel extends AbstractModel {
     const value = this.object('_energyCost', true)
     return value ? new CardEnergyCost(value) : null
   }
-  get Enchantment(): AbstractModel | null {
+  get Enchantment(): CardModifierModel | null {
     const value = this.object('Enchantment', true)
-    return value ? new AbstractModel(value) : null
+    return value ? new CardModifierModel(value) : null
   }
-  get Affliction(): AbstractModel | null {
+  get Affliction(): CardModifierModel | null {
     const value = this.object('Affliction', true)
-    return value ? new AbstractModel(value) : null
+    return value ? new CardModifierModel(value) : null
   }
   get _deckVersion(): AbstractModel | null {
     const value = this.object('_deckVersion', true)
@@ -130,7 +151,71 @@ export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
   }
+  get DrawPile(): CardPile {
+    return new CardPile(this.object('DrawPile'))
+  }
+  get DiscardPile(): CardPile {
+    return new CardPile(this.object('DiscardPile'))
+  }
+  get ExhaustPile(): CardPile {
+    return new CardPile(this.object('ExhaustPile'))
+  }
+  get PlayPile(): CardPile {
+    return new CardPile(this.object('PlayPile'))
+  }
+  get Stars(): number {
+    return this.number('_stars') as number
+  }
+  /**
+   * Current energy is held in the game's private backing field. The public
+   * Energy accessor returns this value, but the memory reader should prefer
+   * the field that is physically stored on PlayerCombatState.
+   */
+  get _energy(): number {
+    return this.number('_energy') as number
+  }
+  get Energy(): number {
+    return this.number('Energy') as number
+  }
 }
+
+/** Live combat power instance. The id and stack amount are observations only. */
+export class CombatPowerModel extends AbstractModel {
+  /** PowerModel getters are inherited and not surfaced on concrete Scry subclasses. */
+  get Amount(): number {
+    return this.number('_amount') as number
+  }
+  get SkipNextDurationTick(): boolean {
+    return this.boolean('_skipNextDurationTick') as boolean
+  }
+}
+
+export class RelicModel extends AbstractModel {
+  /**
+   * RelicModel stores the status enum in its private _status field. The
+   * v0.115 native Scry wrapper does not expose the inherited Status property,
+   * but it does expose the backing field through get().
+   */
+  get Status(): number {
+    return this.number('_status') as number
+  }
+  /**
+   * Wax and melted flags are stored directly in private fields in RelicModel.
+   * Read those fields because Scry's native property lookup does not surface
+   * these inherited C# properties on concrete relic instances.
+   */
+  get IsWax(): boolean {
+    return this.boolean('_isWax') as boolean
+  }
+  get IsMelted(): boolean {
+    return this.boolean('_isMelted') as boolean
+  }
+  get StackCount(): number {
+    return this.number('StackCount') as number
+  }
+}
+
+export class PotionModel extends AbstractModel {}
 
 export class Player extends ScryObject {
   private _netId: number | null = null
@@ -141,8 +226,14 @@ export class Player extends ScryObject {
   get Gold(): number {
     return this.number('Gold') as number
   }
+  get MaxEnergy(): number {
+    return this.number('MaxEnergy') as number
+  }
   get Character(): AbstractModel {
     return new AbstractModel(this.object('Character'))
+  }
+  get Creature(): Creature {
+    return new Creature(this.object('Creature'))
   }
   private _characterId: string | null = null
   getCharacterId(): string {
@@ -165,21 +256,74 @@ export class Player extends ScryObject {
     const value = this.object('Deck', true)
     return value ? new CardPile(value) : null
   }
-  /** Owned relics for the live run, used as context for synergy recommendations. */
-  get Relics(): List<AbstractModel> {
-    return new List(this.object('Relics'), AbstractModel)
+  /**
+   * Owned relics. Scry's native get() reads instance members, but cannot resolve
+   * these public IReadOnlyList properties on the game Player type. Read the
+   * underlying .NET List backing field directly instead.
+   */
+  get Relics(): List<RelicModel> {
+    return new List(this.object('_relics'), RelicModel)
+  }
+  /** PotionSlots is exposed as IReadOnlyList by the game; read its backing List. */
+  get PotionSlots(): List<PotionModel> {
+    return new List(this.object('_potionSlots'), PotionModel)
+  }
+}
+
+export class MoveState extends ScryObject {
+  get StateId(): string {
+    return this.string('StateId') as string
+  }
+}
+
+export class MonsterModel extends AbstractModel {
+  get NextMove(): MoveState {
+    try {
+      return new MoveState(this.object('NextMove'))
+    } catch {
+      // NextMove is declared on MonsterModel; read its generated backing field if inherited lookup fails.
+      return new MoveState(this.object('<NextMove>k__BackingField'))
+    }
   }
 }
 
 export class Creature extends ScryObject {
+  get Monster(): MonsterModel | null {
+    const value = this.object('Monster', true)
+    return value ? new MonsterModel(value) : null
+  }
   get _currentHp(): number {
     return this.number('_currentHp') as number
+  }
+  get _maxHp(): number {
+    return this.number('_maxHp') as number
+  }
+  get _block(): number {
+    return this.number('_block') as number
+  }
+  get _powers(): List<CombatPowerModel> {
+    return new List(this.object('_powers'), CombatPowerModel)
+  }
+  get Name(): string {
+    return this.string('Name') as string
+  }
+  get ModelId(): ModelId {
+    return new ModelId(this.object('ModelId'))
   }
 }
 
 export class CombatState extends ScryObject {
+  get RoundNumber(): number {
+    return this.number('RoundNumber') as number
+  }
   get CurrentSide(): number {
     return this.number('CurrentSide') as number
+  }
+  /** Ordered enemy creatures, matching the private CombatState._enemies backing member. */
+  get _enemies(): List<Creature> {
+    // Scry exposes .NET backing members through get(); its native wrapper does
+    // not implement getFieldValue(), so use the same path as _size/_items.
+    return new List(this.object('_enemies'), Creature)
   }
 }
 
@@ -1009,11 +1153,18 @@ export class CombatManager extends ScryObject {
     )
     return instance ? new CombatManager(instance) : null
   }
-  isInProgress(): boolean {
+  isInProgress(): boolean | null {
     try {
-      return this._turnState?.IsInProgress ?? false
+      const turnState = this._turnState
+      if (turnState) return turnState.IsInProgress
     } catch {
-      return this.boolean('IsInProgress') as boolean
+      // Fall through to the manager's stored property.
+    }
+    try {
+      const value = this.boolean('IsInProgress')
+      return typeof value === 'boolean' ? value : null
+    } catch {
+      return null
     }
   }
   get _turnState(): CombatTurnState | null {
@@ -1071,6 +1222,231 @@ export class LocalContext {
  * one multiplayer run — not one per character), and a run's identity survives
  * quit-and-resume precisely because `start_time` is written into it.
  */
+/**
+ * The game's own in-memory combat replay. It is the authoritative action
+ * journal for the current combat, unlike the UI polling-derived RunJournal
+ * play counts. Access to the writer's private _replay field is explicit and
+ * isolated here.
+ */
+export class CombatReplayEventModel extends ScryObject {
+  get EventType(): number {
+    return this.field('eventType') as number
+  }
+  get PlayerId(): string | null {
+    const value = this.field('playerId', true)
+    return value === null || value === undefined ? null : String(value)
+  }
+  get Action(): ScryObject | null {
+    const value = this.field('action', true)
+    return value ? new ScryObject(value) : null
+  }
+  get HookId(): number | null {
+    return this.field('hookId', true) as number | null
+  }
+  get ActionId(): number | null {
+    return this.field('actionId', true) as number | null
+  }
+  get GameActionType(): number | null {
+    return this.field('gameActionType', true) as number | null
+  }
+  get ChoiceId(): number | null {
+    return replayInteger(this.field('choiceId', true))
+  }
+
+  get ChoiceResult(): ReplayChoice | null {
+    const raw = this.field('playerChoiceResult', true)
+    if (!raw) return null
+    const direct = new ReplayChoice(raw)
+    // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
+    if (direct.ChoiceType !== null) return direct
+    if (direct.field('hasValue', true) !== true) return null
+    return new ReplayChoice(direct.object('value'))
+  }
+}
+
+function replayInteger(value: unknown): number | null {
+  if (value && typeof value === 'object') {
+    const boxed = new ScryObject(value)
+    try {
+      value = boxed.field('value__') // CLR enum
+    } catch {
+      if (boxed.field('hasValue', true) !== true) return null
+      value = boxed.field('value')
+    }
+  }
+  const n = typeof value === 'bigint' ? Number(value) : value
+  return typeof n === 'number' && Number.isSafeInteger(n) ? n : null
+}
+
+class ReplayChoice extends ScryObject {
+  private type?: number | null
+  get ChoiceType(): number | null {
+    if (this.type !== undefined) return this.type
+    try {
+      return this.type = replayInteger(this.field('type', true))
+    } catch {
+      return this.type = null
+    }
+  }
+  get ChoiceIndexes(): number[] | null {
+    try {
+      const listValue = this.field('indexes', true)
+      if (!listValue) return null
+      const list = new List<number>(listValue)
+      const indexes: number[] = []
+      for (const raw of list) {
+        const index = replayInteger(raw)
+        if (index === null || index < -1 || index > 0x7fffffff) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
+  get ChoiceCombatCardIndexes(): number[] | null {
+    try {
+      const listValue = this.field('combatCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const indexes: number[] = []
+      for (const card of list) {
+        if (!card) return null
+        const index = card.number('CombatCardIndex', true)
+        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
+
+  get ChoiceDeckCardIndexes(): number[] | null {
+    try {
+      const listValue = this.field('deckCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const indexes: number[] = []
+      for (const card of list) {
+        if (!card) return null
+        const index = card.number('DeckIndex', true)
+        if (typeof index !== 'number' || !Number.isInteger(index)) return null
+        indexes.push(index)
+      }
+      return indexes
+    } catch {
+      return null
+    }
+  }
+
+  get ChoiceCanonicalCardIds(): string[] | null {
+    try {
+      const listValue = this.field('canonicalCards', true)
+      if (!listValue) return null
+      const list = new List<ScryObject>(listValue, ScryObject)
+      const ids: string[] = []
+      for (const card of list) {
+        if (!card) return null
+        const id = card.object('Id', true)
+        const entry = id ? new ScryObject(id).string('Entry', true) : null
+        if (!entry) return null
+        ids.push(entry)
+      }
+      return ids
+    } catch {
+      return null
+    }
+  }
+}
+
+export class CombatReplayModel extends ScryObject {
+  get Version(): string {
+    return this.field('version') as string
+  }
+  get GitCommit(): string {
+    return this.field('gitCommit') as string
+  }
+  get ModelIdHash(): number {
+    return this.field('modelIdHash') as number
+  }
+  get ChoiceIds(): number[] {
+    const list = new List<number>(this.field('choiceIds'))
+    const out: number[] = []
+    for (const value of list) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw new ScryError('replay choiceIds contains an invalid value')
+      }
+      out.push(value)
+    }
+    return out
+  }
+  get NextActionId(): number {
+    return this.field('nextActionId') as number
+  }
+  get NextChecksumId(): number {
+    return this.field('nextChecksumId') as number
+  }
+  get NextHookId(): number {
+    return this.field('nextHookId') as number
+  }
+  get RewardIds(): number[] {
+    const list = new List<number>(this.field('rewardIds'))
+    const out: number[] = []
+    for (const value of list) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw new ScryError('replay rewardIds contains an invalid value')
+      }
+      out.push(value)
+    }
+    return out
+  }
+  get CheckpointStartTime(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      return checkpoint ? checkpoint.number('StartTime', true) : null
+    } catch {
+      return null
+    }
+  }
+  get CheckpointActIndex(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      return checkpoint ? checkpoint.number('CurrentActIndex', true) : null
+    } catch {
+      return null
+    }
+  }
+  get CheckpointPlayerCount(): number | null {
+    try {
+      const checkpoint = this.Checkpoint
+      if (!checkpoint) return null
+      const players = new List(checkpoint.object('Players'))
+      return players.length
+    } catch {
+      return null
+    }
+  }
+  get Checkpoint(): ScryObject | null {
+    const value = this.field('serializableRun', true)
+    return value ? new ScryObject(value) : null
+  }
+  get Events(): List<CombatReplayEventModel> {
+    return new List(this.field('events'), CombatReplayEventModel)
+  }
+  get ChecksumCount(): number {
+    return new List(this.field('checksumData')).length
+  }
+}
+
+export class CombatReplayWriterModel extends ScryObject {
+  /** Null outside a recorded map-point / combat interval. */
+  get Replay(): CombatReplayModel | null {
+    const value = this.field('_replay', true)
+    return value ? new CombatReplayModel(value) : null
+  }
+}
+
 export class RunManager extends ScryObject {
   static getInstance(context: GodotContext): RunManager | null {
     const instance = getValidOrNull(
@@ -1087,6 +1463,12 @@ export class RunManager extends ScryObject {
   get State(): RunState | null {
     const value = this.object('State', true)
     return value ? new RunState(value) : null
+  }
+
+  /** The game's own combat action recorder, active in normal non-TestMode runs. */
+  get CombatReplayWriter(): CombatReplayWriterModel | null {
+    const value = this.object('CombatReplayWriter', true)
+    return value ? new CombatReplayWriterModel(value) : null
   }
 }
 
@@ -1112,11 +1494,18 @@ export class ReleaseInfoManager extends ScryObject {
 export function findLocalPlayer(context: GodotContext, run: NRun): Player | null {
   const state = run._state
   if (!state) return null
+  const players = state._players
   const localNetId = LocalContext.NetId(context)
-  for (const player of state._players) {
-    if (player && player.NetId === localNetId) return player
+  let onlyPlayer: Player | null = null
+  let playerCount = 0
+  for (const player of players) {
+    if (!player) continue
+    onlyPlayer = player
+    playerCount++
+    if (localNetId !== null && player.NetId === localNetId) return player
   }
-  return null
+  // The only member in a one-player run is unambiguous. Never guess in multiplayer.
+  return playerCount === 1 ? onlyPlayer : null
 }
 
 /** Everything one walk of `RunState._players` can answer. */
@@ -1160,11 +1549,10 @@ export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null
   if (!state) return null
   const players = state._players
   const localNetId = LocalContext.NetId(context)
-  // A null local NetId (the game is between sessions, or the field moved) means
-  // we cannot tell our seat from anyone else's. Report the count — which is
-  // still true — and claim nothing about who is who, rather than listing the
-  // local player as a stranger.
-  if (localNetId === null) return { count: players.length, local: null, otherCharacterIds: [] }
+  // Missing LocalContext.NetId is recoverable only for a one-player run.
+  if (localNetId === null) {
+    return { count: players.length, local: players.length === 1 ? players.at(0) ?? null : null, otherCharacterIds: [] }
+  }
 
   let local: Player | null = null
   const otherCharacterIds: string[] = []
@@ -1177,6 +1565,7 @@ export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null
     const id = safeRead(() => player.getCharacterId(), null)
     if (id) otherCharacterIds.push(id)
   }
+  if (!local && players.length === 1) local = players.at(0) ?? null
   return { count: players.length, local, otherCharacterIds }
 }
 

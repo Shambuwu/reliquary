@@ -1,5 +1,5 @@
 import { app, ipcMain, globalShortcut, Menu, shell, type BrowserWindow } from 'electron'
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
 import { OverlayWindow } from './overlay/OverlayWindow'
@@ -17,6 +17,13 @@ import type { RawSnapshot } from './scry/readerProtocol'
 import { RunStore, resolveRunsDir, serializeRun } from './journal/RunStore'
 import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
+import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
+import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { HandSettlement, PendingFailure } from './headless/HandSettlement'
+import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
+import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
+import { SpireNetManager } from './headless/SpireNetManager'
+import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
 import {
   AnalysisRunner,
   type AnalysisAdvisor,
@@ -51,7 +58,11 @@ import {
   type DiagnosticsState,
   type KeyedSnapshot,
   type Sts2Key,
+  type Sts2CombatReplayState,
+  type Sts2CombatAdvisorStep,
+  type Sts2HeadlessAdvisorState,
   type Sts2Settings,
+  type SpireNetRuntimeState,
   type StubScenario,
   type TrackerState,
   type WindowAction
@@ -136,6 +147,52 @@ let saveScribe: SaveScribe | null = null
 let settingsStore: SettingsStore | null = null
 let updater: UpdateManager | null = null
 let usingScry = false
+let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
+let latestRawCombatSnapshot: RawSnapshot | null = null
+let lastCheckpointTelemetryToken: string | null = null
+let spireNetHostPool: SpireNetHostPool | null = null
+let spireNetManager: SpireNetManager | null = null
+let spireAdvisorRuntime: SpireAdvisorRuntime | null = null
+let headlessVerificationInFlight = false
+let activeHeadlessAttemptKey: string | null = null
+let pendingHeadlessAttemptKey: string | null = null
+let lastHeadlessAttemptKey: string | null = null
+let headlessStabilityCandidateKey: string | null = null
+let headlessStabilityCandidatePolls = 0
+let lastHeadlessStabilityPollSeq = 0
+let shuttingDown = false
+let changingHost = false
+const turnMemory = new TurnMemory()
+const handSettlement = new HandSettlement()
+let drawing = false
+type AdvisorUpdate = Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>
+const pendingFailure = new PendingFailure<AdvisorUpdate>()
+
+function deferFailure(key: string, update: AdvisorUpdate): void {
+  pendingFailure.hold(key, update, performance.now())
+  publishHeadlessAdvisor({ status: 'preparing', detail: 'Checking turn…', liveStateMatch: null })
+}
+let headlessAdvisorState: Sts2HeadlessAdvisorState = {
+  status: 'idle',
+  detail: 'Waiting for a complete live combat replay checkpoint.',
+  replayEvents: 0,
+  comparedFields: 0,
+  liveStateMatch: null,
+  gameVersion: null,
+  gameCommit: null,
+  updatedAt: Date.now(),
+  rngValidation: null,
+  recommendation: null,
+  alternatives: [],
+  searchNodes: 0,
+  rootActionsEvaluated: 0,
+  rootActionsTotal: 0,
+  searchDepth: 0,
+  searchBudgetMs: 0,
+  searchElapsedMs: 0,
+  searchComplete: false,
+  confidence: null
+}
 let journalDemo: JournalDemoDriver | null = null
 
 /**
@@ -203,6 +260,16 @@ function diagnostics(): DiagnosticsState {
     scenario: stub?.getScenario() ?? 'combat',
     codex: usingScry ? scryProvider?.codexStatus ?? null : null,
     telemetry: telemetry.status(),
+    combatReplay: latestLiveCombatCheckpoint ? {
+      status: latestLiveCombatCheckpoint.replay.status,
+      headerComplete: latestLiveCombatCheckpoint.replay.headerComplete,
+      eventsComplete: latestLiveCombatCheckpoint.replay.eventsComplete,
+      complete: latestLiveCombatCheckpoint.replay.complete,
+      eventCount: latestLiveCombatCheckpoint.replay.eventCount,
+      decodedEvents: latestLiveCombatCheckpoint.replay.events.length,
+      checkpointStatus: latestLiveCombatCheckpoint.save?.status ?? null,
+      checkpointDiag: latestLiveCombatCheckpoint.save?.diag ?? null
+    } : null,
     appVersion: APP_VERSION,
     readerRestarts: usingScry ? scryProvider?.readerRestarts ?? 0 : 0,
     snapshotAgeMs: usingScry ? scryProvider?.snapshotAgeMs ?? null : null,
@@ -275,6 +342,811 @@ function emitSnapshot(snap: KeyedSnapshot): void {
   }
   broadcast(IPC.Data, snap)
 }
+
+
+function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
+  const clearOldRecommendation = update.status !== undefined &&
+    update.status !== 'searching' &&
+    update.status !== 'recommended' &&
+    update.recommendation === undefined
+  headlessAdvisorState = {
+    ...headlessAdvisorState,
+    ...update,
+    ...(clearOldRecommendation ? {
+      turnNote: undefined,
+      recommendation: null,
+      alternatives: [],
+      searchNodes: 0,
+      rootActionsEvaluated: 0,
+      rootActionsTotal: 0,
+      searchDepth: 0,
+      searchElapsedMs: 0,
+      searchComplete: false,
+      confidence: null,
+      policyWinProbability: null,
+      policyValue: null,
+      policyEntropy: null,
+      policyModel: null,
+      policyModelFile: null,
+      policyCharacter: null,
+      policyInferenceMs: null
+    } : {}),
+    updatedAt: Date.now()
+  }
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
+}
+
+
+function headlessRevisionHash(value: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/** Identifies the newest replay prefix and live combat state, including in-progress updates. */
+function currentHeadlessRevisionKey(): string | null {
+  const checkpoint = latestLiveCombatCheckpoint
+  const raw = latestRawCombatSnapshot
+  if (!checkpoint || !raw) return null
+
+  const replay = checkpoint.replay
+  const rawReplay = raw.combatReplay
+  const liveState = buildHeadlessLiveState(raw)
+  const signature = JSON.stringify({
+    replayToken: replay.replayToken,
+    replayVersion: replay.version,
+    replayCommit: replay.gitCommit,
+    replayModelIdHash: replay.modelIdHash,
+    replayEventCount: replay.eventCount,
+    replayEvents: replay.events,
+    replayHeader: {
+      nextActionId: replay.nextActionId,
+      nextChecksumId: replay.nextChecksumId,
+      nextHookId: replay.nextHookId,
+      choiceIds: replay.choiceIds,
+      rewardIds: replay.rewardIds
+    },
+    rawReplay: rawReplay ? {
+      replayToken: rawReplay.replayToken,
+      eventCount: rawReplay.eventCount,
+      deltaComplete: rawReplay.deltaComplete
+    } : null,
+    liveState: liveState.ok ? liveState.state : { invalid: liveState.reason }
+  })
+  return replay.replayToken + ':' + replay.eventCount + ':' + headlessRevisionHash(signature)
+}
+
+function unavailableSpireNetState(): SpireNetRuntimeState {
+  return {
+    status: 'error',
+    detail: 'SpireNet setup manager is not available in this launch.',
+    progress: null,
+    gameDir: null,
+    gameVersion: null,
+    gameCommit: null,
+    hostGameVersion: null,
+    hostGameCommit: null,
+    hostAvailable: false,
+    hostRunningWorkers: 0,
+    hostWorkerCount: 0,
+    updatedAt: Date.now(),
+    error: 'SpireNet setup manager is not available in this launch.'
+  }
+}
+
+function createSpireNetHostPool(): SpireNetHostPool | null {
+  if (process.platform !== 'win32' || !spireNetManager) return null
+  const runtime = spireNetManager.snapshot()
+  const root = spireNetManager.hostDir
+  const gameDirectory = spireNetManager.gameHostDirectory
+  if (!runtime.hostAvailable || runtime.status !== 'ready' || !gameDirectory || !existsSync(gameDirectory)) {
+    return null
+  }
+  const executable = join(root, 'SpireHost.exe')
+  const vocabulary = join(root, 'vocab')
+  if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
+  const configuredWorkers = Number(process.env['RELIQUARY_SPIRENET_WORKERS'] ?? 3)
+  const workers = Number.isFinite(configuredWorkers) ? Math.max(1, Math.min(4, Math.floor(configuredWorkers))) : 3
+  return new SpireNetHostPool(executable, vocabulary, workers, 45_000, {
+    gameDirectory,
+    dotnetRoot: spireNetManager.dotnetRoot,
+    onWorkerCount: (count) => spireNetManager?.setWorkerCount(count)
+  })
+}
+
+function getSpireAdvisorRuntime(): SpireAdvisorRuntime | null {
+  if (process.platform !== 'win32' || !spireNetManager) return null
+  const runtime = spireNetManager.snapshot()
+  if (
+    runtime.status !== 'ready' ||
+    runtime.hostGameVersion !== 'v0.115.0' ||
+    runtime.hostGameCommit !== '5b7e59a8' ||
+    runtime.modelLibrary?.status !== 'ready' ||
+    !existsSync(spireNetManager.policyServerScript)
+  ) {
+    return null
+  }
+  if (!spireAdvisorRuntime) {
+    spireAdvisorRuntime = new SpireAdvisorRuntime(
+      spireNetManager.policyServerScript,
+      spireNetManager.modelDirectory,
+      spireNetManager.vocabularyDirectory
+    )
+  }
+  return spireAdvisorRuntime
+}
+
+async function disposeSpireAdvisorRuntimeAndWait(): Promise<void> {
+  const runtime = spireAdvisorRuntime
+  spireAdvisorRuntime = null
+  await runtime?.disposeAndWait()
+}
+
+function policyHumanize(value: string | null | undefined): string {
+  return (value ?? '')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, letter => letter.toUpperCase())
+    .trim()
+}
+
+function policyStepKind(action: PolicyLegalAction): Sts2CombatAdvisorStep['kind'] {
+  switch (action.verb) {
+    case 'PlayCard': return 'play-card'
+    case 'UsePotion': return 'use-potion'
+    case 'DiscardPotion': return 'discard-potion'
+    case 'EndTurn': return 'end-turn'
+    case 'UndoEndTurn': return 'undo-end-turn'
+    case 'SelectCard':
+      switch (action.selection_kind) {
+        case 'HandDiscard': return 'discard-card'
+        case 'DeckRemoval': return 'remove-card'
+        case 'HandUpgrade':
+        case 'DeckUpgrade': return 'upgrade-card'
+        case 'DeckTransform': return 'transform-card'
+        case 'DeckEnchant': return 'enchant-card'
+        default: return 'select-card'
+      }
+    case 'Skip': return 'skip-selection'
+    case 'Cancel': return 'cancel-selection'
+    default: return 'other'
+  }
+}
+
+function policyStepLabel(action: PolicyLegalAction, kind: Sts2CombatAdvisorStep['kind']): string {
+  const card = policyHumanize(action.card_id ?? action.source_id)
+  const potion = policyHumanize(action.potion_id ?? action.source_id)
+  switch (kind) {
+    case 'play-card': return (card || 'Play card') + (action.card_upgrade ? '+' + action.card_upgrade : '')
+    case 'use-potion': return 'Use ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-potion': return 'Discard ' + (potion || ('potion ' + (action.source_index + 1)))
+    case 'discard-card': return 'Discard ' + (card || 'selected card')
+    case 'remove-card': return 'Remove ' + (card || 'selected card')
+    case 'upgrade-card': return 'Upgrade ' + (card || 'selected card')
+    case 'transform-card': return 'Transform ' + (card || 'selected card')
+    case 'enchant-card': return 'Enchant ' + (card || 'selected card')
+    case 'select-card': return 'Select ' + (card || 'card')
+    case 'skip-selection': return 'Skip selection'
+    case 'cancel-selection': return 'Cancel selection'
+    case 'end-turn': return 'End turn'
+    case 'undo-end-turn': return 'Undo end turn'
+    default: return policyHumanize(action.verb) || action.verb
+  }
+}
+
+function policyStep(action: PolicyLegalAction, energy: number): Sts2CombatAdvisorStep {
+  const kind = policyStepKind(action)
+  return {
+    kind,
+    label: policyStepLabel(action, kind),
+    verb: action.verb,
+    decisionKind: action.decision_kind,
+    selectionKind: action.selection_kind,
+    selectionPrompt: action.selection_prompt,
+    selectionPile: action.selection_pile,
+    sourceKind: action.source_kind,
+    sourceIndex: action.source_index,
+    sourceId: action.source_id,
+    cardId: action.card_id,
+    cardUpgrade: action.card_upgrade,
+    potionId: action.potion_id ?? (kind === 'use-potion' || kind === 'discard-potion' ? action.source_id : null),
+    targetId: action.target_id,
+    targetModelId: action.target_model_id,
+    targetName: action.target_name,
+    targetSide: action.target_side,
+    targetIsSelf: action.target_is_self,
+    targetType: action.target_type,
+    energyBefore: energy,
+    energyAfter: null
+  }
+}
+
+function buildPolicyAdvisorUpdate(
+  inference: SpireAdvisorInference,
+  summary: SpireNetShadowSummary,
+  replayEvents: number,
+  comparedFields: number,
+  gameVersion: string,
+  gameCommit: string
+): Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>> {
+  const snapshot = summary.decision_snapshot
+  if (!snapshot) throw new Error('SpireNet did not return the matched legal-action snapshot.')
+  const ranked = rankActions(inference, snapshot)
+  const energy = energyOf(snapshot)
+  const toRecommendation = (rankedAction: { action: PolicyLegalAction; probability: number }) => {
+    const step = policyStep(rankedAction.action, energy)
+    return {
+      label: step.label,
+      verb: step.verb,
+      cardId: step.cardId,
+      targetId: step.targetId,
+      score: rankedAction.probability,
+      probability: rankedAction.probability,
+      sequence: [step]
+    }
+  }
+
+  const top = ranked[0] ? toRecommendation(ranked[0]) : null
+  const alternatives = distinctOpenings(inference, snapshot).slice(1).map(toRecommendation)
+  const percent = top ? (top.probability * 100).toFixed(1) + '%' : null
+  const detail = top
+    ? 'Pretrained SpireNet policy recommends ' + top.label + ' (' + percent + '). The ranking is the checkpoint probability over the current game-engine legal actions.'
+    : 'The pretrained checkpoint returned no unmasked legal action. No fallback heuristic suggestion was generated.'
+
+  return {
+    status: top ? 'recommended' : 'verified',
+    detail,
+    replayEvents,
+    comparedFields,
+    liveStateMatch: true,
+    gameVersion,
+    gameCommit,
+    rngValidation: 'replayed-not-directly-compared',
+    recommendation: top,
+    alternatives,
+    searchNodes: 0,
+    rootActionsEvaluated: ranked.length,
+    rootActionsTotal: snapshot.action_count,
+    searchDepth: 1,
+    searchBudgetMs: 0,
+    searchElapsedMs: inference.infer_ms ?? 0,
+    searchComplete: true,
+    confidence: top ? 'policy' : 'uncertain',
+    policyWinProbability: inference.pwin ?? null,
+    policyValue: inference.value ?? null,
+    policyEntropy: inference.entropy ?? null,
+    policyModel: inference.model ?? null,
+    policyModelFile: inference.model_file ?? null,
+    policyCharacter: inference.model_character ?? inference.frame_character ?? null,
+    policyInferenceMs: inference.infer_ms ?? null
+  }
+}
+
+let blockedReplay: { token: string; event: string; since: number } | undefined
+
+function tryVerifyLatestCombat(pollSeq?: number): void {
+  if (shuttingDown || changingHost) return
+  const checkpoint = latestLiveCombatCheckpoint
+  const raw = latestRawCombatSnapshot
+
+  if (pollSeq !== undefined && raw) {
+    drawing = handSettlement.observe(raw, checkpoint?.replay.replayToken ?? null, performance.now())
+  }
+  if (drawing) {
+    pendingFailure.clear()
+    if (headlessAdvisorState.detail !== 'Drawing cards…') {
+      publishHeadlessAdvisor({ status: 'preparing', detail: 'Drawing cards…', liveStateMatch: null })
+    }
+    return
+  }
+
+  if (headlessVerificationInFlight) {
+    if (!checkpoint || checkpoint.replay.status === 'inactive' || checkpoint.replay.replayToken === null) {
+      if (pendingHeadlessAttemptKey !== 'inactive') {
+        pendingHeadlessAttemptKey = 'inactive'
+        publishHeadlessAdvisor({
+          status: 'idle',
+          detail: 'No active combat replay is available.',
+          replayEvents: 0,
+          comparedFields: 0,
+          liveStateMatch: null,
+          gameVersion: null,
+          gameCommit: null,
+          rngValidation: null
+        })
+      }
+    } else {
+      const currentKey = currentHeadlessRevisionKey()
+      if (currentKey !== activeHeadlessAttemptKey) {
+        const queuedKey = currentKey ?? 'waiting-for-live-snapshot'
+        if (pendingHeadlessAttemptKey !== queuedKey) {
+          pendingHeadlessAttemptKey = queuedKey
+          publishHeadlessAdvisor({
+            status: 'preparing',
+            detail: 'A newer hand, replay or combat state was detected. SpireNet will rebuild the recommendation from the latest snapshot after the current search finishes.',
+            replayEvents: checkpoint.replay.eventCount,
+            comparedFields: 0,
+            liveStateMatch: null,
+            gameVersion: checkpoint.replay.version,
+            gameCommit: checkpoint.replay.gitCommit,
+            rngValidation: null
+          })
+        }
+      } else {
+        pendingHeadlessAttemptKey = null
+      }
+    }
+    return
+  }
+
+  if (!usingScry || !checkpoint || !raw) return
+  if (pendingFailure.active && pollSeq !== undefined) {
+    const failure = pendingFailure.poll(currentHeadlessRevisionKey(), performance.now())
+    if (failure === 'waiting') return
+    if (failure) {
+      publishHeadlessAdvisor(failure)
+      return
+    }
+  } else if (pendingFailure.active) return
+
+  const replay = checkpoint.replay
+  const save = checkpoint.save
+  const rawReplay = raw.combatReplay
+  const failedEvent = !replay.complete && replay.diag?.match(/^replay event (\d+) /)?.[1]
+  if (!failedEvent || !replay.replayToken) {
+    blockedReplay = undefined
+  } else if (blockedReplay?.token !== replay.replayToken || blockedReplay.event !== failedEvent) {
+    blockedReplay = { token: replay.replayToken, event: failedEvent, since: performance.now() }
+  }
+
+  if (replay.status === 'inactive' || replay.replayToken === null) {
+    lastHeadlessAttemptKey = null
+    activeHeadlessAttemptKey = null
+    pendingHeadlessAttemptKey = null
+    publishHeadlessAdvisor({
+      status: 'idle',
+      detail: 'No active combat replay is available.',
+      replayEvents: 0,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: null,
+      gameCommit: null,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !replay.complete ||
+    !replay.eventsComplete ||
+    !replay.headerComplete ||
+    replay.events.length !== replay.eventCount ||
+    replay.nextActionId === null ||
+    replay.nextChecksumId === null ||
+    replay.nextHookId === null ||
+    replay.choiceIds === null ||
+    replay.rewardIds === null
+  ) {
+    const stalled = blockedReplay && performance.now() - blockedReplay.since >= 1500
+    publishHeadlessAdvisor({
+      status: stalled ? 'rejected' : 'preparing',
+      detail: stalled ? `Advice paused. Retrying ${replay.diag}` : 'Reading combat replay…',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !rawReplay ||
+    !rawReplay.deltaComplete ||
+    rawReplay.replayToken !== replay.replayToken ||
+    rawReplay.eventCount !== replay.eventCount
+  ) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: 'Waiting for the raw game snapshot and accumulated replay prefix to refer to the same poll.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const expectedGameCommit =
+    replay.version === 'v0.111.1' ? 'cc1f9462' :
+    replay.version === 'v0.115.0' ? '5b7e59a8' :
+    null
+  if (
+    replay.version === null ||
+    replay.gitCommit === null ||
+    expectedGameCommit === null ||
+    replay.gitCommit !== expectedGameCommit ||
+    replay.modelIdHash === null
+  ) {
+    publishHeadlessAdvisor({
+      status: 'rejected',
+      detail: replay.modelIdHash === null
+        ? `The ${replay.version} replay model-ID serialization hash is unavailable.`
+        : expectedGameCommit === null
+          ? `Unsupported SpireNet game profile: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}. Supported profiles are v0.111.1/cc1f9462 (public) and v0.115.0/5b7e59a8 (public-beta).`
+          : `Replay profile mismatch: captured ${replay.version}/${replay.gitCommit ?? 'unknown'}, expected ${replay.version}/${expectedGameCommit}.`,
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: false,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (
+    !save ||
+    save.status !== 'matched' ||
+    !save.saveJson ||
+    replay.checkpointPresent !== true ||
+    replay.checkpointStartTime === null ||
+    replay.checkpointActIndex === null ||
+    replay.checkpointPlayerCount !== 1 ||
+    replay.checkpointHasPreFinishedRoom === null ||
+    replay.runStartTime !== replay.checkpointStartTime ||
+    save.startTime !== replay.checkpointStartTime ||
+    save.actIndex !== replay.checkpointActIndex ||
+    save.playerCount !== 1 ||
+    save.hasPreFinishedRoom !== replay.checkpointHasPreFinishedRoom
+  ) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: save?.diag ?? 'Waiting for a single-player save that matches the replay checkpoint metadata.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  if (replay.version !== 'v0.115.0' || replay.gitCommit !== '5b7e59a8') {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: 'The pretrained SpireNet v2.2 policy is pinned to STS2 v0.115.0/5b7e59a8.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null,
+      confidence: 'uncertain'
+    })
+    return
+  }
+  const gameVersion = replay.version
+  const gameCommit = replay.gitCommit
+
+  const liveState = buildHeadlessLiveState(raw)
+  if (!liveState.ok) {
+    publishHeadlessAdvisor({
+      status: 'preparing',
+      detail: liveState.reason,
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const attemptKey = currentHeadlessRevisionKey()
+  if (!attemptKey) return
+
+  // Only an identical revision can reuse advice. A hand diff cannot prove
+  // which enemy was hit or how a random effect resolved.
+  if (attemptKey === lastHeadlessAttemptKey && headlessAdvisorState.status !== 'preparing') return
+  if (headlessAdvisorState.recommendation) {
+    publishHeadlessAdvisor({ status: 'preparing', detail: 'Updating turn…' })
+  }
+  // The host can still offer potions, X-cost cards and choices at zero energy.
+  if (liveState.state.current_side !== 1) return
+
+  // Replay deltas are published just before the matching raw poll. Require two
+  // distinct, identical raw polls before launching the expensive restore/infer
+  // pipeline, preventing a one-poll replay/live-state skew from racing the host.
+  if (pollSeq !== undefined && pollSeq > lastHeadlessStabilityPollSeq) {
+    lastHeadlessStabilityPollSeq = pollSeq
+    if (headlessStabilityCandidateKey === attemptKey) {
+      headlessStabilityCandidatePolls++
+    } else {
+      headlessStabilityCandidateKey = attemptKey
+      headlessStabilityCandidatePolls = 1
+    }
+  }
+  if (headlessStabilityCandidateKey !== attemptKey || headlessStabilityCandidatePolls < 2) return
+
+  if (!spireNetHostPool) spireNetHostPool = createSpireNetHostPool()
+  if (!spireNetHostPool) {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: 'The verified SpireNet host is not installed with this Reliquary build. Run npm run headless:prepare against the currently installed supported game build (v0.111.1 public or v0.115.0 public-beta), then package Reliquary.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null
+    })
+    return
+  }
+
+  const policyRuntime = getSpireAdvisorRuntime()
+  if (!policyRuntime) {
+    publishHeadlessAdvisor({
+      status: 'unavailable',
+      detail: replay.version === 'v0.115.0'
+        ? 'The pretrained SpireNet policy is not ready. Install the v2.2 host and download all six verified checkpoints in the SpireNet tab.'
+        : 'The released v2.2 pretrained policies require STS2 v0.115.0/5b7e59a8. This older game profile cannot use those checkpoints.',
+      replayEvents: replay.eventCount,
+      comparedFields: 0,
+      liveStateMatch: null,
+      gameVersion: replay.version,
+      gameCommit: replay.gitCommit,
+      rngValidation: null,
+      confidence: 'uncertain'
+    })
+    return
+  }
+
+  const request: SpireNetShadowRequest = {
+    op: 'shadow_run',
+    mode: 'decision',
+    exact_replay: true,
+    save_json: save.saveJson,
+    replay_actions: [],
+    branch_actions: [],
+    branch_action_fingerprints: [],
+    replay_events: replay.events,
+    replay_complete: true,
+    replay_event_count: replay.eventCount,
+    checkpoint_present: true,
+    game_version: replay.version,
+    game_commit: replay.gitCommit,
+    model_id_hash: replay.modelIdHash,
+    replay_header: {
+      next_action_id: replay.nextActionId,
+      next_checksum_id: replay.nextChecksumId,
+      next_hook_id: replay.nextHookId,
+      choice_ids: replay.choiceIds,
+      reward_ids: replay.rewardIds
+    },
+    expected_live_state: liveState.state as unknown as Record<string, unknown>,
+    expected_obs_hash: 0,
+    expected_kind: -1,
+    expected_n_actions: -1,
+    max_steps: 1
+  }
+
+  lastHeadlessAttemptKey = attemptKey
+  activeHeadlessAttemptKey = attemptKey
+  pendingHeadlessAttemptKey = null
+  headlessVerificationInFlight = true
+  publishHeadlessAdvisor({
+    status: 'verifying',
+    detail: 'Replaying the complete live MCR prefix in the v2.2 SpireNet host. The game state and legal actions are checked before policy inference.',
+    replayEvents: replay.eventCount,
+    comparedFields: 0,
+    liveStateMatch: null,
+    gameVersion: replay.version,
+    gameCommit: replay.gitCommit,
+    rngValidation: null,
+    recommendation: null,
+    alternatives: [],
+    searchNodes: 0,
+    rootActionsEvaluated: 0,
+    rootActionsTotal: 0,
+    searchDepth: 0,
+    searchBudgetMs: 0,
+    searchElapsedMs: 0,
+    searchComplete: false,
+    confidence: null,
+    policyWinProbability: null,
+    policyValue: null,
+    policyEntropy: null,
+    policyModel: null,
+    policyModelFile: null,
+    policyCharacter: null,
+    policyInferenceMs: null
+  })
+
+  void (async () => {
+    let replayVerified = false
+    try {
+      const characterId = raw.nGame?.characterId
+      if (!characterId) {
+        throw new Error('The active player character could not be read from the live game snapshot.')
+      }
+      publishHeadlessAdvisor({
+        status: 'verifying',
+        detail: 'Selecting the pretrained ' + characterId + ' checkpoint and its OBS reset flags.',
+        replayEvents: replay.eventCount,
+        comparedFields: 0,
+        liveStateMatch: null,
+        gameVersion: replay.version,
+        gameCommit: replay.gitCommit,
+        rngValidation: null
+      })
+      const selectedModel = await policyRuntime.selectCharacterModel(characterId)
+      if (drawing || shuttingDown || changingHost || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      request.reset_flags = selectedModel.reset_flags
+
+      const summary = await spireNetHostPool!.run(request)
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+
+      if (summary.status === 'turn_transition') {
+        publishHeadlessAdvisor({
+          status: 'idle', detail: 'End turn recorded. Waiting for the live round to advance.',
+          replayEvents: replay.eventCount, liveStateMatch: false, comparedFields: summary.live_state_fields_compared ?? 0
+        })
+        return
+      }
+      const verified = summary.ok === true &&
+        summary.status === 'decision' &&
+        summary.live_state_match === true &&
+        summary.decision_snapshot !== null &&
+        summary.decision_snapshot !== undefined &&
+        summary.policy_history !== undefined &&
+        summary.trailing_obs !== undefined
+
+      if (!verified) {
+        deferFailure(attemptKey, {
+          status: 'rejected',
+          detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
+            'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
+          replayEvents: replay.eventCount,
+          comparedFields: summary.live_state_fields_compared ?? 0,
+          liveStateMatch: summary.live_state_match ?? false,
+          gameVersion: replay.version,
+          gameCommit: replay.gitCommit,
+          rngValidation: null,
+          confidence: 'uncertain'
+        })
+        return
+      }
+      replayVerified = true
+
+      const snapshot = summary.decision_snapshot!
+      turnMemory.begin(JSON.stringify([replay.replayToken, characterId, selectedModel.model_file,
+        request.reset_flags, liveState.state.round_number, liveState.state.current_side]))
+      const rootKey = turnMemory.key(summary)
+      const advancedFrom = turnMemory.origin(rootKey)
+      const forced = onlyEndTurn(snapshot)
+      if (forced) {
+        const step = policyStep(forced, energyOf(snapshot))
+        publishHeadlessAdvisor({
+          status: 'recommended', detail: 'End turn is the only legal action. No model evaluation needed.',
+          liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
+          rngValidation: 'replayed-not-directly-compared', turnNote: 'End turn', advancedFrom,
+          recommendation: { label: step.label, verb: step.verb, cardId: null, targetId: null, score: 0, sequence: [step] },
+          alternatives: [], searchDepth: 1, searchComplete: true, rootActionsTotal: 1
+        })
+        return
+      }
+
+      let evaluations = 0
+      const infer = (next: SpireNetShadowSummary): Promise<SpireAdvisorInference> => {
+        evaluations++
+        return policyRuntime.inferReplay(attemptKey, next.policy_history!, next.trailing_obs!, next.decision_hash)
+      }
+      const cached = turnMemory.get(rootKey)
+      if (!cached) publishHeadlessAdvisor({
+        status: 'inferring', detail: 'Evaluating the verified live decision.',
+        liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
+        rngValidation: 'replayed-not-directly-compared'
+      })
+      const inference = cached?.inference ?? await infer(summary)
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+
+      const update = buildPolicyAdvisorUpdate(
+        inference,
+        summary,
+        replay.eventCount,
+        summary.live_state_fields_compared ?? 0,
+        gameVersion,
+        gameCommit
+      )
+      const pool = spireNetHostPool
+      const recommendation = update.recommendation
+      const current = (): boolean => !drawing && !shuttingDown && pool === spireNetHostPool &&
+        policyRuntime === spireAdvisorRuntime && currentHeadlessRevisionKey() === attemptKey
+      if (!current()) return
+      if (recommendation && pool) {
+        if (!rootKey) update.detail = 'Repair SpireNet to enable cached lines and updated potion matching. ' + update.detail
+        turnMemory.remember(rootKey, summary.decision_snapshot!, inference)
+        const openings = distinctOpenings(inference, summary.decision_snapshot!)
+        let primary = recommendation
+        const alternatives = [...(update.alternatives ?? [])]
+        let note = 'Planning…'
+        let complete = false
+        for (const [line, opening] of openings.entries()) {
+          if (!current()) return
+          // The primary line gets priority. Speculate only two plays beyond
+          // each other opening, and only while the same decision is live.
+          if (line === 1) {
+            if (summary.branch_depth !== 0 || !rootKey) break
+            if (!cached) await new Promise(resolve => setTimeout(resolve, 300))
+            if (!current()) return
+          }
+          await planTurn(request, summary, opening.action, policyStep, branch => pool.run(branch),
+            infer, current, (sequence, turnNote, searchComplete) => {
+              if (line === 0) {
+                primary = withTurnPreview(recommendation, sequence, turnNote, searchComplete)
+                note = turnNote
+                complete = searchComplete
+              } else {
+                alternatives[line - 1] = withTurnPreview(alternatives[line - 1]!, sequence, turnNote, searchComplete)
+              }
+              publishHeadlessAdvisor({
+                ...update, advancedFrom,
+                detail: (cached ? 'Reused verified prediction' : 'New decision') + ' · ' + evaluations +
+                  ' new predictions (including previews). ' + update.detail,
+                recommendation: primary, alternatives: alternatives.slice(),
+                turnNote: rootKey ? note : 'Repair SpireNet for cached lines', searchComplete: complete, searchDepth: primary.sequence.length,
+                searchNodes: primary.sequence.length - 1
+              })
+            }, turnMemory, line, !!cached && line > 0)
+        }
+        if (!current()) return
+      } else publishHeadlessAdvisor(update)
+      telemetry.capture('pretrained_spirenet_policy_result', {
+        status: update.status,
+        replay_events: replay.eventCount,
+        compared_fields: summary.live_state_fields_compared ?? 0,
+        model: inference.model ?? null,
+        model_file: inference.model_file ?? null,
+        model_character: inference.model_character ?? inference.frame_character ?? null,
+        top_action: update.recommendation?.label ?? null,
+        top_probability: update.recommendation?.probability ?? null,
+        pwin: inference.pwin ?? null,
+        value: inference.value ?? null,
+        entropy: inference.entropy ?? null,
+        inference_ms: inference.infer_ms ?? null
+      })
+    } catch (error) {
+      if (drawing || shuttingDown || policyRuntime !== spireAdvisorRuntime || currentHeadlessRevisionKey() !== attemptKey) return
+      deferFailure(attemptKey, {
+        status: 'error',
+        detail: error instanceof Error ? error.message : String(error),
+        replayEvents: replay.eventCount,
+        comparedFields: replayVerified ? (headlessAdvisorState.comparedFields ?? 0) : 0,
+        liveStateMatch: replayVerified ? true : false,
+        gameVersion: replay.version,
+        gameCommit: replay.gitCommit,
+        rngValidation: replayVerified ? 'replayed-not-directly-compared' : null,
+        confidence: 'uncertain'
+      })
+    } finally {
+      await policyRuntime.endReplay(attemptKey)
+      headlessVerificationInFlight = false
+      activeHeadlessAttemptKey = null
+      pendingHeadlessAttemptKey = null
+      tryVerifyLatestCombat()
+    }
+  })()
+}
+
 
 /**
  * The run journal. The store owns persistence, the recorder owns meaning, and
@@ -405,11 +1277,54 @@ function pushJournal(message: JournalPushMessage): void {
 }
 
 function wireScry(): void {
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
   scryProvider = new Sts2ScryProvider({
     emit: emitSnapshot,
+    onCombatReplay: (replay, save) => {
+      // Replay publication happens before the raw snapshot callback for the
+      // same reader poll. Never verify here: doing so can pair this replay
+      // prefix with the previous poll's combat state when the event count has
+      // not changed. onRaw installs the matching raw snapshot and is the only
+      // entry point allowed to start live-state verification.
+      latestLiveCombatCheckpoint = { replay, save }
+      if (
+        save?.status === 'matched' &&
+        replay.replayToken !== null &&
+        replay.replayToken !== lastCheckpointTelemetryToken
+      ) {
+        lastCheckpointTelemetryToken = replay.replayToken
+        telemetry.capture('combat_replay_checkpoint_matched', {
+          replay_events: replay.eventCount,
+          checkpoint_players: replay.checkpointPlayerCount,
+          checkpoint_act: replay.checkpointActIndex
+        })
+      }
+      if (replay.status === 'inactive') {
+        handSettlement.reset()
+        drawing = false
+        pendingFailure.clear()
+        turnMemory.begin('')
+        latestLiveCombatCheckpoint = null
+        lastCheckpointTelemetryToken = null
+        latestRawCombatSnapshot = null
+        lastHeadlessAttemptKey = null
+        headlessStabilityCandidateKey = null
+        headlessStabilityCandidatePolls = 0
+        publishHeadlessAdvisor({ status: 'idle', detail: 'Waiting for combat.' })
+      }
+    },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
-    onRaw: (raw: RawSnapshot, ctx: RawTapContext) => recorder?.observe(raw, ctx),
+    onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint) => {
+      // The provider supplies the replay accumulator and matched save paired
+      // with this exact reader message. Never use the independently published
+      // onCombatReplay value here: its async save callback can advance between
+      // raw polls and create a replay/live-state pair from different moments.
+      latestLiveCombatCheckpoint = replayCheckpoint
+      latestRawCombatSnapshot = raw
+      recorder?.observe(raw, ctx)
+      tryVerifyLatestCombat(ctx.seq)
+    },
     onRawSignal: (signal: RawTapSignal) => recorder?.onSignal(signal),
     // The compendium's own cached card catalog (disk-backed, 7-day TTL), so
     // card metadata costs no extra Codex request on a warm start.
@@ -445,11 +1360,12 @@ function wireScry(): void {
       broadcast(IPC.Tracker, trackerState)
       pushDiagnostics()
     }
-  })
+  }, app.getPath('appData'))
   scryProvider.start()
 }
 
 function wireStub(): void {
+  emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
   stub = new Sts2Stub(emitSnapshot)
   stub.start()
 }
@@ -544,12 +1460,52 @@ function wireIpc(): void {
     const history = logHistory()
     if (history.length) wc.send(IPC.Log, history)
     if (updater) wc.send(IPC.Update, updater.current)
+    if (spireNetManager) wc.send(IPC.SpireNetStatus, spireNetManager.snapshot())
     dashboard.emitMaximized()
   })
   on(IPC.SetScenario, (_e, scenario: StubScenario) => {
     stub?.setScenario(scenario)
     pushDiagnostics()
   })
+
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetStatusRequest,
+    async () => spireNetManager?.snapshot() ?? unavailableSpireNetState(),
+    unavailableSpireNetState()
+  )
+  const changeHost = async (chooseDirectory: boolean): Promise<SpireNetRuntimeState> => {
+    const manager = spireNetManager
+    if (!manager) return unavailableSpireNetState()
+    if (changingHost || shuttingDown) return manager.snapshot()
+    turnMemory.begin('')
+    pendingFailure.clear()
+    changingHost = true
+    try {
+      await spireNetHostPool?.dispose()
+      spireNetHostPool = null
+      await disposeSpireAdvisorRuntimeAndWait()
+      if (shuttingDown) return manager.snapshot()
+      return await (chooseDirectory ? manager.chooseGameDirectory() : manager.installOrRepair())
+    } finally {
+      changingHost = false
+      lastHeadlessAttemptKey = null
+      tryVerifyLatestCombat()
+    }
+  }
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetInstall, () => changeHost(false), unavailableSpireNetState()
+  )
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetChooseGameDir, () => changeHost(true), unavailableSpireNetState()
+  )
+  handle<[], SpireNetRuntimeState>(
+    IPC.SpireNetDownloadModels,
+    async () => {
+      if (!spireNetManager) return unavailableSpireNetState()
+      return spireNetManager.downloadModels()
+    },
+    unavailableSpireNetState()
+  )
   on(IPC.SetSettings, (_e, patch: Partial<Sts2Settings>) => {
     // Single owner for both live and stub modes; persists + re-emits so toggles
     // actually take effect during real play and survive relaunch.
@@ -681,6 +1637,8 @@ function wireIpc(): void {
   // must not be able to launch arbitrary URLs (or file paths) via the shell.
   const EXTERNAL_LINKS = new Set([
     'https://github.com/ProjectBarks/reliquary',
+    'https://github.com/YuuLuo/spirenet',
+    'https://github.com/YuuLuo/spire-advisor',
     // Attribution: every number in the Codex tab is community data from here,
     // and "view the source" has to be a real link, not a footnote.
     'https://spire-codex.com'
@@ -827,7 +1785,7 @@ app.on('second-instance', () => {
 })
 
 if (hasLock)
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
   // Telemetry first: everything below it is worth reporting if it fails.
   telemetry.init()
   telemetry.setContext({ hwa_disabled: gpuAccelerationDisabled() })
@@ -846,6 +1804,22 @@ if (hasLock)
   // Owns user settings for both modes; persists to userData.
   settingsStore = new SettingsStore()
   telemetry.setOptOut(!settingsStore.get().enableTelemetry)
+
+  // SpireNet setup is owned by Reliquary. Its game-specific host is built into
+  // userData from the user's own local game assemblies, never from bundled game files.
+  spireNetManager = new SpireNetManager(
+    app.getPath('userData'),
+    process.resourcesPath,
+    app.getAppPath(),
+    app.isPackaged,
+    (state) => broadcast(IPC.SpireNetStatus, state)
+  )
+  try {
+    await spireNetManager.initialize()
+  } catch (error) {
+    console.error('[SpireNet] Could not inspect the installed game or host.', error)
+    telemetry.issue('spirenet_initialize_failed', 'error', {}, error)
+  }
 
   // Windows taskbar identity (grouping + correct icon/notifications).
   app.setAppUserModelId('me.brandonbarker.reliquary')
@@ -978,9 +1952,7 @@ if (hasLock)
   telemetry.issue('startup_failed', 'fatal', {}, err)
 })
 
-/** Set once the final telemetry batch has been flushed, so the deferred quit
- *  below runs exactly once instead of looping through will-quit forever. */
-let telemetryFlushed = false
+let shutdownComplete = false
 
 // `app.quit()` closes every window on its way out, and the dashboard's `closed`
 // handler is the user-intent signal for the whole lifecycle. Latch the quit
@@ -989,16 +1961,28 @@ let telemetryFlushed = false
 app.on('before-quit', () => lifecycle.markQuitting())
 
 app.on('will-quit', (e) => {
+  if (shutdownComplete) return
+  e.preventDefault()
+  if (shuttingDown) return
+  shuttingDown = true
+  const finish = (): void => {
+    if (shutdownComplete) return
+    shutdownComplete = true
+    app.quit()
+  }
+  const deadline = setTimeout(finish, 10_000)
   globalShortcut.unregisterAll()
   lifecycle.dispose()
-  scryProvider?.stop()
+  const workers = [
+    scryProvider?.stop(),
+    spireNetHostPool?.dispose(),
+    disposeSpireAdvisorRuntimeAndWait(),
+    spireNetManager?.dispose()
+  ]
+  spireNetHostPool = null
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()
-  // Synchronous, because the process will not be alive for a promise, and
-  // idempotent, because `will-quit` fires twice (the telemetry flush below
-  // preventDefaults the first one). A live run ends its session honestly here
-  // rather than being found as a crash orphan next launch.
   // Stopped before the synchronous flush, so a mid-flight review cannot dirty
   // the store after it has been written. An analysis interrupted here is
   // `partial` on disk and resumes next launch, which is exactly the contract.
@@ -1010,18 +1994,15 @@ app.on('will-quit', (e) => {
   telemetry.guard('journal_quit_flush', () => recorder?.flushSync(), undefined)
   recorder?.dispose()
   runStore?.dispose()
-  // Hold the quit briefly so the final batch — including the exit-time issue
-  // summaries, which are the only record of failures that never crossed a
-  // report threshold — actually leaves the process.
-  if (telemetryFlushed || !telemetry.isEnabled()) return
-  telemetryFlushed = true
-  e.preventDefault()
-  const done = (): void => app.quit()
-  // Never let a hung network call block quit.
-  const bail = setTimeout(done, 3000)
-  void telemetry.shutdown('will-quit').finally(() => {
-    clearTimeout(bail)
-    done()
+  const flush = telemetry.isEnabled()
+    ? Promise.race([telemetry.shutdown('will-quit'), new Promise<void>(resolve => setTimeout(resolve, 3000))])
+    : Promise.resolve()
+  void Promise.allSettled([...workers, flush]).then(results => {
+    for (const result of results) {
+      if (result.status === 'rejected') console.warn('[shutdown]', result.reason)
+    }
+    clearTimeout(deadline)
+    finish()
   })
 })
 

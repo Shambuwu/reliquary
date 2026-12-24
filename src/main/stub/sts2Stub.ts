@@ -102,7 +102,18 @@ function combatPiles(): Sts2PileState {
       mk('shrug_it_off', { upgradeLevel: 1 }),
       mk('flex')
     ],
-    discard: [mk('strike'), mk('defend'), mk('inflame'), mk('wound', { hasBeenCycled: true })]
+    discard: [mk('strike'), mk('defend'), mk('inflame'), mk('wound', { hasBeenCycled: true })],
+    exhaust: [],
+    drawCount: 11,
+    handCount: 5,
+    discardCount: 4,
+    exhaustCount: 0,
+    relics: ['BURNING_BLOOD'],
+    availability: {
+      counts: { draw: true, hand: true, discard: true, exhaust: true },
+      compositions: { hand: true, discard: true, exhaust: true },
+      relics: true
+    }
   }
 }
 
@@ -113,7 +124,24 @@ function combatEnemies(phase = 0): Sts2EnemiesState {
     [{ type: 'SingleAttackIntent', valueLabel: '20' }, { type: 'DefendIntent', valueLabel: '' }]
   ]
   return {
-    enemies: [{ name: 'Cultist', intents: cycle[phase % cycle.length] }],
+    enemies: [{
+      id: 'stub-enemy-1',
+      name: 'Demo Cultist',
+      currentHp: 30,
+      maxHp: 30,
+      block: 0,
+      powers: [],
+      powersComplete: true,
+      intents: cycle[phase % cycle.length]
+    }],
+    player: {
+      energy: 3,
+      currentHp: 45,
+      maxHp: 45,
+      block: 0,
+      powers: [],
+      powersComplete: true
+    },
     isCombatInProgress: true,
     currentSide: 1
   }
