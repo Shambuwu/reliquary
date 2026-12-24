@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.114 — distinguish modified card alternatives (test candidate)
+
+- Equal-cost same-model copies with different observed enchantments or afflictions remain distinct in displayed Combat Advisor alternatives, including modifier IDs, integer amounts (including zero), and normal/disabled enchantment status. Unavailable or malformed modifier data keeps rows separate and is labelled unknown; matching grouping fields can still group copies. Other mutable card-local differences are not covered by this display change.
+- Show actual structured modifier labels without inventing combat effects or a visual hand position. No changes to legal actions, policy ranking, or strict state verification.
+- Source-pinned host serialization checks and production ranking/renderer fixture regressions. **Repair SpireNet** after installation to supply the new action metadata. Live game behavior remains unverified.
+
 ## 0.10.113 — distinct card costs and potion slots (test candidate)
 
 - The previous action grouping could collapse a discounted Rocket Punch into a same-name normal-cost copy. Include exact resolved non-X PlayCard energy cost and actual potion inventory slot in the displayed alternative identity. Same-name, same-cost copies still group, and other mutable differences remain an open verification task.

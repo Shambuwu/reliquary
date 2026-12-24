@@ -1,6 +1,6 @@
 import type { SpireNetShadowRequest, SpireNetShadowSummary } from './SpireNetHostClient'
 import type { SpireAdvisorInference } from './SpireAdvisorRuntime'
-import type { Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { CombatAdvisorCardModifiers, Sts2CombatAdvisorStep, Sts2HeadlessAdvisorState } from '@shared/types'
 import { observedStarBalance } from '../../shared/starBalance'
 
 type Snapshot = NonNullable<SpireNetShadowSummary['decision_snapshot']>
@@ -56,10 +56,32 @@ export function policyStepAtSnapshot(
 ): Sts2CombatAdvisorStep {
   return {
     ...toStep(action, energyOf(snapshot)),
+    ...(action.card_id ? { cardModifiers: cardModifiers(action.card_modifiers) } : {}),
     resolvedEnergyCost: resolvedEnergyCost(action),
     potionSlot: potionSlot(action),
     starsBefore: starsOf(snapshot), starsAfter: null
   }
+}
+
+function modifier(value: unknown): { id: string; amount: number } | null | undefined {
+  if (value === null) return null
+  if (typeof value !== 'object' || !value) return undefined
+  const { id, amount } = value as Record<string, unknown>
+  if (typeof id !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(id) ||
+      typeof amount !== 'number' || !Number.isInteger(amount) || amount < -0x80000000 || amount > 0x7fffffff) return undefined
+  return { id, amount }
+}
+
+function cardModifiers(raw: unknown): CombatAdvisorCardModifiers | null {
+  if (typeof raw !== 'object' || !raw) return null
+  const { enchantment, affliction } = raw as Record<string, unknown>
+  const enchant = modifier(enchantment)
+  const afflict = modifier(affliction)
+  if (enchant === undefined || afflict === undefined) return null
+  if (enchant === null) return { enchantment: null, affliction: afflict }
+  const status = (enchantment as Record<string, unknown>).status
+  if (status !== 0 && status !== 1) return null
+  return { enchantment: { ...enchant, status }, affliction: afflict }
 }
 
 function resolvedEnergyCost(action: PolicyLegalAction): number | 'x' | null {
@@ -127,9 +149,11 @@ export class TurnMemory {
 export function distinctOpenings(inference: SpireAdvisorInference, snapshot: Snapshot) {
   const seen = new Set<string>()
   return rankActions(inference, snapshot).filter(({action}) => {
+    const modifiers = action.card_id ? cardModifiers(action.card_modifiers) : null
     const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
       action.source_id, action.potion_id, action.target_id, action.selection_kind,
-      resolvedEnergyCost(action), potionSlot(action)])
+      resolvedEnergyCost(action), potionSlot(action),
+      action.card_id && !modifiers ? action.index : modifiers])
     if (seen.has(key)) return false
     seen.add(key)
     return true

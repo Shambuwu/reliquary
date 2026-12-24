@@ -640,7 +640,14 @@ export type Sts2CombatAdvisorStepKind =
   | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
 
 /** One actual SpireNet legal action, including its target or card-selection context. */
+export interface CombatAdvisorCardModifiers {
+  enchantment: { id: string; amount: number; status: 0 | 1 } | null
+  affliction: { id: string; amount: number } | null
+}
+
 export interface Sts2CombatAdvisorStep {
+  /** Null means an older or incomplete host snapshot. */
+  cardModifiers?: CombatAdvisorCardModifiers | null
   kind: Sts2CombatAdvisorStepKind
   label: string
   verb: string

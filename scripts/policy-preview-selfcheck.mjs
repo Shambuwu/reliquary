@@ -33,7 +33,7 @@ const distinctCopies = [
   {...rocket,index:0,source_index:8,card_resolved_cost:0},
   {...rocket,index:1,source_index:9,card_resolved_cost:0},
   {...rocket,index:2,source_index:10,card_resolved_cost:2}
-]
+].map(copy => ({...copy,card_modifiers:{enchantment:null,affliction:null}}))
 function openingRows(actions) {
   return Array.from(distinctOpenings({
     n_actions:actions.length,actions:actions.map(({index},i)=>({row:index,prob:1-i/10,banned:false}))
@@ -47,6 +47,35 @@ const previewStep = a => policyStepAtSnapshot(a,frame(0).decision_snapshot,a => 
   kind:a.verb==='UsePotion'?'use-potion':'play-card',label:a.source_id,verb:a.verb,sourceIndex:a.source_index
 }))
 const renderOpening = a => render({recommendation:{...base,sequence:[previewStep(a)]},alternatives:[]})
+const tainted = {...distinctCopies[0],index:1,source_index:9,
+  card_modifiers:{enchantment:null,affliction:{id:'TAINTED',amount:2}}}
+const plain = {...distinctCopies[0],card_modifiers:{enchantment:null,affliction:null}}
+assert.deepEqual(openingRows([plain,tainted]),[0,1],'Tainted and plain equal-cost copies must remain distinct')
+assert.match(renderOpening(tainted), /Tainted ×2/)
+const enchantments = [0,1].map((status,index)=>({...plain,index,card_modifiers:{
+  enchantment:{id:'CORRUPTED',amount:0,status},affliction:null
+}}))
+assert.deepEqual(openingRows(enchantments),[0,1],'enchantment lifecycle differs')
+assert.match(renderOpening(enchantments[1]), /Corrupted ×0 · Disabled/)
+const stacked = {...tainted,index:2,card_modifiers:{enchantment:null,affliction:{id:'TAINTED',amount:6}}}
+assert.deepEqual(openingRows([plain,tainted,stacked]),[0,1,2],'affliction amount differs')
+assert.match(renderOpening(stacked), /Tainted ×6/)
+assert.match(renderOpening({...tainted,card_modifiers:{enchantment:null,affliction:{id:'TAINTED',amount:0}}}), /Tainted ×0/)
+assert.doesNotMatch(renderOpening(plain), /Modifiers unknown/)
+const otherEnchantment = {...enchantments[0],index:1,card_modifiers:{
+  enchantment:{id:'SHARP',amount:0,status:0},affliction:null
+}}
+assert.deepEqual(openingRows([enchantments[0],otherEnchantment]),[0,1],'different enchantment IDs remain separate')
+assert.deepEqual(openingRows([{...tainted,index:0},{...tainted,index:1}]),[0],'identical observed modifiers group')
+for (const card_modifiers of [
+  undefined,null,[],{affliction:null},{enchantment:null},
+  ...['2',0.5,Infinity,2147483648].map(amount=>({enchantment:null,affliction:{id:'TAINTED',amount}})),
+  ...[undefined,null,'0',2].map(status=>({enchantment:{id:'CORRUPTED',amount:0,status},affliction:null})),
+  {enchantment:null,affliction:{id:'',amount:0}}
+]) {
+  assert.match(renderOpening({...plain,card_modifiers}), /Modifiers unknown/)
+  assert.deepEqual(openingRows([{...plain,card_modifiers},{...tainted,card_modifiers}]),[0,1])
+}
 assert.match(renderOpening(distinctCopies[0]), /Cost 0 E/)
 assert.match(renderOpening(distinctCopies[2]), /Cost 2 E/)
 assert.match(renderOpening({...rocket,card_costs_x:true}), /Cost X/)

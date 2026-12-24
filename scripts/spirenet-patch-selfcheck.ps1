@@ -229,6 +229,14 @@ $requiredSnapshotFields = @(
     '["selection_kind"] = selectionContext?.Kind.ToString()',
     '["potion_id"] = potion?.Id.Entry',
     '["card_resolved_cost"] = card != null && action.Verb == Verb.PlayCard && !card.EnergyCost.CostsX ? card.EnergyCost.GetResolved() : (int?)null',
+    '["card_modifiers"] = card == null ? null : new JsonObject',
+    '["enchantment"] = card.Enchantment == null ? null : new JsonObject',
+    '["id"] = card.Enchantment.Id.Entry',
+    '["amount"] = card.Enchantment.Amount',
+    '["status"] = (int)card.Enchantment.Status',
+    '["affliction"] = card.Affliction == null ? null : new JsonObject',
+    '["id"] = card.Affliction.Id.Entry',
+    '["amount"] = card.Affliction.Amount',
     '["allies"] = allies'
 )
 foreach ($needle in $requiredSnapshotFields) {

@@ -81,6 +81,20 @@ internal static class ShadowDecisionSnapshot
                 ["card_cost"] = card?.EnergyCost.Canonical,
                 ["card_resolved_cost"] = card != null && action.Verb == Verb.PlayCard && !card.EnergyCost.CostsX ? card.EnergyCost.GetResolved() : (int?)null,
                 ["card_costs_x"] = card?.EnergyCost.CostsX,
+                ["card_modifiers"] = card == null ? null : new JsonObject
+                {
+                    ["enchantment"] = card.Enchantment == null ? null : new JsonObject
+                    {
+                        ["id"] = card.Enchantment.Id.Entry,
+                        ["amount"] = card.Enchantment.Amount,
+                        ["status"] = (int)card.Enchantment.Status
+                    },
+                    ["affliction"] = card.Affliction == null ? null : new JsonObject
+                    {
+                        ["id"] = card.Affliction.Id.Entry,
+                        ["amount"] = card.Affliction.Amount
+                    }
+                },
                 ["potion_id"] = potion?.Id.Entry,
                 ["target_id"] = target?.CombatId,
                 ["target_model_id"] = target?.ModelId.Entry,

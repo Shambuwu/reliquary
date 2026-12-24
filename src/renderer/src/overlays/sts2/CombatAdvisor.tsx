@@ -457,6 +457,14 @@ export function RecommendedSequence({
             <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
               {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
             {target || selection ? <small>{target ?? selection}</small> : null}
+            {action.cardModifiers === null ? <small>Modifiers unknown</small> : null}
+            {action.cardModifiers?.enchantment ? <small>
+              Enchantment · {humanizeId(action.cardModifiers.enchantment.id)} ×{action.cardModifiers.enchantment.amount}
+              {action.cardModifiers.enchantment.status === 1 ? ' · Disabled' : ''}
+            </small> : null}
+            {action.cardModifiers?.affliction ? <small>
+              Affliction · {humanizeId(action.cardModifiers.affliction.id)} ×{action.cardModifiers.affliction.amount}
+            </small> : null}
             {action.kind === 'play-card' && (
               <small>{action.resolvedEnergyCost === 'x' ? 'Cost X' :
                 action.resolvedEnergyCost == null ? 'Current cost unknown' : 'Cost ' + action.resolvedEnergyCost + ' E'}</small>
