@@ -189,6 +189,17 @@ type WatchlistRecommendation = {
   reason: string
 }
 
+export type WatchlistResult = {
+  items: WatchlistRecommendation[]
+  /** Transport/malformed-response failure, not a genuine lack of evidence. */
+  retryable: boolean
+}
+
+type PickCoachOutcome = {
+  result: PickCoachResult | null
+  retryable: boolean
+}
+
 type WatchlistCandidate = {
   id: string
   name: string
@@ -824,7 +835,8 @@ export class CodexClient {
 
   /**
    * Cards carried by nearby winning decks that this run does not own yet.
-   * Uses the nightly run-vector index and is called only when the owned deck changes.
+   * Uses the nightly run-vector index. The provider caches settled results by
+   * deck/relic/catalog context and backs off retryable transport failures.
    */
   async watchlist(
     character: string,
@@ -832,8 +844,8 @@ export class CodexClient {
     relics: string[] = [],
     limit = 20,
     candidateIds: string[] = []
-  ): Promise<WatchlistRecommendation[] | null> {
-    if (!character || (!deck.length && !relics.length)) return []
+  ): Promise<WatchlistResult | null> {
+    if (!character || (!deck.length && !relics.length) || !candidateIds.length) return { items: [], retryable: false }
     const params = new URLSearchParams({
       character: character.trim().toUpperCase().replace(/^THE_/, ''),
       limit: String(Math.max(1, Math.min(20, limit)))
@@ -848,14 +860,19 @@ export class CodexClient {
       // particular, colorless cards from nearby winning decks must not leak
       // into either the synergy list or the general card recommendations.
       let nearbyItems: any[] = []
+      let nearbyRetryable = false
       try {
         const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
         if (res?.available === true && Array.isArray(res.items)) {
           nearbyItems = res.items
-        } else {
+        } else if (res?.available === false) {
           this.log('deck-advisor unavailable; using Codex card baselines without winner-support context')
+        } else {
+          nearbyRetryable = true
+          this.log('deck-advisor response malformed; retaining available evidence')
         }
       } catch (e: any) {
+        nearbyRetryable = true
         this.log(`deck-advisor FAILED; using Codex card baselines: ${e?.message ?? e}`)
       }
 
@@ -891,7 +908,7 @@ export class CodexClient {
         })
       }
       const candidates = [...pool.values()]
-      if (!candidates.length) return []
+      if (!candidates.length) return { items: [], retryable: nearbyRetryable }
 
       // One draft-advice request scores the whole character card pool. Its
       // score/base ratio is the product of measured pairwise lifts from cards
@@ -900,10 +917,11 @@ export class CodexClient {
         ...deck.map((id) => `cards:${id}`),
         ...relics.map((id) => `relics:${id}`)
       ]
-      const [advice, coach] = await Promise.all([
+      const [advice, coachOutcome] = await Promise.all([
         this.advise(held, candidates.map((item) => item.id)),
-        this.pickCoach(character, deck, relics, candidates.map((item) => item.id))
+        this.fetchPickCoach(character, deck, relics, candidates.map((item) => item.id))
       ])
+      const coach = coachOutcome.result
 
       const recommendations: Array<WatchlistRecommendation | null> = candidates.map((item) => {
         const a = advice?.[item.id]
@@ -950,13 +968,28 @@ export class CodexClient {
           reason
         }
       })
-      return recommendations
-        .filter((item): item is WatchlistRecommendation => item !== null)
-        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      return {
+        items: recommendations
+          .filter((item): item is WatchlistRecommendation => item !== null)
+          .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)),
+        retryable: nearbyRetryable || advice === null || coachOutcome.retryable
+      }
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
     }
+  }
+
+  /** Honor the shared HTTP budget when retrying an incomplete watchlist. */
+  watchlistCooling(): boolean {
+    return ['/api/runs/deck-advisor', '/api/draft-advice', '/api/runs/pick-coach']
+      .some(path => codexHttp.cooling(path))
+  }
+
+  private async pickCoach(
+    character: string, deck: string[], relics: string[], offered: string[]
+  ): Promise<PickCoachResult | null> {
+    return (await this.fetchPickCoach(character, deck, relics, offered)).result
   }
 
   /**
@@ -964,14 +997,14 @@ export class CodexClient {
    * /api/runs/pick-coach accepts at most five offered cards per request; process
    * the full character pool in small waves to respect its 120/minute limit.
    */
-  private async pickCoach(
+  private async fetchPickCoach(
     character: string,
     deck: string[],
     relics: string[],
     offered: string[]
-  ): Promise<PickCoachResult | null> {
+  ): Promise<PickCoachOutcome> {
     const char = character.trim().toUpperCase().replace(/^THE_/, '')
-    if (!char || !offered.length || (!deck.length && !relics.length)) return null
+    if (!char || !offered.length || (!deck.length && !relics.length)) return { result: null, retryable: false }
 
     // Preserve repeated cards: duplicate counts change the deck vector and its archetype fit.
     const cards = deck.map((id) => id.toUpperCase())
@@ -982,6 +1015,7 @@ export class CodexClient {
     const result: Record<string, PickCoachSignal> = {}
     let target: PickCoachTarget | null = null
     let successfulBatches = 0
+    let retryable = false
     for (let i = 0; i < chunks.length; i += 4) {
       const wave = chunks.slice(i, i + 4)
       const rows = await Promise.all(wave.map(async (chunk) => {
@@ -993,9 +1027,14 @@ export class CodexClient {
         if (heldRelics.length) params.set('relics', heldRelics.join(','))
         try {
           const response = await this.get(`/api/runs/pick-coach?${params.toString()}`)
-          if (response?.available !== true || !Array.isArray(response.offers)) return null
+          if (response?.available === false) return null
+          if (response?.available !== true || !Array.isArray(response.offers)) {
+            retryable = true
+            return null
+          }
           return { offers: response.offers, target: response.target ?? null }
         } catch (err: any) {
+          retryable = true
           this.log(`pick-coach failed for [${chunk.join(', ')}]: ${err?.message ?? err}`)
           return null
         }
@@ -1029,10 +1068,10 @@ export class CodexClient {
     }
     if (!successfulBatches) {
       this.log(`pick-coach unavailable for ${char}; keeping pairwise-only recommendations`)
-      return null
+      return { result: null, retryable }
     }
     this.log(`pick-coach loaded ${Object.keys(result).length}/${offered.length} ${char} candidates`)
-    return { offers: result, target }
+    return { result: { offers: result, target }, retryable }
   }
 
   /**
@@ -1076,6 +1115,9 @@ export class CodexClient {
       communitySkipOffers: numOrNull(this.snap?.skip?.offered),
       ratedOffers: ranked.length,
       totalOffers: ids.length,
+      guidanceReady: ids.length >= 2 && ranked.length === ids.length &&
+        ranked.every(({ id, evidence }) => this.isKnownCard(id) && evidence.baseline !== null &&
+          (evidence.synergyLift !== null || evidence.coachScore !== null)),
       decision: 'UNAVAILABLE'
     }
   }
@@ -1114,7 +1156,11 @@ export class CodexClient {
     this.log(`advise → deck=${deck.length} offer=[${offer.join(', ')}]`)
     try {
       const res = await this.post('/api/draft-advice', body)
-      const ranked: any[] = Array.isArray(res?.ranked) ? res.ranked : []
+      if (!Array.isArray(res?.ranked)) {
+        this.log('advise FAILED: missing ranked array')
+        return null
+      }
+      const ranked: any[] = res.ranked
       const out: Record<string, DeckAdvice> = {}
       for (const r of ranked) {
         if (typeof r?.id !== 'string' || !Number.isFinite(r.score) || !Number.isFinite(r.base) || r.base <= 0 || r.score < 0) continue

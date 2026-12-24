@@ -5,7 +5,7 @@ on:
     branches: [main, spirenet-policy-integration]
     tags: ['v*']
   pull_request:
-    branches: [main, spirenet-policy-integration, fix/card-modifier-readability, fix/recommendation-score-evidence, fix/card-badge-bounds, fix/skip-abstention, fix/search-diagnostics, fix/badge-readability, fix/local-card-cost-parity, fix/skip-context-anchor]
+    branches: [main, spirenet-policy-integration, fix/card-modifier-readability, fix/recommendation-score-evidence, fix/card-badge-bounds, fix/skip-abstention, fix/search-diagnostics, fix/badge-readability, fix/local-card-cost-parity, fix/skip-context-anchor, fix/skip-guidance-review, fix/hook-replay-nullables, fix/regent-star-parity, fix/silent-choice-replay, fix/class-combat-parity, fix/fool-potions-replay-parity, fix/recommendation-freshness]
   workflow_dispatch:
 
 concurrency:
@@ -55,6 +55,12 @@ jobs:
       - name: Recommendation evidence and provider regression checks
         run: npm run recommendation:selfcheck
 
+      - name: Current-act route planner self-check
+        run: npm run path:selfcheck
+
+      - name: Telemetry consent self-check
+        run: npm run telemetry:selfcheck
+
       - name: Combat model self-check
         run: npm run combat:selfcheck
 
@@ -66,6 +72,21 @@ jobs:
 
       - name: SpireNet dashboard and installer contract self-check
         run: npm run spirenet:selfcheck
+
+      - name: Journal storage self-check
+        run: npm run journal:selfcheck
+
+      - name: Journal recorder self-check
+        run: npm run journal:selfcheck:recorder
+
+      - name: Journal analysis self-check
+        run: npm run journal:selfcheck:analysis
+
+      - name: Journal save ingestion self-check
+        run: npm run journal:selfcheck:savescribe
+
+      - name: STS2 installation inspection self-check
+        run: npm run sts2:inspect:selfcheck
 
       - name: Typecheck
         run: npm run typecheck

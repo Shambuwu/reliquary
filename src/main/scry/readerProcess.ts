@@ -18,6 +18,7 @@
 import { ScryConnection } from './connection'
 import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
+import { MapProbeGate, mapProbeAvailability, readMapProbe, readMapProbeBuild, supportsMapProbe, type MapProbeBuild } from './mapProbe'
 import {
   readEnemiesState,
   readCombatReplay,
@@ -27,7 +28,8 @@ import {
   readHoverTips,
   readNGameState,
   readPileState,
-  readVisibleItems
+  readVisibleItems,
+  type MapScreenFlagObservation
 } from './readers'
 import type { ReaderToHost, HostToReader, RawReadField } from './readerProtocol'
 
@@ -39,12 +41,14 @@ const RESTART_AFTER_ERRORS = 20
 const REDETECT_AFTER_ERRORS = 40
 
 const conn = new ScryConnection()
+const mapProbe = new MapProbeGate()
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 let errorStreak = 0
 let transientReads = 0
 let running = false
 let lastPid: number | null = null
+let mapProbeBuild: MapProbeBuild | null = null
 
 /** Post to the host. Never throws — a dead channel must not kill the reader. */
 function send(msg: ReaderToHost): void {
@@ -90,6 +94,7 @@ function detect(): void {
       if (ok) {
         errorStreak = 0
         lastPid = proc.pid
+        mapProbeBuild = null
         send({ type: 'gameVersion', version: safe(() => readGameVersion(conn.getContext()!), null) })
         startPolling()
       }
@@ -110,6 +115,8 @@ function safe<T>(fn: () => T, fallback: T): T {
 
 function processGone(): void {
   conn.disconnect()
+  mapProbeBuild = null
+  mapProbe.shouldSample(false, false, Date.now())
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
   errorStreak = 0
@@ -165,8 +172,11 @@ function poll(): void {
   // otherwise producing a complete but impossible cross-tick state (for
   // example, a round-2 hand paired with a round-3 replay).
   const replayFenceBefore = safe(() => readCombatReplayFence(context), null)
+  const mapProbeEnabled = process.env['SPECTRA_MAP_PROBE'] === '1'
+  let observedMapFlags: MapScreenFlagObservation | null = null
   const snapshot = {
-    nGame: read('nGame', () => readNGameState(context)),
+    nGame: read('nGame', () => readNGameState(context,
+      mapProbeEnabled ? flags => { observedMapFlags = flags } : undefined)),
     pile: read('pile', () => readPileState(context)),
     enemies: read('enemies', () => readEnemiesState(context)),
     items: read('items', () => readVisibleItems(context)),
@@ -235,6 +245,18 @@ function poll(): void {
   }
 
   send({ type: 'snapshot', ...snapshot, readFailures })
+  // Debug-only, read-only capture. Never a core read failure or a source for
+  // actionable advice; no probe at all on the normal retail poll path.
+  const currentMapOpen = mapProbeAvailability(!!readFailures.nGame, observedMapFlags)
+  if (mapProbe.shouldSample(mapProbeEnabled, currentMapOpen, Date.now())) {
+    // At attach, release info can still be loading. A later opt-in bounded
+    // sample may recover it; never guess a version or read other builds.
+    if (mapProbeBuild === null) mapProbeBuild = readMapProbeBuild(context)
+    const observation = supportsMapProbe(mapProbeBuild)
+      ? readMapProbe(context)
+      : {status:'unavailable' as const, stage:mapProbeBuild === null ? 'build-unreadable' : 'unsupported-build'}
+    if (mapProbe.changed(observation)) send({ type: 'mapProbe', observation })
+  }
 
   if (failures === 0) {
     errorStreak = 0

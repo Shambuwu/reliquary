@@ -18,13 +18,14 @@ function client(): any {
   c.state = 'ready'
   return c
 }
-const raw = (source = 'cardReward', ids = ['A', 'B']) => ({ source, items: ids.map(id => ({ id, kind: 'card', cx: 0.5, cy: 0.5, w: 0.2, h: 0.4, isHovered: true })) })
+const raw = (source = 'cardReward', ids = ['A', 'B']) => ({ source, ...(source === 'cardReward' ? { rewardCardCount: ids.length } : {}), items: ids.map(id => ({ id, kind: 'card', cx: 0.5, cy: 0.5, w: 0.2, h: 0.4, isHovered: true })) })
 function provider(c: any): any {
   const p: any = new Sts2ScryProvider({ emit: () => {}, onProcess: () => {} })
   p.codex = c
   p.character = 'IRONCLAD'
   p.deckSnapshot = ['STRIKE', 'STRIKE']
   p.deckSnapshotComplete = true
+  p.recommendationContextFresh = true
   p.deckHash = 'STRIKE:0,STRIKE:0'
   c.contextStats = (item: any) => ({ known: true, rows: [['Score', '65']], score: c.snap.metrics.cards[item.id]?.score ?? null, badge: { score: 65, tier: 'B', pickRate: 44, actWinDelta: null, runWinDelta: 3, winRate: 55, sample: 100, pickLabel: 'Pick', sampleLabel: 'Offers' } })
   return p
@@ -66,7 +67,7 @@ export async function runRecommendationTests(): Promise<void> {
   assert.equal(advice.D.pair, null, 'missing API pair score is not zero')
   assert.deepEqual(requests.find(r => typeof r !== 'string').deck, ['cards:STRIKE', 'cards:STRIKE', 'relics:RELIC'])
   assert.ok(requests.some(r => typeof r === 'string' && decodeURIComponent(r).includes('cards=STRIKE,STRIKE')), 'coach keeps duplicates')
-  const list = await c.watchlist('IRONCLAD', ['STRIKE', 'STRIKE'], ['RELIC'], 20, ['A', 'B', 'C', 'D'])
+  const {items:list} = await c.watchlist('IRONCLAD', ['STRIKE', 'STRIKE'], ['RELIC'], 20, ['A', 'B', 'C', 'D'])
   assert.equal(list.find((r: any) => r.id === 'D'), undefined, 'winner support never fabricates a score')
   assert.equal(list.find((r: any) => r.id === 'C').score, 100, 'coach-only candidate survives')
   assert.equal(list.find((r: any) => r.id === 'B').score, 70)
@@ -75,8 +76,10 @@ export async function runRecommendationTests(): Promise<void> {
   assert.equal(skip.bestCardScore, 93)
   assert.equal(skip.skipScore, null)
   assert.equal(skip.decision, 'UNAVAILABLE')
+  assert.equal(skip.guidanceReady, true)
   const partial = await c.skipRecommendation('IRONCLAD', ['STRIKE'], [], ['A', 'D'], advice)
   assert.equal(partial.decision, 'UNAVAILABLE', 'unknown alternative never yields a verdict')
+  assert.equal(partial.guidanceReady, false)
   assert.equal(partial.ratedOffers, 1)
   assert.equal(partial.totalOffers, 2)
   assert.equal(partial.bestCardScore, 93)
@@ -112,6 +115,7 @@ export async function runRecommendationTests(): Promise<void> {
 
   // Exercise the production provider entry point, not a parallel rendering formula.
   const p = provider(c)
+  p.offerKeyStreak = 3
   p.ensureAdvise = () => 'current'
   p.adviceCache.set('current', advice)
   p.watchlistCacheHash = p.watchlistKey([])
@@ -148,7 +152,7 @@ export async function runRecommendationTests(): Promise<void> {
   complete(advice)
   await Promise.resolve(); await Promise.resolve()
   assert.equal(q.adviceCache.size, 0, 'late response cannot repopulate a reset run')
-  q.character = 'IRONCLAD'; q.deckSnapshotComplete = true; q.deckSnapshot = ['STRIKE']; q.deckHash = 'STRIKE:0'
+  q.character = 'IRONCLAD'; q.deckSnapshotComplete = true; q.recommendationContextFresh = true; q.deckSnapshot = ['STRIKE']; q.deckHash = 'STRIKE:0'
   const key0 = q.ensureAdvise('merchant', ['A'])
   q.deckHash = 'STRIKE:1'
   assert.notEqual(q.ensureAdvise('merchant', ['A']), key0, 'upgrade context invalidates advice')
@@ -196,11 +200,11 @@ export async function runContextCoverageTests() {
       assert.equal(evidence.score,baseline)
       assert.ok(!evidence.coverage.includes('coach'))
     }
-    const p=provider(c);p.deckSnapshot=deck;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+    const p=provider(c);p.deckSnapshot=deck;p.offerKeyStreak=3;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
     for(const source of ['cardReward','merchant','chooseACard']) {
       assert.equal(p.toLayoutState(raw(source,['A'])).panels[0].score,80)
     }
-    const list=await c.watchlist('IRONCLAD',deck,[],20,['A','B','C','D'])
+    const {items:list}=await c.watchlist('IRONCLAD',deck,[],20,['A','B','C','D'])
     assert.equal(list.find((r:any)=>r.id==='A')?.score,80)
     const skip=await c.skipRecommendation('IRONCLAD',deck,[],['A','B'],advice)
     assert.equal(skip.bestCardScore,80)
@@ -229,6 +233,273 @@ export async function runContextCoverageTests() {
   c.post=async()=>({ranked:[{id:'A',...neutral}]})
   c.get=async()=>response(null,0,0)
   advice=await c.adviseForRun('IRONCLAD',decks.starter,[],['A'])
-  const p=provider(c);p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+  const p=provider(c);p.offerKeyStreak=3;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
   return p.toLayoutState(raw('cardReward',['A'])).panels[0]
+}
+
+/** Exercise the settled real client/provider flow, including reward-holder count,
+ * pending result, and a cache hit for an offer that is no longer fully visible. */
+export async function runSkipGuidanceTests() {
+  async function fixture(scores: Array<number | undefined>, ids = ['A','B','C'], context = true) {
+    const c = client()
+    c.snap.metrics.cards = Object.fromEntries(ids.map((id,i)=>[id,{score:scores[i]}]))
+    c.snap.skip = {pick_rate:30.4,offered:54927791}
+    const p = provider(c)
+    const selection = raw('cardReward', ids)
+    selection.items.push({...readSkipFixture().items[0]} as any)
+    const advice = Object.fromEntries(ids.map(id=>[id,{pair:context?neutral:null,coach:null,target:null}]))
+    const key = p.ensureAdvise('cardReward', ids)
+    p.adviceCache.set(key,advice)
+    p.toLayoutState(selection)
+    const pending = p.toLayoutState(selection)
+    assert.equal(pending.skipRecommendationPending,true)
+    await Promise.resolve()
+    const layout = p.toLayoutState(selection)
+    assert.equal(layout.skipRecommendationPending,false)
+    const result = layout.skipRecommendation
+    assert.ok(result)
+    assert.equal(result.skipScore,null)
+    assert.equal(result.decision,'UNAVAILABLE')
+    // Unreadable/hidden card or invalid bounds must invalidate guidance even
+    // when the same visible IDs match a previously settled cache entry.
+    assert.equal(p.toLayoutState({...selection,rewardCardCount:ids.length+1}).skipRecommendation,null)
+    assert.equal(p.toLayoutState({...selection,items:selection.items.map((it:any,i:number)=>i===0?{...it,id:null}:it)}).skipRecommendation,null)
+    assert.equal(p.toLayoutState({...selection,items:selection.items.map((it:any,i:number)=>i===0?{...it,w:0}:it)}).skipRecommendation,null)
+    // A replacement batch for the same context key must not inherit the
+    // earlier guidance. This can happen when the bounded advice cache evicts.
+    p.adviceCache.set(key,{...advice})
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    await Promise.resolve()
+    p.toLayoutState(selection)
+    p.deckSnapshotComplete = false
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    p.deckSnapshotComplete = true
+    p.adviceCache.clear()
+    // Guard against reusing a result with an evicted or unready evidence batch.
+    p.adviceInFlight.add(key)
+    assert.equal(p.toLayoutState(selection).skipRecommendation,null)
+    return { recommendation:result, pending:pending.skipRecommendationPending }
+  }
+  const low = await fixture([17,12,8])
+  assert.equal(low.recommendation.guidanceReady,true)
+  const strong = await fixture([78,65,35])
+  assert.equal(strong.recommendation.guidanceReady,true)
+  const mid = await fixture([77,35,0])
+  const weakBoundary = await fixture([35,17,0])
+  const belowBoundary = await fixture([34,17,0])
+  const zero = await fixture([0,0,0])
+  assert.equal(zero.recommendation.bestCardScore,0)
+  const partial = await fixture([17,undefined,0])
+  assert.equal(partial.recommendation.guidanceReady,false)
+  const noContext = await fixture([17,12,8],undefined,false)
+  assert.equal(noContext.recommendation.guidanceReady,false)
+  const duplicates = await fixture([17,17,0],['A','A','B'])
+  assert.equal(duplicates.recommendation.ratedOffers,3)
+  assert.equal(duplicates.recommendation.guidanceReady,true)
+  console.log('Skip guidance: settled production offer, missing/hidden/invalid/stale data, boundaries, zero and duplicates passed.')
+  return {low,strong,mid,weakBoundary,belowBoundary,zero,partial,noContext,duplicates}
+}
+
+/** Exercise the actual ReaderHost → provider contract. A failed field can carry
+ * last-good data, while a successful partial read contains real but short lists.
+ * Neither is admissible evidence for current recommendations. */
+export async function runFreshReaderRecommendationTests() {
+  const c = client()
+  c.snap.metrics.cards = { A: {score:17}, B: {score:12}, C: {score:8} }
+  c.adviseForRun = async () => ({ A:{pair:neutral,coach:null,target:null}, B:{pair:neutral,coach:null,target:null}, C:{pair:neutral,coach:null,target:null} })
+  c.watchlist = async () => ({items:[{ id:'A', score:17 }],retryable:false})
+  const p = provider(c)
+  let layout: any
+  p.cb.emit = ({key,value}:any) => { if (key === 'sts2.layoutState') layout = value }
+  const owned = (ids = ['STRIKE','STRIKE'], relics: string[] | null = [], relicsReadable = true) => ({
+    deck: ids.map(id=>({id,upgradeLevel:0})), deckSize:ids.length, deckPartial:false,
+    draw:[], hand:[], play:[], discard:[], exhaust:[], relics,
+    availability:{counts:{},compositions:{},relics:relicsReadable}
+  })
+  const items = raw('cardReward',['A','B','C'])
+  items.items.push({...readSkipFixture().items[0]} as any)
+  const snapshot = {type:'snapshot', nGame:{characterId:'IRONCLAD',roomType:'combat'}, pile:owned(), items, enemies:null}
+  const tick = async (delta: any = {}) => {
+    p.onReaderMessage({...snapshot,...delta})
+    await Promise.resolve()
+    await Promise.resolve()
+    return layout
+  }
+  for(let i=0;i<6;i++) await tick()
+  assert.ok(layout.skipRecommendation?.guidanceReady,'baseline current complete offer must settle')
+  // Identical card IDs on another surface are not fresh reward polls.
+  for(let i=0;i<2;i++) await tick({items:raw('merchant',['A','B','C'])})
+  for(let i=0;i<2;i++) {
+    const recovering = await tick()
+    assert.equal(recovering.skipRecommendation,null,'merchant polls cannot settle a reward')
+    assert.deepEqual(recovering.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'])
+  }
+  assert.ok((await tick()).skipRecommendation?.guidanceReady)
+  const goodContext = p.deckHash
+  assert.ok(layout.watchlist.items.length,'baseline watchlist available')
+  assert.ok(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage.includes('pairwise'))
+  assert.equal((await tick({readFailures:{pile:true}})).skipRecommendation,null,'held pile cannot support actionable Skip')
+  assert.equal(layout.watchlist.items.length,0,'held deck cannot support current watchlist')
+  assert.equal(layout.watchlist.pending,false,'held context does not show a new request')
+  assert.deepEqual(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'],'community rating stays available, contextual evidence withheld')
+  assert.equal(p.deckHash,goodContext,'hold last authoritative deck, not as fresh evidence')
+  for(let i=0;i<2;i++) {
+    assert.equal((await tick()).skipRecommendation,null,'recovery requires consecutive fresh polls')
+    assert.deepEqual(layout.panels.find((panel:any)=>panel.id==='A').scoreEvidence.coverage,['community'])
+  }
+  assert.ok((await tick()).skipRecommendation?.guidanceReady,'same context cache reusable after fresh recovery')
+  const failures = [
+    {readFailures:{items:true}},
+    {readFailures:{nGame:true}},
+    {nGame:null},
+    {nGame:{characterId:null}},
+    {pile:null},
+    {pile:{...owned(['STRIKE']),deckSize:2,deckPartial:true}},
+    {pile:{...owned(['STRIKE']),deckSize:2,deckPartial:false}},
+    {pile:owned(['STRIKE',''])},
+    {pile:owned(['STRIKE','STRIKE'],null,false)},
+    {pile:owned(['STRIKE','STRIKE'],['PARTIAL_RELIC'],false)},
+    {pile:owned(['STRIKE','STRIKE'],[''],true)},
+    {items:{...items,rewardCardCount:4}},
+    {items:{...items,items:items.items.map((it:any,i:number)=>i===0?{...it,w:0}:it)}},
+    {items:null}
+  ]
+  for (const bad of failures) {
+    await tick(bad)
+    assert.ok(!layout.skipRecommendation,'invalid/held input must abstain: '+JSON.stringify(bad))
+    for(let i=0;i<2;i++) assert.equal((await tick()).skipRecommendation,null,'invalid poll resets offer debounce')
+    assert.ok((await tick()).skipRecommendation?.guidanceReady,'recover fresh matching evidence')
+  }
+  // An unrelated read fault must not suppress healthy recommendation inputs.
+  assert.ok((await tick({readFailures:{enemies:true}})).skipRecommendation?.guidanceReady)
+  // A changed deck and real relic inventory must settle their own cache key;
+  // an old response or held panel never grants a verdict for the replacement.
+  let finishAdvice: (value:any)=>void = () => {}
+  c.adviseForRun = () => new Promise(resolve => { finishAdvice = resolve })
+  const newPile = owned(['NEW_CARD','STRIKE'],['NEW_RELIC'])
+  for(let i=0;i<3;i++) assert.equal((await tick({pile:newPile})).skipRecommendation,null)
+  await tick({pile:newPile,readFailures:{pile:true}})
+  finishAdvice({A:{pair:neutral,coach:null,target:null},B:{pair:neutral,coach:null,target:null},C:{pair:neutral,coach:null,target:null}})
+  await Promise.resolve()
+  assert.equal((await tick({pile:newPile,readFailures:{pile:true}})).skipRecommendation,null,'late response while held cannot authorize guidance')
+  for(let i=0;i<3;i++) await tick({pile:newPile})
+  assert.ok((await tick({pile:newPile})).skipRecommendation?.guidanceReady,'new fresh context gets its own settled evidence')
+  assert.deepEqual(p.relicSnapshot,['NEW_RELIC'])
+  // Genuine empty relic inventory is complete; an empty owned deck is not a
+  // fallback to the previous run's cards.
+  await tick({pile:owned([],[])})
+  assert.deepEqual(p.deckSnapshot,[])
+  assert.equal(p.deckHash,'')
+  assert.equal(layout.skipRecommendation,null)
+  console.log('ReaderHost held/partial/missing snapshots cannot authorize current Skip or run-conditioned data; fresh recovery verified.')
+}
+
+/** Real client → provider: transport failures are distinct from settled empty. */
+export async function runWatchlistRetryTests() {
+  const c = client()
+  c.snap.metrics.cards = { A:{score:80}, B:{}, C:{score:0}, D:{}, E:{}, F:{} }
+  c.get = async () => ({available:false})
+  c.post = async () => ({ranked:[]})
+  const noNearby = await c.watchlist('IRONCLAD',['STRIKE'],[],20,['A','C'])
+  assert.equal(noNearby.retryable,false,'explicit no nearby data is not a request error')
+  assert.deepEqual(noNearby.items.map((r:any)=>[r.id,r.score,r.synergyLift]),[['A',80,null],['C',0,null]])
+  assert.deepEqual(await c.watchlist('IRONCLAD',['STRIKE'],[],20,['B']),{items:[],retryable:false},'genuine empty result is settled')
+  c.get = async (path:string) => {
+    if (path.includes('deck-advisor')) throw Error('temporary network failure')
+    if (path.includes('offer=F')) throw Error('one coach batch failed')
+    return {available:true,offers:[{id:'B',coach_score:76,commitment_delta:2,winner_support:50}]}
+  }
+  c.post = async () => { throw Error('temporary pairwise failure') }
+  const partial = await c.watchlist('IRONCLAD',['STRIKE'],[],20,['A','B','C','D','E','F'])
+  assert.equal(partial.retryable,true,'failed endpoints and partial coach batches remain retryable')
+  assert.deepEqual(partial.items.map((r:any)=>[r.id,r.score,r.baseScore,r.synergyLift]),[['A',80,80,null],['B',76,null,null],['C',0,0,null]])
+  assert.deepEqual(partial.items.find((r:any)=>r.id==='B').scoreEvidence.coverage,['coach'])
+  // Malformed envelopes should not masquerade as an empty successful result.
+  c.get=async(path:string)=>path.includes('deck-advisor')?{available:true,items:[]}:{available:true}
+  c.post=async()=>({wrong:[]})
+  assert.equal((await c.watchlist('IRONCLAD',['STRIKE'],[],20,['A'])).retryable,true)
+  assert.equal(await c.advise(['STRIKE'],['A']),null,'malformed draft advice is not a ranked empty array')
+  c.get=async()=>({available:false})
+  c.post=async()=>({ranked:[]})
+  assert.equal((await c.watchlist('IRONCLAD',['STRIKE'],[],20,['A'])).retryable,false)
+
+  const p = provider(c)
+  let calls = 0
+  let now = 1000000
+  const originalNow = Date.now
+  Date.now = () => now
+  let response:any = null
+  let cooling = false
+  let pendingResolve: ((value:any)=>void) | null = null
+  c.watchlistCooling=()=>cooling
+  c.watchlist = async () => {
+    calls++
+    if (response instanceof Error) throw response
+    if (response === 'deferred') return new Promise(resolve=>{pendingResolve=resolve})
+    return response
+  }
+  const owned = { deck:[{id:'STRIKE',upgradeLevel:0}], deckSize:1, deckPartial:false,
+    draw:[], hand:[], play:[], discard:[], exhaust:[], relics:[], availability:{relics:true} }
+  const poll = async (pile:any = owned, readFailures:any = {}) => {
+    p.onReaderMessage({type:'snapshot',nGame:{characterId:'IRONCLAD',roomType:'combat'},pile,items:null,enemies:null,readFailures})
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    return p.currentWatchlist()
+  }
+  try {
+    assert.equal((await poll()).retrying,true,'null response does not settle current key')
+    assert.equal(calls,1)
+    for(let i=0;i<10;i++) await poll()
+    assert.equal(calls,1,'failed response must not trigger per-poll requests')
+    now+=60001
+    cooling=true
+    await poll()
+    assert.equal(calls,1,'honor shared endpoint cooldown')
+    cooling=false
+    response=new Error('request rejected')
+    assert.equal((await poll()).retrying,true)
+    assert.equal(calls,2,'retry after cooldown without a deck change')
+    now+=60001
+    await poll()
+    assert.equal(calls,2,'exponential backoff after second failure')
+    now+=60000
+    response=partial
+    const partialLayout=await poll()
+    assert.equal(calls,3)
+    assert.deepEqual(partialLayout.items,partial.items,'real baseline/coach rows retained while retrying')
+    assert.equal(partialLayout.retrying,true)
+    now+=240001
+    assert.deepEqual(await poll(owned,{pile:true}),{items:[],pending:false},'held context hides watchlist even when retry due')
+    assert.equal(calls,3)
+    response={items:[],retryable:false}
+    const settled=await poll()
+    assert.equal(calls,4)
+    assert.deepEqual(settled,{items:[],pending:false},'true empty success settles without retry')
+    now+=300001
+    await poll()
+    assert.equal(calls,4,'no more requests for settled empty')
+    // A changed complete deck starts its own request; a superseded response
+    // must not settle the original key forever or show under the changed deck.
+    const other={...owned,deck:[{id:'NEW_CARD',upgradeLevel:0}]}
+    response='deferred'
+    await poll(other)
+    assert.equal(calls,5)
+    assert.notEqual(pendingResolve,null)
+    await poll(owned)
+    assert.equal(calls,5,'single in-flight request')
+    ;(pendingResolve as any)(partial)
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    assert.equal(p.currentWatchlist().retrying,undefined,'old context never installs partial results')
+    response={items:noNearby.items,retryable:false}
+    assert.deepEqual((await poll(owned)).items,noNearby.items,'return to original key safely requests again')
+    assert.equal(calls,6)
+    // New run invalidates the old promise as well.
+    response='deferred'
+    await poll(other)
+    p.resetRunState()
+    ;(pendingResolve as any)(partial)
+    await Promise.resolve(); await Promise.resolve()
+    assert.deepEqual(p.currentWatchlist(),{items:[],pending:false})
+    console.log('Watchlist: null/throw, partial transport, explicit no data/empty, cooldown, backoff, stale response, held context and run reset passed.')
+    return {partial:partial.items, noNearby:noNearby.items}
+  } finally { Date.now=originalNow }
 }

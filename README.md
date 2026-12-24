@@ -47,8 +47,14 @@ rebuilt from scratch on Electron + React.
 - **Draft advice** — a shared 0–100 heuristic rating for card rewards, choose-a-card,
   shops and the run watchlist, alongside community tier, pick rate, run-win impact and
   the evidence available for your deck. An unavailable observation is not a zero.
-  The Skip panel shows the highest available card rating and historical community skip
-  frequency, not an independently calculated Skip recommendation.
+  The centered Skip panel gives qualitative card-rating guidance only when the
+  current character, owned deck, relic IDs and complete reward are freshly readable
+  and settled. It never presents an independently calculated Skip outcome. During a
+  held or partial read, global ratings remain available but contextual guidance is
+  withheld until the current evidence recovers. Run Intelligence keeps valid
+  community-only or coach-only recommendations visible and labels incomplete
+  network responses while retrying with backoff; an actual empty result is not
+  a network failure.
 - **Attack forecast** — total incoming damage and hit count from enemy intents, in combat.
 - **The Codex** — a full in-app compendium of every card, relic, and potion, powered by
   Spire Codex community data (1M+ runs). Four views per kind — art grid, reading list,
@@ -167,10 +173,17 @@ Windows SmartScreen will warn on first run because the installer is unsigned: ch
 Open the **SpireNet** tab and use its setup action for your supported installed game build.
 The dashboard reports the verified profile, host status and replay matching. After updating
 from a build with older host patches to development build 0.10.94 or later, select
-**Repair SpireNet** and let it finish so the locally compiled host uses the updated card-cost
-comparison. An app update alone does not replace an already-installed host. If matching fails,
+**Repair SpireNet** and let it finish so the locally compiled host uses updated
+card-cost and class-specific comparisons. Repair again after any newer host-patch build. An app update alone does not replace an already-installed host. If matching fails,
 report the exact mismatch and supported game profile; see [combat diagnostics](docs/combat-preview-coverage.md)
 and [local card-cost parity](docs/card-cost-parity.md).
+Class-specific audit coverage and remaining test cases: [Regent](docs/regent-combat-coverage.md),
+[Silent](docs/silent-combat-coverage.md), [Ironclad](docs/ironclad-combat-coverage.md),
+[Necrobinder](docs/necrobinder-combat-coverage.md), [Defect](docs/defect-combat-coverage.md),
+[Fool](docs/fool-combat-coverage.md).
+[All potion coverage](docs/potion-combat-coverage.md) inventories the 67 non-deprecated, non-mock potion models;
+[card replay-count parity](docs/card-replay-count-parity.md) documents independent base and temporary counters.
+[Attack Potion replay coverage](docs/attack-potion-replay.md) documents a targeted choice-event fixture.
 
 ### Build from source (development)
 
@@ -202,9 +215,16 @@ npm run icon
 
 ```bash
 npm run recommendation:selfcheck
+npm run path:selfcheck
+npm run telemetry:selfcheck
 npm run combat:selfcheck
 npm run scry:reader:selfcheck
 npm run spirenet:selfcheck
+npm run journal:selfcheck
+npm run journal:selfcheck:recorder
+npm run journal:selfcheck:analysis
+npm run journal:selfcheck:savescribe
+npm run sts2:inspect:selfcheck
 npm run typecheck
 npm run build
 ```
@@ -222,6 +242,8 @@ remain meaningful. Card badge positioning is based on available game-memory geom
 native transforms, clipping and animation attachment still need live validation. See
 [score evidence](docs/recommendation-evidence.md), [context evidence](docs/context-evidence-coverage.md)
 and [Skip anchoring](docs/skip-context-anchor.md).
+The [current-act route planner](docs/map-route-core.md) is a validated offline foundation; the
+live map overlay, geometry and frontier verification are not implemented yet.
 
 ## The native module
 
@@ -265,25 +287,30 @@ numbers. So the app reports crashes and degraded states (game not found, native 
 Codex rate-limited, a panel that failed to render) to PostHog, with breadcrumbs and recent log
 lines attached so the cause is reconstructable.
 
-**What is sent:** a random install id, app/OS/GPU versions, error messages and stack traces, and
-counters for which subsystems are failing.
+**What diagnostics send:** a random install ID, device/app context, usage events, error messages,
+stack traces, and recent breadcrumbs/log snippets. Logs can include card or encounter IDs.
+Reports are enabled by default, and PostHog receives normal network connection metadata.
+Sensitive named fields and common home-directory paths are scrubbed, but this is not a guarantee
+that arbitrary diagnostic text contains no personal or gameplay details.
 
-**What is never sent:** your name, account, Steam id, file paths (they are scrubbed), or anything
-about the run you are playing — no deck, cards, or game content.
+Turn diagnostic reports off with `SPECTRA_TELEMETRY=0`, or with the **Diagnostic reports**
+switch in Settings. It stops new reports and revokes queued sends; requests already transmitted
+cannot be recalled. **Settings → Technical details** shows reporter status.
 
-Turn it off entirely by setting `SPECTRA_TELEMETRY=0`, or with the **Anonymous crash reports**
-switch in Settings. **Settings → Technical details** shows exactly what the reporter is doing,
-including every issue recorded in the current session.
+Separately, online deck advice sends character, deck, relic and offered-card identifiers to the
+Spire Codex API to calculate recommendations. The diagnostics switch does not disable that service.
+Reliquary also reads local game saves for run history and matching combat checkpoints, without
+writing to the game's saves.
 
 Builds ship with a PostHog *project* key baked in, so reporting works out of the box. That key is
 write-only — it can send events and nothing else, grants no read access, and is extractable from
 any built binary regardless of where it is stored, so there is nothing gained by hiding it.
 
-To point a build at a different project, or to build with reporting compiled out entirely:
+To point a build at a different project, or to omit the baked-in reporting key:
 
 ```bash
 POSTHOG_KEY=phc_yourkey npm run dist   # your own project
-POSTHOG_KEY= npm run dist              # nothing is ever sent
+POSTHOG_DISABLED=1 npm run dist       # no built-in reporting key
 ```
 
 ## Disclaimer

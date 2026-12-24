@@ -21,7 +21,10 @@ import {
   getValidOrNull,
   probeFields
 } from './scryObject'
+import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 import type { GodotContext } from './godot'
+import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
+import type { FoolArrowSlot, FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
 
 // ── card models ────────────────────────────────────────────────────────────
 
@@ -100,7 +103,91 @@ export class CardModifierModel extends AbstractModel {
   }
 }
 
+/** Optional observations of Regent-specific mutable card data. Null is unreadable,
+ * never an assumed cost or damage. These values exclude global cost/damage hooks. */
+export interface RegentCardObservation {
+  baseStarCost: number | null
+  localStarCost: number | null
+  lastStarsSpent: number | null
+  forgeDamage: number | null
+  forgeRepeats: number | null
+}
+
+function observedInt(read: () => number | null, min: number): number | null {
+  try {
+    const n = read()
+    return n !== null && Number.isSafeInteger(n) && n >= min && n <= 0x7fffffff ? n : null
+  } catch { return null }
+}
+
+export interface CardReplayObservation {
+  baseReplayCount: number | null
+  extraReplayThisTurn: number | null
+}
+
 export class CardModel extends AbstractModel {
+  /** Pinned v0.115 CardModel's own mutable counters (not enchantment or global replay hooks). */
+  observeReplayCounts(): CardReplayObservation {
+    const base = observedInt(() => this.number('_baseReplayCount'), 0)
+    const extra = observedInt(() => this.number('_extraReplayThisTurn'), 0)
+    return {
+      baseReplayCount: base !== null && base === observedInt(() => this.number('_baseReplayCount'), 0) ? base : null,
+      extraReplayThisTurn: extra !== null && extra === observedInt(() => this.number('_extraReplayThisTurn'), 0) ? extra : null
+    }
+  }
+
+  /**
+   * v0.115 CardModel.CurrentStarCost uses the most recent TemporaryCardCost
+   * (local only), preserving a negative no-star sentinel when set to zero.
+   * Do not substitute CanonicalStarCost for an uninitialized backing field,
+   * and do not call the computed getter or simulate global modifiers.
+   */
+  observeRegentState(id: string): RegentCardObservation {
+    const observation: RegentCardObservation = {
+      baseStarCost: null, localStarCost: null, lastStarsSpent: null,
+      forgeDamage: null, forgeRepeats: null
+    }
+    try {
+      if (this.boolean('_starCostSet') === true) {
+        const base = observedInt(() => this.number('_baseStarCost'), -1)
+        if (base !== null) {
+          observation.baseStarCost = base
+          const temporary = new List(this.object('_temporaryStarCosts'), ScryObject)
+          const version = temporary.version
+          const count = temporary.length
+          if (Number.isSafeInteger(count) && count >= 0 && count <= 1024) {
+            const last = count === 0 ? null : temporary.at(count - 1)
+            const override = last ? observedInt(() => last.number('Cost'), 0) : null
+            if (temporary.version === version && temporary.length === count &&
+              this.boolean('_starCostSet') === true &&
+              this.number('_baseStarCost') === base) {
+              if (count === 0) observation.localStarCost = base
+              else if (override !== null) observation.localStarCost = override === 0 && base < 0 ? base : override
+            } else {
+              // A changing cost must not be sent as a stale known base value.
+              observation.baseStarCost = null
+            }
+          }
+        }
+      }
+    } catch {
+      // A torn or unreadable local state does not become an observed cost.
+      observation.baseStarCost = null
+      observation.localStarCost = null
+    }
+    observation.lastStarsSpent = observedInt(() => this.number('_lastStarsSpent'), 0)
+    if (id === 'SOVEREIGN_BLADE') {
+      // Exact mutable decimal fields on v0.115 SovereignBlade, updated by
+      // AddDamage/SetRepeats. Only send losslessly readable integral values.
+      // Native decimal boxes are not guessed or coerced.
+      const damage = observedInt(() => this.number('_currentDamage'), 0)
+      const repeats = observedInt(() => this.number('_currentRepeats'), 0)
+      if (damage !== null && damage === observedInt(() => this.number('_currentDamage'), 0)) observation.forgeDamage = damage
+      if (repeats !== null && repeats === observedInt(() => this.number('_currentRepeats'), 0)) observation.forgeRepeats = repeats
+    }
+    return observation
+  }
+
   get _currentUpgradeLevel(): number {
     return this.number('_currentUpgradeLevel') as number
   }
@@ -147,6 +234,83 @@ export class CardPile extends ScryObject {
   }
 }
 
+/** OrbModel.Id and OrbQueue.Capacity are auto-properties in v0.115;
+ * the ordered occupied slots are physically stored in OrbQueue._orbs. */
+class LiveOrbModel extends AbstractModel {
+  override get Id(): ModelId {
+    try { return super.Id }
+    catch { return new ModelId(this.object('<Id>k__BackingField')) }
+  }
+}
+
+function missingOrbMember(error: unknown): boolean {
+  return /no such (?:member|property)|not found/i.test(String(error))
+}
+
+/** The pinned source declares both members as auto-properties. Some native
+ * wrappers surface only the generated field. Treat a truly absent shape as
+ * unavailable, but do not hide a memory-access failure as absent. */
+function readOrbAutoProperty(owner: ScryObject, key: string): unknown {
+  let firstFailure: unknown
+  try {
+    const value = owner.field(key, true)
+    if (value !== null) return value
+  } catch (error) {
+    if (!missingOrbMember(error)) firstFailure = error
+  }
+  try {
+    const value = owner.field('<' + key + '>k__BackingField', true)
+    if (value !== null) return value
+  } catch (error) {
+    if (!missingOrbMember(error)) throw error
+  }
+  if (firstFailure) throw firstFailure
+  return null
+}
+
+class LiveOrbQueue extends ScryObject {
+  private capacity(): unknown { return readOrbAutoProperty(this, 'Capacity') }
+
+  observe(): DefectOrbQueueObservation {
+    const unavailable = { status: 'unavailable', queue: null } as const
+    const incomplete = { status: 'incomplete', queue: null } as const
+    let capacity: unknown
+    let rawList: unknown
+    try { capacity = this.capacity() } catch { return incomplete }
+    if (capacity === null) return unavailable
+    // A readable but malformed value is not a valid zero/default.
+    if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 0 || capacity > 10) return incomplete
+    try { rawList = this.field('_orbs', true) }
+    catch (error) {
+      // No observed list may mean the native wrapper cannot expose this
+      // source-confirmed field. A torn read, however, must be retried.
+      return missingOrbMember(error) ? unavailable : incomplete
+    }
+    if (rawList === null) return unavailable
+    if (typeof rawList !== 'object') return incomplete
+    try {
+      const list = new List(rawList, LiveOrbModel)
+      const version = list.version
+      const count = list.number('_size')
+      if (!Number.isSafeInteger(version) || count === null || !Number.isInteger(count) ||
+          count < 0 || count > capacity || list.length !== count) return incomplete
+      const ids: string[] = []
+      const items = count > 0 ? list.items : null
+      for (let i = 0; i < count; i++) {
+        const orb = items?.at(i)
+        if (!orb) return incomplete
+        ids.push(orb.Id.Entry)
+      }
+      // A capacity-only change need not update List._version. Fence both,
+      // and reject a count that moved even if its version appears unchanged.
+      if (list.version !== version || list.number('_size') !== count || this.capacity() !== capacity) return incomplete
+      // The unpacked reader must stay self-contained; main independently validates its IPC payload.
+      if (ids.some(id => typeof id !== 'string' || id.length === 0 || id.trim() !== id)) return incomplete
+      return { status: 'observed', queue: { capacity, ids } }
+    } catch { return incomplete }
+  }
+}
+
 export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
@@ -165,6 +329,53 @@ export class PlayerCombatState extends ScryObject {
   }
   get Stars(): number {
     return this.number('_stars') as number
+  }
+  observeDefectOrbQueue(): DefectOrbQueueObservation {
+    let queue: unknown
+    try { queue = readOrbAutoProperty(this, 'OrbQueue') }
+    catch { return { status: 'incomplete', queue: null } }
+    if (queue === null) return { status: 'unavailable', queue: null }
+    if (typeof queue !== 'object') return { status: 'incomplete', queue: null }
+    return new LiveOrbQueue(queue).observe()
+  }
+  /** PlayerCombatState._arrows is the actual ordered List<ArrowSlot>.
+   * ArrowSlot._status enum is Retrieved=0, Away=1. It can change without
+   * changing List._version, so sample each slot twice inside the list fence.
+   */
+  observeFoolArrowSlots(): FoolArrowSlotsObservation {
+    const unavailable = { status: 'unavailable', slots: null } as const
+    const incomplete = { status: 'incomplete', slots: null } as const
+    let raw: unknown
+    try { raw = this.field('_arrows', true) }
+    catch (error) {
+      return /no such (?:member|property|field)|not found/i.test(String(error)) ? unavailable : incomplete
+    }
+    if (raw === null) return unavailable
+    if (typeof raw !== 'object') return incomplete
+    try {
+      const list = new ScryObject(raw)
+      const version = list.number('_version')
+      const count = list.number('_size')
+      if (version === null || !Number.isSafeInteger(version) || count === null ||
+          !Number.isSafeInteger(count) || count < 0 || count > 4096) return incomplete
+      const items = count > 0 ? list.array<unknown>('_items') : null
+      if (count > 0 && (!items || !Number.isSafeInteger(items.length) || items.length < count)) return incomplete
+      const readSlot = (i: number): FoolArrowSlot | null => {
+        const slot = items?.at(i)
+        if (!slot || typeof slot !== 'object') return null
+        const value = replayInteger(new ScryObject(slot).field('_status', true))
+        return value === 0 ? 'retrieved' : value === 1 ? 'away' : null
+      }
+      const slots: FoolArrowSlot[] = []
+      for (let i = 0; i < count; i++) {
+        const slot = readSlot(i)
+        if (slot === null) return incomplete
+        slots.push(slot)
+      }
+      for (let i = 0; i < count; i++) if (readSlot(i) !== slots[i]) return incomplete
+      if (list.number('_version') !== version || list.number('_size') !== count) return incomplete
+      return { status: 'observed', slots }
+    } catch { return incomplete }
   }
   /**
    * Current energy is held in the game's private backing field. The public
@@ -190,7 +401,27 @@ export class CombatPowerModel extends AbstractModel {
   }
 }
 
+// Native reader is a self-contained, separately unpacked bundle. Keep runtime
+// mapping here rather than sharing a value import with the main process.
+const IRONCLAD_RELIC_FIELDS: readonly { id: string; key: IroncladRelicKey; field: string }[] = [
+  { id: 'DEMON_TONGUE', key: 'demon_tongue_triggered_this_turn', field: '_triggeredThisTurn' },
+  { id: 'RUINED_HELMET', key: 'ruined_helmet_used_this_combat', field: '_usedThisCombat' },
+  { id: 'RED_SKULL', key: 'red_skull_strength_applied', field: '_strengthApplied' }
+]
+
 export class RelicModel extends AbstractModel {
+  /** Read only the pinned concrete relic's exact private bool field. A torn
+   * read or unknown native type omits the optional observation. */
+  observeIroncladState(id: string): IroncladRelicObservation | undefined {
+    const spec = IRONCLAD_RELIC_FIELDS.find(item => item.id === id)
+    if (!spec) return undefined
+    try {
+      const first = this.boolean(spec.field, true)
+      if (first === null || first !== this.boolean(spec.field, true)) return undefined
+      return { [spec.key]: first }
+    } catch { return undefined }
+  }
+
   /**
    * RelicModel stores the status enum in its private _status field. The
    * v0.115 native Scry wrapper does not expose the inherited Status property,
@@ -288,6 +519,10 @@ export class MonsterModel extends AbstractModel {
 }
 
 export class Creature extends ScryObject {
+  get PetOwner(): Player | null {
+    const value = this.object('_petOwner', true)
+    return value ? new Player(value) : null
+  }
   get Monster(): MonsterModel | null {
     const value = this.object('Monster', true)
     return value ? new MonsterModel(value) : null
@@ -1229,134 +1464,165 @@ export class LocalContext {
  * isolated here.
  */
 export class CombatReplayEventModel extends ScryObject {
-  get EventType(): number {
-    return this.field('eventType') as number
+  get EventType(): number | null {
+    return replayInteger(this.field('eventType', true))
   }
   get PlayerId(): string | null {
-    const value = this.field('playerId', true)
-    return value === null || value === undefined ? null : String(value)
+    const value = replayScalar(this.field('playerId', true))
+    // CLR ulong can exceed the JS safe integer range; never stringify an
+    // unreadable wrapper or an already rounded 64-bit Number as an owner ID.
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) return null
+    if (typeof value === 'string' && !/^\d+$/.test(value)) return null
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') return null
+    try {
+      const id = BigInt(value)
+      return id >= 0n && id <= 0xffffffffffffffffn ? id.toString() : null
+    } catch { return null }
   }
   get Action(): ScryObject | null {
     const value = this.field('action', true)
     return value ? new ScryObject(value) : null
   }
   get HookId(): number | null {
-    return this.field('hookId', true) as number | null
+    return replayUInt32(this.field('hookId', true))
   }
   get ActionId(): number | null {
-    return this.field('actionId', true) as number | null
+    return replayUInt32(this.field('actionId', true))
   }
   get GameActionType(): number | null {
-    return this.field('gameActionType', true) as number | null
+    // v0.115 GameActionType is a five-member enum (None through Any).
+    const type = replayInteger(this.field('gameActionType', true))
+    return type !== null && type >= 0 && type <= 4 ? type : null
   }
   get ChoiceId(): number | null {
-    return replayInteger(this.field('choiceId', true))
+    return replayUInt32(this.field('choiceId', true))
   }
 
-  get ChoiceResult(): ReplayChoice | null {
-    const raw = this.field('playerChoiceResult', true)
-    if (!raw) return null
+  readChoiceResult(): { choice: ReplayChoice | null; diagnostic: string | null } {
+    const raw = replayMember(this, 'playerChoiceResult')
+    const failure = (diagnostic: string) => ({ choice: null, diagnostic })
+    if (!raw || typeof raw !== 'object') return failure('playerChoiceResult')
     const direct = new ReplayChoice(raw)
     // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
-    if (direct.ChoiceType !== null) return direct
-    if (direct.field('hasValue', true) !== true) return null
-    return new ReplayChoice(direct.object('value'))
+    // An explicit hasValue=false must win over any stale backing value.
+    const hasValue = replayMember(direct, 'hasValue')
+    if (hasValue === false) return failure('playerChoiceResult.hasValue=false')
+    if (hasValue !== true && hasValue !== null) return failure('playerChoiceResult.hasValue')
+    let choice = direct
+    if (hasValue === true) {
+      const inner = replayMember(direct, 'value')
+      if (!inner || typeof inner !== 'object') return failure('playerChoiceResult.value')
+      choice = new ReplayChoice(inner)
+    }
+    if (choice.ChoiceType === null) return failure('playerChoiceResult.type')
+    return { choice, diagnostic: null }
   }
 }
 
+/** Read the known CLR members via Scry's get()-backed access only. */
+function replayMember(owner: ScryObject, key: string): unknown {
+  try { return owner.field(key, true) }
+  catch { return null }
+}
+
+/**
+ * The v0.115 CombatReplayEvent contains nullable uint/ulong and enum
+ * fields. A native value may already be unboxed, may expose the CLR
+ * Nullable<T> hasValue/value members, or may expose enum value__.
+ * Unwrap only these recognized forms, bounded and without defaulting
+ * null to zero. A Nullable<T> with false never exposes its backing value.
+ */
+function replayScalar(value: unknown, depth = 0): number | bigint | string | null {
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'string') return value
+  if (depth >= 4 || !value || typeof value !== 'object') return null
+  const boxed = new ScryObject(value)
+  const hasValue = replayMember(boxed, 'hasValue')
+  if (hasValue === false) return null
+  if (hasValue === true) return replayScalar(replayMember(boxed, 'value'), depth + 1)
+  if (hasValue !== null) return null
+  return replayScalar(replayMember(boxed, 'value__'), depth + 1)
+}
+
 function replayInteger(value: unknown): number | null {
-  if (value && typeof value === 'object') {
-    const boxed = new ScryObject(value)
-    try {
-      value = boxed.field('value__') // CLR enum
-    } catch {
-      if (boxed.field('hasValue', true) !== true) return null
-      value = boxed.field('value')
-    }
-  }
-  const n = typeof value === 'bigint' ? Number(value) : value
+  const scalar = replayScalar(value)
+  const n = typeof scalar === 'bigint' ? Number(scalar) : scalar
   return typeof n === 'number' && Number.isSafeInteger(n) ? n : null
+}
+
+function replayUInt32(value: unknown): number | null {
+  const n = replayInteger(value)
+  return n !== null && n >= 0 && n <= 0xffffffff ? n : null
+}
+
+/** NetCombatCard and NetDeckCard use uint auto-properties and serialize 16 bits.
+ * Their exact CLR backing members are useful if the native getter cannot
+ * resolve the auto-property. Neither a missing index nor an invalid value is
+ * interchangeable with zero. Used by both play actions and choice payloads.
+ */
+export function readReplayNetCardIndex(
+  card: ScryObject, name: 'CombatCardIndex' | 'DeckIndex'
+): number | null {
+  const raw = replayMember(card, name)
+  const value = raw === null ? replayMember(card, `<${name}>k__BackingField`) : raw
+  const index = replayUInt32(value)
+  return index !== null && index <= 0xffff ? index : null
+}
+
+// A torn/malformed active union arm must prevent this replay event from
+// advancing. Capture size and version before and after the same array walk;
+// do not silently coerce invalid or truncated lists into an empty selection.
+const MAX_REPLAY_CHOICE_ITEMS = 4096
+function readReplayChoiceList<T>(
+  owner: ScryObject, name: string, decode: (raw: unknown) => T | null
+): T[] | null {
+  try {
+    const raw = owner.object(name, true)
+    if (!raw) return null
+    const list = new ScryObject(raw)
+    const version = list.number('_version')
+    const size = list.number('_size')
+    if (version === null || !Number.isSafeInteger(version) ||
+        size === null || !Number.isSafeInteger(size) || size < 0 || size > MAX_REPLAY_CHOICE_ITEMS) return null
+    const items = list.array<unknown>('_items')
+    if (!items || !Number.isSafeInteger(items.length) || items.length < size) return null
+    const result: T[] = []
+    for (let i = 0; i < size; i++) {
+      const value = decode(items.at(i))
+      if (value === null) return null
+      result.push(value)
+    }
+    return version === list.number('_version') && size === list.number('_size') ? result : null
+  } catch {
+    return null
+  }
 }
 
 class ReplayChoice extends ScryObject {
   private type?: number | null
   get ChoiceType(): number | null {
     if (this.type !== undefined) return this.type
-    try {
-      return this.type = replayInteger(this.field('type', true))
-    } catch {
-      return this.type = null
-    }
+    return this.type = replayInteger(replayMember(this, 'type'))
   }
   get ChoiceIndexes(): number[] | null {
-    try {
-      const listValue = this.field('indexes', true)
-      if (!listValue) return null
-      const list = new List<number>(listValue)
-      const indexes: number[] = []
-      for (const raw of list) {
-        const index = replayInteger(raw)
-        if (index === null || index < -1 || index > 0x7fffffff) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'indexes', raw => {
+      const index = replayInteger(raw)
+      return index !== null && index >= -1 && index <= 0x7fffffff ? index : null
+    })
   }
   get ChoiceCombatCardIndexes(): number[] | null {
-    try {
-      const listValue = this.field('combatCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const indexes: number[] = []
-      for (const card of list) {
-        if (!card) return null
-        const index = card.number('CombatCardIndex', true)
-        if (typeof index !== 'number' || !Number.isInteger(index)) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'combatCards', raw => raw && typeof raw === 'object'
+      ? readReplayNetCardIndex(new ScryObject(raw), 'CombatCardIndex') : null)
   }
-
   get ChoiceDeckCardIndexes(): number[] | null {
-    try {
-      const listValue = this.field('deckCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const indexes: number[] = []
-      for (const card of list) {
-        if (!card) return null
-        const index = card.number('DeckIndex', true)
-        if (typeof index !== 'number' || !Number.isInteger(index)) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'deckCards', raw => raw && typeof raw === 'object'
+      ? readReplayNetCardIndex(new ScryObject(raw), 'DeckIndex') : null)
   }
-
   get ChoiceCanonicalCardIds(): string[] | null {
-    try {
-      const listValue = this.field('canonicalCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const ids: string[] = []
-      for (const card of list) {
-        if (!card) return null
-        const id = card.object('Id', true)
-        const entry = id ? new ScryObject(id).string('Entry', true) : null
-        if (!entry) return null
-        ids.push(entry)
-      }
-      return ids
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'canonicalCards', raw => {
+      if (!raw || typeof raw !== 'object') return null
+      const id = new ScryObject(raw).object('Id', true)
+      return id ? new ScryObject(id).string('Entry', true) || null : null
+    })
   }
 }
 
@@ -1505,7 +1771,7 @@ export function findLocalPlayer(context: GodotContext, run: NRun): Player | null
     if (localNetId !== null && player.NetId === localNetId) return player
   }
   // The only member in a one-player run is unambiguous. Never guess in multiplayer.
-  return playerCount === 1 ? onlyPlayer : null
+  return players.length === 1 && playerCount === 1 ? onlyPlayer : null
 }
 
 /** Everything one walk of `RunState._players` can answer. */

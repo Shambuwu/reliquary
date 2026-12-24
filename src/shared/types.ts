@@ -237,6 +237,9 @@ export interface Sts2CombatPlayerState {
   energy: number | null
   maxEnergy?: number | null
   stars?: number | null
+  orbQueue?: import('./defectOrbQueue').DefectOrbQueueObservation
+  arrows?: import('./foolArrowSlots').FoolArrowSlotsObservation
+  osty?: { status: 'unknown' | 'absent' | 'unobserved' } | { status: 'present'; currentHp: number; maxHp: number; block: number; powers: Sts2CombatPower[] }
   currentHp: number | null
   maxHp: number | null
   block: number | null
@@ -346,6 +349,9 @@ export interface Sts2SkipRecommendation {
   communitySkipOffers?: number | null
   ratedOffers?: number
   totalOffers?: number
+  /** All offers have known, settled ratings and measured deck context.
+   * Permits a qualitative card-rating heuristic, never an independent Skip score. */
+  guidanceReady?: boolean
   decision: 'UNAVAILABLE'
 }
 
@@ -465,7 +471,7 @@ export interface Sts2LayoutState {
   /** Live player gold when the current decision surface is the merchant. */
   shopGold?: number | null
   /** Optional deck-aware cards to watch for during the current run. */
-  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean; retrying?: boolean }
   /** Skip-vs-take evaluation for the current card reward. */
   skipRecommendation?: Sts2SkipRecommendation | null
   /** True while Skip-vs-take scoring is being computed for this reward. */
@@ -658,6 +664,10 @@ export interface Sts2CombatAdvisorStep {
   energyBefore?: number | null
   /** Engine-reported available energy at the next decision after this action. */
   energyAfter?: number | null
+  /** Engine-reported star balance immediately before this action. */
+  starsBefore?: number | null
+  /** Engine-reported star balance at a verified same-turn next decision. Never inferred from card text. */
+  starsAfter?: number | null
 }
 
 export interface Sts2HeadlessAdvisorState {

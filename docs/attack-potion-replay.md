@@ -1,0 +1,17 @@
+# Attack Potion replay event 1 (v0.115.0)
+
+Report: using a potion to choose a free attack on Regent caused event 1 (`type=4`, `choiceId=3`, `choiceType=null`) to fail decoding `playerChoiceResult`. The exact native wrapper shape and installed Reliquary version are not established by that abbreviated message.
+
+## Source contract
+
+Pinned archived game [v0.115.0 build 27301894](https://github.com/Flaaax/STS2-source/commit/838dbced3bf16b02201c549e485af8ba032b5f57):
+
+- [AttackPotion](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/Potions/AttackPotion.cs) uses a distinct set of three unlocked attacks from the target player's card pool and combat card-generation RNG. It invokes `FromChooseACardScreen` with skip allowed, then makes the selected card free for this turn and adds it to hand. [CardModel.SetToFreeThisTurn](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/CardModel.cs#L1430-L1435) affects both energy and star costs.
+- [CardSelectCmd.FromChooseACardScreen](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Commands/CardSelectCmd.cs#L84-L119) records one `PlayerChoiceResult.FromIndex(cards.IndexOf(result))` for a manual selection: Index type **6**, one index 0, 1 or 2 (or -1 for a skip). It does not record a canonical or combat-instance ID for the choice. This implementation is more authoritative than the generic `PlayerChoiceType.CanonicalCard` example comment. The combat-instance index only exists once the selected card enters combat.
+- [NetPlayerChoiceResult](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Entities/Multiplayer/NetPlayerChoiceResult.cs) uses the `indexes` list for Index choices. Its containing [CombatReplayEvent](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Multiplayer/Replay/CombatReplayEvent.cs) stores a nullable result. The host already maps Index to the original raw option order in `ShadowReplayMapping.cs` and recognizes the skip sentinel; it must still reproduce the game-generated options and validate the resulting state.
+
+## Regression and limitations
+
+On PR21 (`46835ccb0db86c17d43783aa34c4211b2e1c1da6`, 0.10.100), the new production `readCombatReplay` + `CombatReplayAccumulator` fixture checks the use-potion prefix (event 0), failing event 1 / choice 3 when its result or inner type is unreadable, retention of the prefix and cursor, resolving the type 6 list on a stable retry, subsequent resume and play of a generated card instance, and index choices 0, 1, 2, and -1. No choice union arm is inferred, and the synthetic generated card ID is only present in the later play event. The existing PR21 implementation passes without a production decoder change. No Windows native memory capture or headless game simulation is exercised; this is not proof that the original live read defect is solved. The actual field's shape needs a new build/diagnostic reproduction if it remains unreadable.
+
+A separate action payload concern: [NetUsePotionAction](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/GameActions/NetUsePotionAction.cs) has nullable `targetId` and `targetPlayerId`. The current raw field readers accept direct IDs, not explicit nullable wrappers. That would reject the preceding action (event 0), not the reported choice event 1; no unrelated decoder change is bundled in this fixture.

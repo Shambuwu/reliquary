@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { ErrorBoundary } from '../../telemetry'
 import { useIpc, useSetting, useDiagnostics } from '../../hooks/useIpc'
 import { DeckTracker } from './DeckTracker'
@@ -9,6 +9,7 @@ import { ModeBadge } from './ModeBadge'
 import { WatchlistPanel } from './WatchlistPanel'
 import { CombatAdvisor } from './CombatAdvisor'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
+import { sameHudBounds, type HudBounds } from './panelDocking'
 
 /**
  * Root of the transparent StS2 overlay window (#/overlay/sts2).
@@ -26,7 +27,10 @@ export function Sts2Overlay(): JSX.Element {
   const headlessAdvisor = useIpc('sts2.headlessAdvisor')
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
-  const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
+  const [deckTrackerBounds, setDeckTrackerBounds] = useState<HudBounds | null>(null)
+  const reportDeckTrackerBounds = useCallback((bounds: HudBounds | null): void => {
+    setDeckTrackerBounds(previous => sameHudBounds(previous, bounds) ? previous : bounds)
+  }, [])
   const [overlayRetryVersion, setOverlayRetryVersion] = useState(0)
   const retryOverlayPanels = (): void => setOverlayRetryVersion((value) => value + 1)
 
@@ -114,6 +118,7 @@ export function Sts2Overlay(): JSX.Element {
             drawPileCount={pileState?.draw.length ?? 0}
             cardData={cardData}
             enemiesState={enemiesState}
+            characterId={nGameState?.localPlayer?.characterId ?? null}
             currentSide={enemiesState.currentSide ?? undefined}
             mode={diagnostics?.mode ?? 'live'}
             headlessState={headlessAdvisor}
@@ -132,13 +137,14 @@ export function Sts2Overlay(): JSX.Element {
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
+              onBoundsChange={reportDeckTrackerBounds}
             />
           ) : (
             <DeckTracker
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
-              onBoundsChange={setDeckTrackerBottom}
+              onBoundsChange={reportDeckTrackerBounds}
             />
           )}
         </ErrorBoundary>
@@ -149,11 +155,12 @@ export function Sts2Overlay(): JSX.Element {
           <WatchlistPanel
             items={layout.watchlist.items}
             pending={layout.watchlist.pending}
+            retrying={layout.watchlist.retrying}
             smithing={layout.smithing}
             cardData={cardData}
-            topPx={
+            deckTrackerBounds={
               enableDeckTracker && isCombat && enemiesState?.isCombatInProgress && pileState && !isObscured
-                ? deckTrackerBottom
+                ? deckTrackerBounds
                 : null
             }
           />
@@ -168,6 +175,7 @@ export function Sts2Overlay(): JSX.Element {
           gameTips={layout?.gameTips}
           skipRecommendation={layout?.skipRecommendation}
           skipRecommendationPending={layout?.skipRecommendationPending}
+          earlyRun={nGameState?.currentActIndex === 0}
           showHoverPanels={false}
           shopGold={!hardObscured && layout?.source === 'merchant' ? layout.shopGold : null}
         />

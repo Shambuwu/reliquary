@@ -183,14 +183,17 @@ console.log('Scry enemy-reader native get() contract and card-synergy persistenc
 // Exercise actual model -> pile reader -> headless completeness projection.
 const { build } = await import('esbuild');
 const bundled = await build({
-  stdin: { contents: "export { runCardModifierTests, runCardCostTests } from './src/main/scry/cardModifiers.test.ts'", resolveDir: repo, loader: 'ts' },
+  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'; export { runMapProbeTests } from './src/main/scry/mapProbe.test.ts'", resolveDir: repo, loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
 });
 const cardTests = { exports: {} };
 runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process });
 cardTests.exports.runCardModifierTests();
+cardTests.exports.runMapProbeTests();
 
 const costFixtures = cardTests.exports.runCardCostTests();
+const regentFixtures = cardTests.exports.runRegentCardStateTests();
+const ironcladRelicFixtures = cardTests.exports.runIroncladRelicStateTests();
 // Bind source-grounded cost fixtures to both production host parity endpoints.
 for (const file of ['ShadowLiveStateMatcher.cs', 'ShadowDecisionSnapshot.cs']) {
   const source = await readFile(join(repo, 'headless/spirenet-patches', file), 'utf8');
@@ -199,4 +202,24 @@ for (const file of ['ShadowLiveStateMatcher.cs', 'ShadowDecisionSnapshot.cs']) {
 }
 
 const { checkHostCardCosts } = await import('./host-card-cost-selfcheck.mjs');
-await checkHostCardCosts(costFixtures);
+await checkHostCardCosts(costFixtures, regentFixtures, cardTests.exports.runCardReplayCountTests());
+const { checkHostIroncladRelics } = await import('./host-ironclad-relic-selfcheck.mjs');
+await checkHostIroncladRelics(ironcladRelicFixtures);
+
+const ostyBundle = await build({
+  stdin: { contents: "export { runNecrobinderOstyTests } from './src/main/scry/necrobinderOsty.test.ts'", resolveDir: repo, loader: 'ts' },
+  bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
+});
+const ostyTests = { exports: {} };
+runInNewContext(ostyBundle.outputFiles[0].text, { module: ostyTests, exports: ostyTests.exports, require, console, process });
+ostyTests.exports.runNecrobinderOstyTests();
+const { checkHostOsty } = await import('./host-osty-selfcheck.mjs');
+await checkHostOsty();
+
+const orbFixtures = cardTests.exports.runDefectOrbQueueTests();
+const { checkHostOrbQueue } = await import('./host-orb-queue-selfcheck.mjs');
+await checkHostOrbQueue(orbFixtures);
+
+const arrowFixtures = cardTests.exports.runFoolArrowSlotsTests();
+const { checkHostFoolArrows } = await import('./host-fool-arrows-selfcheck.mjs');
+await checkHostFoolArrows(arrowFixtures);

@@ -2,6 +2,73 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.106 — Astra review fix and opt-in map observations (test candidate)
+
+- Independent Astra review reproduced a screen-change debounce defect: merchant polls with matching card IDs could settle a new reward early. Separate stability per screen while retaining the context-keyed score cache, and withhold cached contextual advice until three fresh polls; community-only ratings remain available during recovery. Added regression tests also cover stale cached context after incomplete reads.
+- Add a default-off, version-gated, local-only map observation probe to collect the native evidence needed for future route anchors. Check map identity, dictionary key/value coordinates, counts/revisions and repeated raw geometry; no estimated centre, route rendering or inferred playable frontier. Bounded samples and local Logs-only output bypass telemetry. See [map probe instructions](docs/map-route-core.md#optional-live-observation-probe-010106-candidate-not-an-overlay).
+- No new SpireNet host change. Fixture tests and CI builds do not prove native live map alignment; the route overlay is still unimplemented.
+
+## 0.10.105 — combined integration (draft test candidate)
+
+Combines the cumulative 0.10.97–0.10.104 test line (PRs #13, #19–25) with the five separately tested audit PRs #14–18. This is a draft integration test, not a merge into main or a published release.
+
+- Runtime: suppress redundant advisor IPC publications without suppressing replay verification, and preserve same-length corrected replay resets (#14).
+- Current-act route solver foundation: source-pinned validated directed graph, ordered history and two explicit room-preference objectives; no fabricated win odds. The offline solver is tested; the live map drawing and native anchors are **not implemented** (#15).
+- Respect persisted diagnostics opt-out before startup and in-flight/queued requests, with accurate privacy disclosures (#16).
+- Default Run Intelligence placement uses measured deck-tracker geometry without overriding manual layout (#17).
+- Compendium refresh ownership, disk ordering, interrupted HTTP stream settlement and shared cooldowns complement the watchlist recovery in 0.10.104 (#18).
+- Preserve all cumulative combat, recommendation, reader, journal, path, consent and HUD/HTTP test groups in one tree. Independent review, exact Windows CI and live native verification are required; do not infer them from local fixtures. There are no additional SpireNet host changes beyond 0.10.102, so Repair SpireNet only if that host update has not already been repaired.
+
+## 0.10.104 — Run Intelligence recovery (test candidate)
+
+- A failed watchlist request previously settled the current deck key as empty indefinitely. Distinguish a valid empty result or explicit no nearby evidence from null/rejected/malformed/partially failed requests. Retry only the active fresh context after 60s, then 120s/240s, capped at five minutes, respecting the shared endpoint cooldown. Keep usable partial evidence visible with a retry label; old responses cannot settle a new key.
+- Render valid community-only and coach-only watchlist scores (including zero) without requiring a fabricated baseline or pairwise lift; malformed numeric rows remain excluded. No changes to the rating formula or SpireNet host. Regression tests exercise actual client parsing, provider polling/settlement and static production renderer output. The independently proposed interrupted HTTP-stream patch remains in PR #18 and is not included here.
+
+## 0.10.103 — fresh recommendation evidence (test candidate)
+
+- On a held, missing or incomplete character, deck, relic or offer read, retain the tracker data where appropriate but withhold contextual card/Skip guidance. Watchlist and Smith recommendations require current authoritative deck and relic IDs. A complete reward must settle across three fresh consecutive matching polls; matching cached data may be reused after recovery.
+- Fence the owned deck list by revision and live size before trusting it, including same-size mutations; genuine empty lists and duplicate cards remain valid. No change to rating formula or simulated combat host.
+- Add native-reader and provider regressions, and run all four journal self-checks and the installation-inspection self-check in Windows CI (including 608 passing journal assertions locally). This is a fixture-backed test candidate, not native live-game validation. No new SpireNet repair is required if the 0.10.102 host is already repaired.
+
+## 0.10.102 — Fool, potion replay and card replay-count parity (test candidate)
+
+- Fool: independently compare the exact ordered arrow slot states; clear replay-only label for unavailable access and incomplete-state rejection. Melody and Impaled history/counters are not independently observed.
+- Audit all 63 ordinary and 4 special/event/token potion models at the supported source pin; correct potion target decoding of source-backed nullable combat/player IDs. Missing or malformed values reject, explicit absence and valid zero are preserved. No legal-target or host replay bypass.
+- Verify separate observed base and temporary card replay counts for every class and ordered combat pile, including Soldiers Stew and Transfigure cases. Unknown native observations are not zero, and actual total plays remain the engine's responsibility.
+- Root decision independently corroborates observed class-specific values to prevent older hosts silently ignoring added fields; missing observation prompts repair and mismatches withhold advice. Additional Rocket Punch relative-discount fixtures reflect exact v0.115 behavior.
+- This candidate updates host code: **SpireNet → Repair SpireNet** after installation. Fixture validation is not live game verification or a claim that every potion/class mechanic is fully certified.
+
+## 0.10.101 — cross-class combat parity (test candidate)
+
+- Ironclad: independently compare the three observed relic hook flags for Demon Tongue, Ruined Helmet and Red Skull, preserving actual false and distinguishing unknown values.
+- Necrobinder: compare the local owner's Osty state, distinguishing absent, dead, alive and unobserved. Reject inconsistent ownership and partial reads; label genuinely unavailable access as replay-only.
+- Defect: compare observed orb capacity and exact occupied order, including duplicates and real zero; reject torn observations, label unavailable observations, and check that the host reports the matching queue. Engine-only Dark/Glass charge contributes to the decision signature.
+- Add an Attack Potion event-1 selection regression for the source-defined index choice, including skip, retry and later generated card play. The existing 0.10.100 reader passes the specific verified representation; live choice-wrapper recovery is not yet demonstrated.
+- Source-pinned class audit and test matrices document remaining mechanics. These tests are not full live-game certifications. This candidate changes host code: **SpireNet → Repair SpireNet** after installation.
+
+## 0.10.100 — Silent player-choice replay (test candidate)
+
+- Harden player-choice envelope/type diagnostics and combat/deck instance indexes, preserving zero and ordered multi-selection. An incomplete or unstable choice pauses replay rather than inventing a selection or skipping an event.
+- Regression fixtures exercise a Survivor-style event-17 retry, optional empty and multi-card choices, malformed payloads and list mutation. The actual live game decoder remains to be verified; see [Silent combat coverage](docs/silent-combat-coverage.md).
+- Retains the 0.10.99 Regent host changes; repair SpireNet if not already repaired since that update.
+
+## 0.10.99 — Regent star and Forge parity (test candidate)
+
+- Show live Regent stars and actual engine-observed before/after star balances for verified policy previews; no estimated star cost or imagined result.
+- Add source-backed optional local-star, last-stars-spent and Sovereign Blade mutable damage/repeats observations to the live matcher and Regent decision snapshots. Missing optional observations remain unknown, not zero. Host patch changes require **SpireNet → Repair SpireNet** after updating to this candidate.
+- Document the exact v0.115 Regent high-risk card and relic regression backlog. Synthetic decoder, projection and host contract tests are not a live game verification.
+
+## 0.10.98 — nullable replay hook fields (test candidate)
+
+- Normalize exact CLR scalar values from replay event 2 (HookAction), including nullable unsigned IDs and boxed action enums. Preserve zero and full 64-bit player identity. A truly incomplete or malformed event still pauses, with the unreadable field named.
+- Source-confirmed v0.115 shapes and a synthetic event-11 reproduction pass the production read/retry path, without changing the strict host verifier. Live Regent replay still needs confirmation. This build retains the 0.10.97 Skip UI.
+
+## 0.10.97 — clearer Skip choice guidance (review candidate)
+
+- The centered Skip badge leads with “Consider Skip”, “Consider [card]”, or “Uncertain” instead of a block of historical statistics. Guidance uses existing card rating bands, not an independently measured Skip outcome.
+- Directional guidance requires a stable, completely readable offer, a settled rating and measured deck context for every offered card. Hidden/missing cards, invalid bounds, sparse evidence, pending or replaced evidence batches suppress that guidance. Early-run weak ratings explicitly note that build starters can matter.
+- Historical frequency and evidence remain in the descriptive metadata; the click-through overlay remains unchanged. This is a qualitative heuristic, not a win probability or live-validated Skip evaluation.
+
 ## 0.10.96 — main integration candidate
 
 The previous development line (`spirenet-policy-integration`, 0.10.87) adds the local SpireNet host, supported-build verification, managed setup/repair, replay verification, combat policy previews and dashboard integration. This candidate brings that development line and the following reliability and recommendation changes into main. Main previously carried 0.10.22.

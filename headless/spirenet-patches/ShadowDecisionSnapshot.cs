@@ -5,6 +5,9 @@ using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Orbs;
+using MegaCrit.Sts2.Core.Entities.FoolArrows;
+using MegaCrit.Sts2.Core.Models.Orbs;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
 using SpireHost.Driver;
@@ -19,6 +22,21 @@ namespace SpireHost.Search;
 /// </summary>
 internal static class ShadowDecisionSnapshot
 {
+    private static JsonArray CaptureFoolArrowSlots(System.Collections.Generic.IReadOnlyList<ArrowSlot> slots)
+    {
+        JsonArray result = new JsonArray();
+        foreach (ArrowSlot slot in slots)
+        {
+            result.Add(slot.Status switch
+            {
+                ArrowStatus.Retrieved => "retrieved",
+                ArrowStatus.Away => "away",
+                _ => throw new InvalidOperationException("Unknown host arrow status.")
+            });
+        }
+        return result;
+    }
+
     public static JsonObject Capture(RunContext ctx, Decision decision)
     {
         if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
@@ -128,11 +146,12 @@ internal static class ShadowDecisionSnapshot
             });
         }
 
-        JsonArray hand = Cards(pcs.Hand.Cards);
-        JsonArray draw = Cards(pcs.DrawPile.Cards);
-        JsonArray discard = Cards(pcs.DiscardPile.Cards);
-        JsonArray play = Cards(pcs.PlayPile.Cards);
-        JsonArray exhaust = Cards(pcs.ExhaustPile.Cards);
+        bool includeRegent = player.Character.Id.Entry is "REGENT" or "THE_REGENT";
+        JsonArray hand = Cards(pcs.Hand.Cards, includeRegent);
+        JsonArray draw = Cards(pcs.DrawPile.Cards, includeRegent);
+        JsonArray discard = Cards(pcs.DiscardPile.Cards, includeRegent);
+        JsonArray play = Cards(pcs.PlayPile.Cards, includeRegent);
+        JsonArray exhaust = Cards(pcs.ExhaustPile.Cards, includeRegent);
         JsonArray playerPowers = new JsonArray();
         foreach (PowerModel power in player.Creature.Powers)
         {
@@ -149,20 +168,7 @@ internal static class ShadowDecisionSnapshot
         {
             potions.Add(potion?.Id.Entry);
         }
-        JsonArray relics = new JsonArray();
-        foreach (RelicModel relic in player.Relics)
-        {
-            object? stackValue = relic.GetType().GetProperty("StackCount", BindingFlags.Instance | BindingFlags.Public)?.GetValue(relic);
-            int stackCount = stackValue is int count ? count : stackValue is IConvertible ? Convert.ToInt32(stackValue) : -1;
-            relics.Add(new JsonObject
-            {
-                ["id"] = relic.Id.Entry,
-                ["status"] = (int)relic.Status,
-                ["stack_count"] = stackCount,
-                ["is_wax"] = relic.IsWax,
-                ["is_melted"] = relic.IsMelted
-            });
-        }
+        JsonArray relics = Relics(player.Relics);
         JsonObject state = new JsonObject
         {
             ["round_number"] = combat.RoundNumber,
@@ -190,6 +196,12 @@ internal static class ShadowDecisionSnapshot
             ["potions"] = potions,
             ["relics"] = relics
         };
+        if (player.Character.Id.Entry is "NECROBINDER" or "THE_NECROBINDER")
+            state["player"]!["osty"] = OstyState(player.Osty);
+        if (player.Character.Id.Entry is "DEFECT" or "THE_DEFECT")
+            state["player"]!["orb_queue"] = CaptureOrbQueue(pcs.OrbQueue);
+        if (player.Character.Id.Entry is "FOOL" or "THE_FOOL")
+            state["player"]!["arrow_slots"] = CaptureFoolArrowSlots(pcs.Arrows);
         // StateSignature adds hidden RNG and run internals. The serialized
         // live projection adds modifiers and lifecycle fields omitted by that hash.
         string stateSignature = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
@@ -206,12 +218,86 @@ internal static class ShadowDecisionSnapshot
         };
     }
 
-    private static JsonArray Cards(System.Collections.Generic.IReadOnlyList<CardModel> cards)
+    private static JsonArray Relics(System.Collections.Generic.IReadOnlyList<RelicModel> source)
+    {
+        JsonArray relics = new JsonArray();
+        foreach (RelicModel relic in source)
+        {
+            object? stackValue = relic.GetType().GetProperty("StackCount", BindingFlags.Instance | BindingFlags.Public)?.GetValue(relic);
+            int stackCount = stackValue is int count ? count : stackValue is IConvertible ? Convert.ToInt32(stackValue) : -1;
+            var item = new JsonObject
+            {
+                ["id"] = relic.Id.Entry,
+                ["status"] = (int)relic.Status,
+                ["stack_count"] = stackCount,
+                ["is_wax"] = relic.IsWax,
+                ["is_melted"] = relic.IsMelted
+            };
+            // Include the actual engine observation in decision-state identity.
+            // Missing native/host fields are not replaced with false.
+            var observed = ShadowLiveStateMatcher.ObserveIroncladRelicFlag(relic);
+            if (observed.Key != null && observed.Value.HasValue) item[observed.Key] = observed.Value.Value;
+            relics.Add(item);
+        }
+        return relics;
+    }
+
+    private static JsonObject OstyState(Creature? osty)
+    {
+        if (osty == null) return new JsonObject { ["present"] = false };
+        JsonArray powers = new JsonArray();
+        foreach (PowerModel power in osty.Powers)
+        {
+            powers.Add(new JsonObject
+            {
+                ["id"] = power.Id.Entry,
+                ["amount"] = power.Amount,
+                ["type"] = power.TypeForCurrentAmount.ToString(),
+                ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
+            });
+        }
+        return new JsonObject
+        {
+            ["present"] = true, ["current_hp"] = osty.CurrentHp,
+            ["max_hp"] = osty.MaxHp, ["block"] = osty.Block, ["powers"] = powers
+        };
+    }
+
+    private static JsonObject CaptureOrbQueue(OrbQueue queue)
+    {
+        JsonArray ids = new JsonArray();
+        JsonArray mutableValues = new JsonArray();
+        foreach (OrbModel orb in queue.Orbs)
+        {
+            ids.Add(orb.Id.Entry);
+            // Upstream StateSignature hashes capacity and IDs only. Preserve
+            // the actual source-defined host charge as well, without invoking
+            // a global Focus/hook-calculated Glass passive value. These decimal
+            // quantities are NOT compared to an invented Scry observation.
+            if (orb is DarkOrb dark)
+                mutableValues.Add(new JsonObject { ["dark_evoke_base"] = dark.EvokeVal });
+            else if (orb is GlassOrb glass)
+            {
+                var member = typeof(GlassOrb).GetField("_passiveVal", BindingFlags.Instance | BindingFlags.NonPublic);
+                decimal? raw = member?.GetValue(glass) is decimal value ? value : null;
+                mutableValues.Add(new JsonObject { ["glass_passive_base"] = raw });
+            }
+            else mutableValues.Add((JsonNode?)null);
+        }
+        return new JsonObject
+        {
+            ["capacity"] = queue.Capacity,
+            ["ids"] = ids,
+            ["mutable_values"] = mutableValues
+        };
+    }
+
+    private static JsonArray Cards(System.Collections.Generic.IReadOnlyList<CardModel> cards, bool includeRegent = false)
     {
         JsonArray result = new JsonArray();
         foreach (CardModel card in cards)
         {
-            result.Add(new JsonObject
+            var item = new JsonObject
             {
                 ["id"] = card.Id.Entry,
                 ["upgrade_level"] = card.CurrentUpgradeLevel,
@@ -222,10 +308,38 @@ internal static class ShadowDecisionSnapshot
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
                 ["current_cost"] = Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)),
                 ["default_cost"] = card.EnergyCost.Canonical,
-                ["costs_x"] = card.EnergyCost.CostsX
-            });
+                ["costs_x"] = card.EnergyCost.CostsX,
+                ["base_replay_count"] = card.BaseReplayCount,
+                ["extra_replay_this_turn"] = card.ExtraReplayThisTurn
+            };
+            // Include the actual engine-side values in Regent decision state
+            // identity, so these changes do not look like the same board.
+            if (includeRegent)
+            {
+                item["base_star_cost"] = card.BaseStarCost;
+                item["local_star_cost"] = card.CurrentStarCost;
+                item["last_stars_spent"] = card.LastStarsSpent;
+                if (card.Id.Entry == "SOVEREIGN_BLADE")
+                {
+                    item["forge_damage"] = SnapshotForgeInt(card, "_currentDamage");
+                    item["forge_repeats"] = SnapshotForgeInt(card, "_currentRepeats");
+                }
+            }
+            result.Add(item);
         }
         return result;
+    }
+
+    private static int? SnapshotForgeInt(CardModel card, string field)
+    {
+        try
+        {
+            var member = card.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (member?.GetValue(card) is decimal value && value == decimal.Truncate(value) && value >= 0 && value <= int.MaxValue)
+                return (int)value;
+        }
+        catch { }
+        return null;
     }
 
     public static string Fingerprint(LegalAction action, RunContext? ctx)

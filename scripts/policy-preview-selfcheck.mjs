@@ -7,16 +7,20 @@ const require = createRequire(import.meta.url)
 const bundle = await build({
   stdin: {contents: `import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {RecommendedSequence} from './src/renderer/src/overlays/sts2/CombatAdvisor';
-export {planTurn, withTurnPreview} from './src/main/headless/PolicyTurn';
-export const render = props => renderToStaticMarkup(React.createElement(RecommendedSequence, {...props, cardData: null}));`, resolveDir: process.cwd(), loader: 'tsx'},
+import {CombatAdvisor, RecommendedSequence} from './src/renderer/src/overlays/sts2/CombatAdvisor';
+export {planTurn, policyStepAtSnapshot, withTurnPreview} from './src/main/headless/PolicyTurn';
+export const render = props => renderToStaticMarkup(React.createElement(RecommendedSequence, {...props, cardData: null}));
+export const renderAdvisor = props => renderToStaticMarkup(React.createElement(CombatAdvisor, {
+  hand: [], drawPileCount: 0, cardData: null, currentSide: 1, mode: 'live', ...props
+}));`, resolveDir: process.cwd(), loader: 'tsx'},
   tsconfig: 'tsconfig.web.json', bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
   external: ['react', 'react-dom', 'react-dom/server', 'react/jsx-runtime', 'styled-components'], logLevel: 'warning'
 })
 const mod = {exports:{}}
 runInNewContext(bundle.outputFiles[0].text, {module:mod, exports:mod.exports,
-  require: id => id === 'styled-components' ? Object.assign(require(id).default, require(id)) : require(id), console, process})
-const {planTurn, withTurnPreview, render} = mod.exports
+  require: id => id === 'styled-components' ? Object.assign(require(id).default, require(id)) : require(id), console, process,
+  window: {innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}})
+const {planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor} = mod.exports
 const action = (depth, end = false) => ({index:0, fingerprint:'action-'+depth, verb:end?'EndTurn':'PlayCard'})
 const frame = depth => ({ok:true, status:'decision', live_state_match:true, branch_depth:depth,
   trailing_obs:'fixture', policy_history:Array.from({length:depth},()=>({action:0})),
@@ -61,7 +65,113 @@ for (let n=0;n<3;n++) {
   const again=await fixture({line:1})
   assert.equal(JSON.stringify(again),JSON.stringify(alternate),'Deterministic preview coverage')
 }
+// Actual host decision snapshots supply the before/after star balance; a
+// legal but unsimulated action must not acquire an inferred after balance.
+const starStep = (a, energyBefore) => ({...step(a), energyBefore, energyAfter:null})
+async function starFixture(values, {terminal=false,staleAt=0,unverifiedAt=0,newTurnAt=0}={}) {
+  const snapshot = depth => {
+    const next=frame(depth)
+    next.decision_snapshot.state.player = {energy:3-depth,stars:values[depth]}
+    if(depth===values.length-1) next.decision_snapshot.actions=[action(depth,true)]
+    return next
+  }
+  let result, current=true
+  await planTurn({},snapshot(0),action(0),starStep,async req=>{
+    const depth=req.branch_actions.length
+    const next=snapshot(depth)
+    if(terminal) {next.status='turn_finished'; delete next.decision_snapshot}
+    if(staleAt===depth) current=false
+    if(unverifiedAt===depth) next.live_state_match=false
+    if(newTurnAt===depth) next.decision_snapshot.state.round_number++
+    return next
+  },async()=>({n_actions:1,actions:[{row:0,prob:1,banned:false}]}),()=>current,
+  (sequence,note,complete)=>{result=withTurnPreview(base,sequence,note,complete)})
+  return result
+}
+const starPlan=await starFixture([0,3,1,1])
+assert.equal(JSON.stringify(starPlan.sequence.map(s=>[s.starsBefore,s.starsAfter])),JSON.stringify([[0,3],[3,1],[1,1],[1,null]]))
+assert.equal(JSON.stringify(starPlan.sequence.map(s=>[s.energyBefore,s.energyAfter])),JSON.stringify([[3,2],[2,1],[1,0],[0,null]]))
+const opening=policyStepAtSnapshot(action(0),{...frame(0).decision_snapshot,state:{player:{energy:0,stars:0}}},starStep)
+assert.equal(opening.starsBefore,0)
+assert.equal(opening.starsAfter,null,'opening-only action must not invent an after balance')
+for (const options of [{terminal:true},{staleAt:1},{unverifiedAt:1},{newTurnAt:1}]) {
+  const incomplete=await starFixture([0,3],options)
+  assert.equal(incomplete.sequence.length,1)
+  assert.equal(incomplete.sequence[0].starsBefore,0)
+  assert.equal(incomplete.sequence[0].starsAfter,null,'unsettled/terminal action has no simulated star balance')
+}
+const unreadable=await starFixture([0,undefined,2,2])
+assert.equal(JSON.stringify(unreadable.sequence.map(s=>[s.starsBefore,s.starsAfter])),JSON.stringify([[0,null],[null,2],[2,2],[2,null]]))
+for (const malformed of [-1,1.5,NaN,Infinity,'2',null,undefined]) {
+  assert.equal(policyStepAtSnapshot(action(0),{...frame(0).decision_snapshot,state:{player:{energy:3,stars:malformed}}},starStep).starsBefore,null)
+}
+const htmlStars=render({recommendation:starPlan,alternatives:[starPlan],currentStars:0})
+for(const text of ['engine stars: 0 to 3','engine stars: 3 to 1','engine stars: 1 to 1','★ 0 → 3','★ 3 → 1','3 → 2 E']) assert.ok(htmlStars.includes(text),text)
+assert.equal(htmlStars.split('engine stars: 0 to 3').length-1,2,'primary and alternate each show a verified star delta')
+const mismatchedAlt={...starPlan,sequence:[{...starPlan.sequence[0],starsBefore:5},...starPlan.sequence.slice(1)]}
+assert.equal(render({recommendation:starPlan,alternatives:[mismatchedAlt],currentStars:0}).split('engine stars: 0 to 3').length-1,1,'each preview must agree with the live root independently')
+assert.ok(!render({recommendation:starPlan,alternatives:[],currentStars:5}).includes('Engine-observed star balance'),'stale root balance must hide star previews')
+assert.ok(!render({recommendation:starPlan,alternatives:[]}).includes('Engine-observed star balance'),'missing live balance must hide star previews')
+assert.ok(!render({recommendation:{...starPlan,sequence:[{...starPlan.sequence.at(-1),starsAfter:2}]},alternatives:[],currentStars:1}).includes('Engine-observed star balance'),'never claim an End Turn star outcome')
+assert.ok(!render({recommendation:unreadable,alternatives:[],currentStars:0}).includes('engine stars: 0 to'))
+assert.ok(!render({recommendation:unreadable,alternatives:[],currentStars:0}).includes('engine stars: 0 to 2'),'do not fill missing intermediate balance')
+
+const advisorFixture=(characterId,stars,overrides={})=>renderAdvisor({
+  characterId, enemiesState:{enemies:[],player:{energy:3,currentHp:45,maxHp:60,stars}},
+  headlessState:{recommendation:starPlan,alternatives:[],status:'recommended',liveStateMatch:true,
+    policyCharacter:'REGENT',replayEvents:1,comparedFields:10,...overrides}
+})
+const regent=advisorFixture('REGENT',0)
+assert.match(regent,/STARS<\/span><strong>0<\/strong>/)
+assert.ok(regent.includes('★ 0 → 3'),'production CombatAdvisor shows verified Regent delta')
+assert.ok(regent.includes('ENERGY'))
+assert.ok(advisorFixture('the_regent',0).includes('★ 0 → 3'),'known class alias')
+for (const missing of [undefined,null,NaN,-1,1.5,'0']) {
+  const html=advisorFixture('REGENT',missing)
+  assert.match(html,/STARS<\/span><strong>—<\/strong>/)
+  assert.ok(!html.includes('Engine-observed star balance'),'unavailable live count must not display old preview')
+}
+for (const other of ['IRONCLAD','DEFECT','SILENT','NECROBINDER','FOOL',null,'regent-like']) {
+  const html=advisorFixture(other,0)
+  assert.ok(!html.includes('Live star balance'))
+  assert.ok(!html.includes('Engine-observed star balance'))
+  assert.ok(html.includes('3 → 2 E'),'non-Regent energy remains visible')
+}
+for (const stale of [{liveStateMatch:false},{status:'rejected'},{policyCharacter:'SILENT'}]) {
+  assert.ok(!advisorFixture('REGENT',0,stale).includes('Engine-observed star balance'))
+}
+assert.ok(!advisorFixture('REGENT',2).includes('Engine-observed star balance'),'revised live balance must suppress older preview')
+assert.ok(!advisorFixture('REGENT',0,{recommendation:{...base,sequence:[opening]}}).includes('Engine-observed star balance'),'opening preview is unsimulated')
+
 const main=await readFile('src/main/index.ts','utf8')
+assert.ok(main.includes('policyStepAtSnapshot(rankedAction.action, snapshot, policyStep)'))
+assert.ok(main.includes('policyStepAtSnapshot(forced, snapshot, policyStep)'))
+const overlay=await readFile('src/renderer/src/overlays/sts2/Sts2Overlay.tsx','utf8')
+assert.ok(overlay.includes('characterId={nGameState?.localPlayer?.characterId ?? null}'))
 assert.ok(main.includes('primary = withTurnPreview(recommendation, sequence, turnNote, searchComplete)'))
 assert.ok(main.includes('alternatives[line - 1] = withTurnPreview(alternatives[line - 1]!, sequence, turnNote, searchComplete)'))
 console.log('Production turn planner → preview payload → renderer: primary/alternative horizons, unsimulated End Turn, failures, stale updates and deterministic call bounds passed.')
+
+console.log('Regent stars: verified engine before/after, zero/missing, gain/spend, stale/unsimulated, live strip and other classes passed.')
+
+// Defect queue observation is explicitly labeled until the native layout
+// has live validation. An unavailable shape must not hide an otherwise
+// usable recommendation or become a fake empty queue.
+const defectAdvisor=(characterId,orbQueue)=>renderAdvisor({
+  characterId, enemiesState:{enemies:[],player:{energy:3,currentHp:45,maxHp:75,stars:0,orbQueue}},
+  headlessState:{recommendation:primary.result,alternatives:[],status:'recommended',liveStateMatch:true,
+    policyCharacter:'DEFECT',replayEvents:1,comparedFields:10}
+})
+const unavailableOrb=defectAdvisor('DEFECT',{status:'unavailable',queue:null})
+assert.ok(unavailableOrb.includes('Orb queue not independently observed · replay only'))
+assert.ok(unavailableOrb.includes('ENERGY'))
+assert.ok(defectAdvisor('DEFECT',undefined).includes('Orb queue not independently observed · replay only'))
+assert.ok(defectAdvisor('DEFECT',{status:'incomplete',queue:null}).includes('Orb queue read incomplete · waiting for a stable snapshot'))
+assert.ok(!defectAdvisor('DEFECT',{status:'observed',queue:{capacity:0,ids:[]}}).includes('Orb queue not independently observed'))
+assert.ok(!defectAdvisor('IRONCLAD',{status:'unavailable',queue:null}).includes('Orb queue not independently observed'))
+assert.ok(main.includes('classStateProofFailure(liveState.state, summary.decision_snapshot?.state)'))
+assert.ok(main.includes('const verified = classProof && summary.ok === true'))
+assert.ok(main.includes('liveStateMatch: summary.live_state_match === true && classProof'))
+const classProofSource = await readFile('src/main/headless/ClassStateProof.ts','utf8')
+assert.ok(classProofSource.includes("missing('the observed Defect orb queue')"))
+console.log('Defect orb queue: explicit unavailable/partial UI, observed zero and non-Defect isolation passed.')

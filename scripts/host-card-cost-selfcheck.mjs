@@ -5,7 +5,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
-export async function checkHostCardCosts(fixtures) {
+export async function checkHostCardCosts(fixtures,regentFixtures=[], replayFixtures=[]) {
   const sdk=spawnSync('dotnet',['--version'],{encoding:'utf8'})
   if(sdk.error || sdk.status!==0) {
     if(process.platform==='win32') throw Error('dotnet SDK required for host cost verification')
@@ -23,6 +23,8 @@ export async function checkHostCardCosts(fixtures) {
   try {
     await writeFile(join(dir,'check.csproj'),`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net${major}.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>`)
     await writeFile(join(dir,'fixtures.json'),JSON.stringify(fixtures))
+    await writeFile(join(dir,'regent-fixtures.json'),JSON.stringify(regentFixtures))
+    await writeFile(join(dir,'replay-fixtures.json'),JSON.stringify(replayFixtures))
     await writeFile(join(dir,'Program.cs'),`using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
@@ -34,6 +36,11 @@ class CardModel {
  public Modifier? Enchantment=new(){Id=new(){Entry="SHARP"},Amount=2};
  public Modifier? Affliction=new(){Id=new(){Entry="TAINTED"},Amount=3};
  public CardEnergyCost EnergyCost=new();
+ public int BaseReplayCount, ExtraReplayThisTurn;
+ public int BaseStarCost=-1; public int? TemporaryStarCost; public int LastStarsSpent;
+ public int CurrentStarCost => TemporaryStarCost.HasValue && !(TemporaryStarCost.Value==0 && BaseStarCost<0) ? TemporaryStarCost.Value : BaseStarCost;
+ private decimal _currentDamage; private decimal _currentRepeats;
+ public void SetForge(decimal damage, decimal repeats) { _currentDamage=damage; _currentRepeats=repeats; }
 }
 // Source contract: CardEnergyCost.GetWithModifiers + LocalCostModifier.Modify,
 // hongyipan152/STS2SourceCode d3db818409984371aa5582b94c55877ee2f72e3e.
@@ -75,13 +82,87 @@ ${cards}
    if(name.StartsWith("Rocket Punch")) {
     errors.Clear();expected=f["expectedCards"]!.DeepClone().AsArray();card.EnergyCost.Locals=new();
     CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
-    Must(errors.Exists(e=>e.Contains("current_cost: expected 0, host 2")),"Missing replayed discount must still reject");
+    Must(errors.Exists(e=>e.Contains("current_cost: expected "+f["expected"]!.GetValue<int>()+", host 2")),"Missing replayed discount must still reject");
    }
   }
+  var regentFixtures=JsonNode.Parse(System.IO.File.ReadAllText(args[1]))!.AsArray();
+  foreach (var fixture in regentFixtures) {
+   var f=fixture!; string name=f["name"]!.GetValue<string>();
+   int energy=f["energy"]!.GetValue<int>();
+   var temp=f["temporary"]!.AsArray();
+   var card=new CardModel {Id=new(){Entry=f["id"]!.GetValue<string>()}, Enchantment=null, Affliction=null,
+     EnergyCost=new(){Base=energy,Canonical=energy}, BaseStarCost=f["base"]!.GetValue<int>(),
+     TemporaryStarCost=temp.Count>0?temp[temp.Count-1]!.GetValue<int>():null, LastStarsSpent=f["spent"]!.GetValue<int>()};
+   if(f["damage"]!=null) card.SetForge(f["damage"]!.GetValue<decimal>(),f["repeats"]!.GetValue<decimal>());
+   var expected=f["expectedCards"]!.DeepClone().AsArray();
+   var errors=new List<string>();int compared=0;
+   CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
+   Must(errors.Count==0,name+": "+string.Join(";",errors));
+   var serialized=Cards(new[]{card},true)[0]!.AsObject();
+   foreach(string key in new[]{"base_star_cost","local_star_cost","last_stars_spent","forge_damage","forge_repeats"}) {
+    if(expected[0]![key] is not JsonValue e)continue;
+    int original=e.GetValue<int>();
+    Must(serialized[key]!.GetValue<int>()==original,name+" serializer "+key);
+    errors.Clear();
+    expected[0]![key]=original+1;
+    CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
+    Must(errors.Exists(err=>err.Contains(key+": expected")),name+" mismatch must reject "+key);
+    expected[0]![key]=original;
+    errors.Clear();
+    expected[0]![key]="invalid";
+    CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
+    Must(errors.Exists(err=>err.Contains(key+" missing or invalid")),name+" malformed observation must reject "+key);
+    expected[0]![key]=original;
+    expected[0]!.AsObject().Remove(key);
+   }
+   errors.Clear();
+   CompareCards(expected,new[]{card},"piles.hand",errors,ref compared);
+   Must(errors.Count==0,name+" optional observation omission does not invent a value");
+   Must(!Cards(new[]{card})[0]!.AsObject().ContainsKey("local_star_cost"),name+" other class serializer unchanged");
+  }
+  var replayFixtures=JsonNode.Parse(System.IO.File.ReadAllText(args[2]))!.AsArray();
+  foreach (var fixture in replayFixtures) {
+   var f=fixture!; string name=f["name"]!.GetValue<string>();
+   var expected=f["expectedCards"]!.DeepClone().AsArray();
+   var counters=f["counters"]!.AsArray();
+   var actual=new List<CardModel>();
+   for(int i=0;i<counters.Count;i++) {
+    var values=counters[i]!;
+    actual.Add(new CardModel{Id=new(){Entry=expected[i]!["id"]!.GetValue<string>()}, Enchantment=null, Affliction=null,
+      EnergyCost=new(){Base=1,Canonical=1}, BaseReplayCount=values["base"]!.GetValue<int>(), ExtraReplayThisTurn=values["extra"]!.GetValue<int>()});
+   }
+   var errors=new List<string>(); int compared=0;
+   CompareCards(expected,actual,"piles.hand",errors,ref compared);
+   Must(errors.Count==0,name+": "+string.Join(";",errors));
+   var serialized=Cards(actual);
+   for(int i=0;i<actual.Count;i++) {
+    foreach(var key in new[]{"base_replay_count","extra_replay_this_turn"}) {
+     int value=expected[i]![key]!.GetValue<int>();
+     Must(serialized[i]![key]!.GetValue<int>()==value,name+" serialize "+i+" "+key);
+     expected[i]![key]=value+1; errors.Clear();
+     CompareCards(expected,actual,"piles.hand",errors,ref compared);
+     Must(errors.Exists(e=>e.Contains("piles.hand["+i+"]."+key+": expected")),name+" mismatch at exact instance "+i);
+     expected[i]![key]="invalid"; errors.Clear();
+     CompareCards(expected,actual,"piles.hand",errors,ref compared);
+     Must(errors.Exists(e=>e.Contains(key+" missing or invalid")),name+" malformed "+key);
+     expected[i]![key]=value;
+    }
+   }
+   if(actual[0].BaseReplayCount != actual[1].BaseReplayCount || actual[0].ExtraReplayThisTurn != actual[1].ExtraReplayThisTurn) {
+    actual.Reverse(); errors.Clear(); CompareCards(expected,actual,"piles.hand",errors,ref compared);
+    Must(errors.Count>0,name+" ordered duplicate swap rejects");
+    actual.Reverse();
+   }
+   foreach(var item in expected) {item!.AsObject().Remove("base_replay_count"); item.AsObject().Remove("extra_replay_this_turn");}
+   errors.Clear(); CompareCards(expected,actual,"piles.hand",errors,ref compared);
+   Must(errors.Count==0,name+" unknown observations do not compare fabricated zero");
+  }
+  Console.WriteLine("Compiled production replay-count matcher/serializer: actual instance values, omission, malformed and duplicate swap rejection passed.");
+  Console.WriteLine("Compiled production Regent star/Forge matcher and serializer: exact known values, mismatch rejection, malformed and omitted observations passed.");
   Console.WriteLine("Compiled production card matcher/serializer: local-cost parity and fail-closed checks passed.");
  }
 }`)
-    const result=spawnSync('dotnet',['run','--project',join(dir,'check.csproj'),'--',join(dir,'fixtures.json')],{encoding:'utf8',timeout:120000})
+    const result=spawnSync('dotnet',['run','--project',join(dir,'check.csproj'),'--',join(dir,'fixtures.json'),join(dir,'regent-fixtures.json'),join(dir,'replay-fixtures.json')],{encoding:'utf8',timeout:120000})
     if(result.status!==0)throw Error(result.stdout+'\n'+result.stderr)
     console.log(result.stdout.trim())
   } finally {await rm(dir,{recursive:true,force:true})}

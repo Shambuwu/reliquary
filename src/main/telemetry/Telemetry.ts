@@ -23,8 +23,9 @@ import { release, totalmem, cpus, arch } from 'os'
  *    crash report explains what led up to it rather than just where it landed.
  *  - Repeating failures are aggregated, not streamed. A poll loop failing at 4 Hz
  *    would otherwise emit 14k events an hour and bury the signal.
- *  - No game content, file paths, or user identifiers leave the machine beyond a
- *    random install id. See `scrub()`.
+ *  - Respect diagnostic consent at both capture and transport boundaries.
+ *    Minimize personal details in diagnostic payloads; logs can contain game
+ *    identifiers. See `scrub()`.
  */
 
 /**
@@ -90,7 +91,8 @@ function installId(): { id: string; firstSeen: number; isNew: boolean } {
  * Windows paths are the main offender — they embed the account name.
  */
 export function scrub(value: unknown, depth = 0): unknown {
-  if (value == null || depth > 6) return value
+  if (depth > 6) return '[truncated]'
+  if (value == null) return value
   if (typeof value === 'string') {
     return value
       .replace(/[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n]+/gi, 'C:\\Users\\~')
@@ -135,67 +137,91 @@ function safeJson(v: unknown): string {
   }
 }
 
-class TelemetryClient {
+export class TelemetryClient {
   private client: PostHog | null = null
   private id = ''
   private enabled = false
+  private config: { key: string; host: string } | null = null
+  private transport: AbortController | null = null
+  private initialized = false
   private sessionId = randomUUID()
   private startedAt = Date.now()
   private breadcrumbs: Breadcrumb[] = []
   private issues = new Map<string, AggregatedIssue>()
   private context: Record<string, unknown> = {}
   private logTail: string[] = []
-  private sentCount = 0
+  private queuedCount = 0
   private failed = false
   private optedOut = false
   /** Epoch ms of the last explicit issue(), for console de-duplication. */
   private lastIssueAt = 0
 
-  /** Call once, after app is ready. Safe to call when no key is configured. */
-  init(): void {
+  /** Call once after app readiness and after reading the persisted setting. */
+  init(optOut: boolean): void {
+    if (this.initialized) return
+    this.initialized = true
+    this.optedOut = optOut
     try {
-      // Runtime env wins over the baked-in build value, so a user can point a
-      // debug build at their own project without a rebuild. An env var set to
-      // an empty string counts as unset — `??` would treat '' as a real value
-      // and silently disable reporting for anyone who exports the var blank.
+      // Runtime env wins over a baked-in build value. An explicit environment
+      // disable is authoritative even if the user later flips the UI switch.
       const env = (n: string): string => {
         const v = process.env[n]
         return v != null && v.trim() !== '' ? v : ''
       }
       const key = env('POSTHOG_KEY') || env('SPECTRA_POSTHOG_KEY') || BUILD_KEY
       const host = env('POSTHOG_HOST') || BUILD_HOST || DEFAULT_HOST
-      const optedOut = process.env['SPECTRA_TELEMETRY'] === '0'
-      const who = installId()
-      this.id = who.id
-
+      if (process.env['SPECTRA_TELEMETRY'] === '0') {
+        console.log('[telemetry] disabled by SPECTRA_TELEMETRY=0')
+        return
+      }
       if (!key) {
         console.log('[telemetry] no POSTHOG_KEY configured; telemetry disabled (local logging only)')
         return
       }
-      if (optedOut) {
-        console.log('[telemetry] disabled by SPECTRA_TELEMETRY=0')
-        return
-      }
+      this.config = { key, host }
+      if (!this.optedOut) this.startClient(true)
+    } catch (err) {
+      console.warn(`[telemetry] init failed: ${String(err)}`)
+    }
+  }
 
-      this.client = new PostHog(key, {
+  private startClient(launch: boolean): void {
+    if (!this.config || this.optedOut || this.client) return
+    try {
+      const { key, host } = this.config
+      const who = installId()
+      this.id = who.id
+      // The SDK's disable() stops enqueueing, but an existing queue/flush can
+      // still use the transport. Every client owns an independent one-way
+      // gate: re-enabling creates a new client, never re-opens this one.
+      const gate = new AbortController()
+      this.transport = gate
+      const client = new PostHog(key, {
         host,
-        // Small batches + short interval: this app crashes hard (GPU device
-        // loss takes the process with it), so buffering for long loses exactly
-        // the events worth having.
         flushAt: 5,
         flushInterval: 5_000,
         requestTimeout: 10_000,
-        disableGeoip: false
+        disableGeoip: false,
+        fetch: async (url, options) => {
+          gate.signal.throwIfAborted()
+          const signal = options.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal
+          return fetch(url, { ...options, signal })
+        }
       })
-      this.client.on('error', (e: unknown) => {
-        if (this.failed) return
+      this.client = client
+      client.on('error', (e: unknown) => {
+        // A revoked client may finish local cancellation/retry work. Its
+        // errors must not be reported or taint the new session's status.
+        if (gate.signal.aborted || this.client !== client || this.failed) return
         this.failed = true
         console.warn(`[telemetry] delivery error (further errors suppressed): ${String(e)}`)
       })
       this.enabled = true
+      this.failed = false
       console.log(`[telemetry] enabled → ${host} (install ${this.id.slice(0, 8)}…)`)
-      this.identify(who.isNew)
+      this.identify(who.isNew, launch)
     } catch (err) {
+      this.stopClient()
       console.warn(`[telemetry] init failed: ${String(err)}`)
     }
   }
@@ -204,21 +230,43 @@ class TelemetryClient {
     return this.enabled && !this.optedOut
   }
 
-  /**
-   * Apply the user's persisted choice. Kept separate from init() because
-   * settings load after the client is constructed, and because flipping it must
-   * take effect immediately rather than at next launch.
-   */
+  private stopClient(): void {
+    // First close the transport synchronously, including any queued SDK
+    // callbacks and retries. Abort an in-flight fetch best effort; bytes
+    // already received by the remote service cannot be recalled.
+    const client = this.client
+    this.transport?.abort()
+    this.transport = null
+    this.client = null
+    this.enabled = false
+    this.failed = false
+    this.breadcrumbs = []
+    this.logTail = []
+    this.issues.clear()
+    // Retire through public SDK APIs. No SDK private queue manipulation and
+    // no fabricated successful fetch result: revoked sends fail locally.
+    if (client) {
+      try {
+        void client.disable()
+          .catch(() => {})
+          .then(() => client.shutdown(1_000))
+          .catch(() => {})
+      } catch {
+        // The transport remains irrevocably closed, even if SDK cleanup fails.
+      }
+    }
+  }
+
+  /** Apply a setting change immediately; never transmit from a revoked client. */
   setOptOut(optOut: boolean): void {
     if (this.optedOut === optOut) return
     this.optedOut = optOut
-    console.log(`[telemetry] ${optOut ? 'paused by user setting' : 'resumed by user setting'}`)
-    if (!optOut) return
-    // Drop anything buffered so opting out does not ship one last batch.
-    try {
-      void this.client?.flush().catch(() => {})
-    } catch {
-      /* never throw */
+    if (optOut) {
+      this.stopClient()
+      console.log('[telemetry] paused by user setting')
+    } else {
+      this.startClient(false)
+      if (this.isEnabled()) console.log('[telemetry] resumed by user setting')
     }
   }
 
@@ -233,6 +281,7 @@ class TelemetryClient {
 
   /** Record a lightweight breadcrumb; attached to the next error report. */
   crumb(kind: string, message: string): void {
+    if (!this.isEnabled()) return
     try {
       this.breadcrumbs.push({ t: Date.now(), kind, message: String(message).slice(0, 300) })
       if (this.breadcrumbs.length > BREADCRUMB_MAX) this.breadcrumbs.shift()
@@ -257,6 +306,7 @@ class TelemetryClient {
 
   /** Mirror of the console ring, so an error report carries recent log output. */
   noteLog(level: string, text: string): void {
+    if (!this.isEnabled()) return
     try {
       this.logTail.push(`${level}: ${text}`.slice(0, 400))
       if (this.logTail.length > 40) this.logTail.shift()
@@ -265,7 +315,7 @@ class TelemetryClient {
     }
   }
 
-  private identify(isNew: boolean): void {
+  private identify(isNew: boolean, launch: boolean): void {
     const c = cpus()
     this.setContext({
       app_version: APP_VERSION,
@@ -282,14 +332,13 @@ class TelemetryClient {
       locale: app.getLocale(),
       first_run: isNew
     })
-    this.capture('app_installed_or_launched', { is_new_install: isNew })
+    if (launch) this.capture('app_installed_or_launched', { is_new_install: isNew })
   }
 
   /** Fire a product/diagnostic event. */
   capture(event: string, props: Record<string, unknown> = {}): void {
     if (!this.enabled || this.optedOut || !this.client) return
     try {
-      this.sentCount++
       this.client.capture({
         distinctId: this.id,
         event,
@@ -301,6 +350,7 @@ class TelemetryClient {
           $process_person_profile: false
         }
       })
+      this.queuedCount++
     } catch (err) {
       // A telemetry failure must never surface to the user or break a caller.
       if (!this.failed) {
@@ -320,6 +370,7 @@ class TelemetryClient {
     props: Record<string, unknown> = {},
     err?: unknown
   ): void {
+    if (!this.isEnabled()) return
     try {
       const now = Date.now()
       const detail = err === undefined ? {} : describeError(err)
@@ -391,7 +442,7 @@ class TelemetryClient {
       optedOut: this.optedOut,
       installId: this.id ? this.id.slice(0, 8) + '…' : null,
       sessionId: this.sessionId.slice(0, 8) + '…',
-      eventsSent: this.sentCount,
+      eventsQueued: this.queuedCount,
       deliveryFailed: this.failed,
       breadcrumbs: this.breadcrumbs.length,
       aggregatedIssues: [...this.issues.entries()].map(([k, v]) => ({ key: k, count: v.count }))
@@ -400,7 +451,7 @@ class TelemetryClient {
 
   /** Flush pending events. Called on quit and after fatal errors. */
   async shutdown(reason = 'quit'): Promise<void> {
-    if (!this.enabled || !this.client) return
+    if (!this.isEnabled() || !this.client) return
     try {
       // Summarise anything that was aggregated but never crossed a report threshold.
       for (const [key, agg] of this.issues) {

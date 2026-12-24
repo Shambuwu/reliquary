@@ -102,7 +102,7 @@ interface TelemetryStatus {
   enabled?: boolean
   installId?: string
   sessionId?: string
-  eventsSent?: number
+  eventsQueued?: number
   deliveryFailed?: boolean
   aggregatedIssues?: Array<{ key: string; count: number }>
 }
@@ -394,10 +394,11 @@ export function Settings(): JSX.Element {
         <Panel>
           <Row>
             <RowMain>
-              <RowLabel>Anonymous crash reports</RowLabel>
+              <RowLabel>Diagnostic reports</RowLabel>
               <RowDesc>
-                Errors and version info only — never your deck, your run, your account, or your file
-                paths. Sharing them is what makes silent breakage fixable.
+                Sends a random install ID, device details, usage events, errors and recent logs to
+                PostHog. Logs can include card or encounter IDs. Turning this off stops the reporter,
+                not the separate online advice service.
               </RowDesc>
               {tele?.deliveryFailed ? (
                 <Mono className="err">Reports are not reaching the server right now.</Mono>
@@ -405,7 +406,7 @@ export function Settings(): JSX.Element {
             </RowMain>
             <RowAside>
               <Switch
-                label="Anonymous crash reports"
+                label="Diagnostic reports"
                 checked={settings?.enableTelemetry ?? true}
                 onChange={(next) => window.spectra.setSettings({ enableTelemetry: next })}
               />
@@ -419,9 +420,10 @@ export function Settings(): JSX.Element {
             <RowMain>
               <RowLabel>How Reliquary reads your run</RowLabel>
               <RowDesc>
-                It reads the game&rsquo;s memory from outside the process, the same way a
-                screen reader reads a window. It never modifies the game, installs no mod, and
-                touches no save file. The source is public.
+                Reads game memory from outside the process and reads local save files for run
+                history and the Combat Advisor. It does not modify the game, install a mod, or
+                write to game saves. Deck advice sends character, deck, relic and offered-card IDs
+                to Spire Codex for recommendations. The source is public.
               </RowDesc>
             </RowMain>
           </Row>
@@ -457,13 +459,14 @@ export function Settings(): JSX.Element {
                 <Code>SPECTRA_TELEMETRY=0</Code>
               </Mono>
               <Mono>
+                {tele?.enabled ? 'reporting active' : 'reporting inactive'} ·{' '}
                 install {tele?.installId ?? '—'} · session {tele?.sessionId ?? '—'} ·{' '}
-                {tele?.eventsSent ?? 0} events sent
+                {tele?.eventsQueued ?? 0} events queued since launch
               </Mono>
               <Mono className={issues.length ? 'err' : undefined}>
                 {issues.length
                   ? `issues: ${issues.map((i) => `${i.key}×${i.count}`).join(', ')}`
-                  : 'no issues recorded this session'}
+                  : tele?.enabled ? 'no reported issues' : 'diagnostic reporting inactive; local logs remain available'}
               </Mono>
               <Mono>
                 reader process: {Number(diag?.readerRestarts ?? 0)} restart

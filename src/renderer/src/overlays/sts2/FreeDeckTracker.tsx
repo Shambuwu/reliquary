@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import styled, { css } from 'styled-components'
 import type { Sts2Card, Sts2CardData, Sts2PileState } from '@shared/types'
 import { CardTile } from './CardTile'
 import { GripDots } from './PanelChrome'
 import { useFloatingPanel } from '../../hooks/useFloatingPanel'
 import { BG, resolveCost } from './theme'
+import { usePanelBounds } from './usePanelBounds'
+import type { HudBounds } from './panelDocking'
 import { COL_GAP, layoutTracker, type LayoutGroup, type TrackerLayout } from './trackerLayout'
 
 /**
@@ -41,16 +43,20 @@ export function FreeDeckTracker({
   pileState,
   cardData,
   isPeekButtonVisible,
-  storageKey = 'sts2.deckTracker.placement'
+  storageKey = 'sts2.deckTracker.placement',
+  onBoundsChange
 }: {
   pileState: Sts2PileState
   cardData: Sts2CardData | null
   isPeekButtonVisible: boolean
   /** Where placement persists. Distinct keys allow more than one panel. */
   storageKey?: string
+  onBoundsChange?: (bounds: HudBounds | null) => void
 }): JSX.Element {
   const [hidden, setHidden] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const collapsedRef = useRef<HTMLButtonElement>(null)
   const panel = useFloatingPanel(storageKey)
 
   const cardsNotInDraw = useMemo(
@@ -112,9 +118,14 @@ export function FreeDeckTracker({
     panel.resizeHandlers.onPointerDown(e)
   }
 
+  // Use the rendered shell, not the larger stored area budget.
+  usePanelBounds(shellRef, collapsedRef, hidden,
+    [p.ax, p.ay, p.dx, p.dy, shellW, shellH].join('|'), onBoundsChange)
+
   if (hidden) {
     return (
       <Collapsed
+        ref={collapsedRef}
         className="interactive"
         style={{ ...panel.style, width: 40, height: 40 }}
         onMouseEnter={panel.onEnter}
@@ -131,6 +142,7 @@ export function FreeDeckTracker({
     <>
 
       <Shell
+        ref={shellRef}
         className="interactive"
         style={style}
         $active={active}
