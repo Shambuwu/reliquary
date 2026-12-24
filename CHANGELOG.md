@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.97 — clearer Skip choice guidance (review candidate)
+
+- The centered Skip badge leads with “Consider Skip”, “Consider [card]”, or “Uncertain” instead of a block of historical statistics. Guidance uses existing card rating bands, not an independently measured Skip outcome.
+- Directional guidance requires a stable, completely readable offer, a settled rating and measured deck context for every offered card. Hidden/missing cards, invalid bounds, sparse evidence, pending or replaced evidence batches suppress that guidance. Early-run weak ratings explicitly note that build starters can matter.
+- Historical frequency and evidence remain in the descriptive metadata; the click-through overlay remains unchanged. This is a qualitative heuristic, not a win probability or live-validated Skip evaluation.
+
 ## 0.10.96 — main integration candidate
 
 The previous development line (`spirenet-policy-integration`, 0.10.87) adds the local SpireNet host, supported-build verification, managed setup/repair, replay verification, combat policy previews and dashboard integration. This candidate brings that development line and the following reliability and recommendation changes into main. Main previously carried 0.10.22.

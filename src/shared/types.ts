@@ -346,6 +346,9 @@ export interface Sts2SkipRecommendation {
   communitySkipOffers?: number | null
   ratedOffers?: number
   totalOffers?: number
+  /** All offers have known, settled ratings and measured deck context.
+   * Permits a qualitative card-rating heuristic, never an independent Skip score. */
+  guidanceReady?: boolean
   decision: 'UNAVAILABLE'
 }
 

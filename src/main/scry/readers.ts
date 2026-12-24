@@ -1574,6 +1574,8 @@ export interface RawVisibleItems {
    */
   source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire'
   items: RawItem[]
+  /** Total reward holders, including hidden/unreadable choices during transitions. */
+  rewardCardCount?: number
   /** Current gold, attached only to merchant screens. */
   gold?: number | null
 }
@@ -1700,7 +1702,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           }
         }
       }
-      return { source, items }
+      return { source, items, ...(source === 'cardReward' ? { rewardCardCount: holders.length } : {}) }
     }
   }
 

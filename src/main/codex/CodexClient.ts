@@ -1076,6 +1076,9 @@ export class CodexClient {
       communitySkipOffers: numOrNull(this.snap?.skip?.offered),
       ratedOffers: ranked.length,
       totalOffers: ids.length,
+      guidanceReady: ids.length >= 2 && ranked.length === ids.length &&
+        ranked.every(({ id, evidence }) => this.isKnownCard(id) && evidence.baseline !== null &&
+          (evidence.synergyLift !== null || evidence.coachScore !== null)),
       decision: 'UNAVAILABLE'
     }
   }

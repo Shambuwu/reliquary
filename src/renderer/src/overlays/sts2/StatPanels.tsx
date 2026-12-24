@@ -5,7 +5,7 @@ import styled, { keyframes } from 'styled-components'
 import type { Sts2LayoutState, Sts2Rect, Sts2SkipRecommendation, Sts2StatPanel } from '@shared/types'
 // The A–F palette is shared with the Codex tab, which grades the same cards —
 // two copies would eventually disagree about what a "B" looks like.
-import { TIER_COLORS } from '../../codex/tiers'
+import { TIER_COLORS, tierForScore } from '../../codex/tiers'
 
 /**
  * Reward / merchant / event / ancient stat panels.
@@ -23,6 +23,7 @@ export function StatPanels({
   shopGold,
   skipRecommendation,
   skipRecommendationPending = false,
+  earlyRun = false,
   showHoverPanels = true
 }: {
   panels: Sts2StatPanel[]
@@ -30,6 +31,7 @@ export function StatPanels({
   shopGold?: number | null
   skipRecommendation?: Sts2SkipRecommendation | null
   skipRecommendationPending?: boolean
+  earlyRun?: boolean
   showHoverPanels?: boolean
 }): JSX.Element {
   // Never clamp invalid/offscreen card geometry into visible ghost badges.
@@ -48,6 +50,7 @@ export function StatPanels({
           panel={skipPanel}
           recommendation={skipRecommendation ?? null}
           pending={skipRecommendationPending}
+          earlyRun={earlyRun}
         />
       ) : null}
       {panels.map((panel, i) => (
@@ -76,11 +79,12 @@ function GoldIndicator({ gold }: { gold: number }): JSX.Element {
 }
 
 function SkipRecommendationBadge({
-  panel, recommendation, pending
+  panel, recommendation, pending, earlyRun
 }: {
   panel: Sts2StatPanel
   recommendation: Sts2SkipRecommendation | null
   pending: boolean
+  earlyRun: boolean
 }): JSX.Element | null {
   // Do not clamp an unreadable/offscreen Skip button into a visible badge.
   if (!hasVisibleCardBounds(panel)) return null
@@ -94,7 +98,21 @@ function SkipRecommendationBadge({
     : pending ? 'Loading card ratings…' : 'Card ratings unavailable'
   const frequency = communitySkipRate == null ? 'Community skip rate unavailable'
     : `Community skipped ${communitySkipRate.toFixed(1)}% · ${offers == null ? 'sample unavailable' : `${offers.toLocaleString()} offers`}`
-  const title = `${best}. ${frequency}. Historical frequency is not advice. No independent Skip estimate.` +
+  const ready = !pending && recommendation?.guidanceReady === true &&
+    recommendation.ratedOffers != null && recommendation.totalOffers != null &&
+    recommendation.totalOffers >= 2 && recommendation.ratedOffers === recommendation.totalOffers &&
+    Number.isFinite(recommendation.bestCardScore) && recommendation.bestCardScore >= 0 &&
+    recommendation.bestCardScore <= 100
+  const tier = ready ? tierForScore(recommendation.bestCardScore) : null
+  const tone = tier === 'F' ? 'skip' : tier === 'A' || tier === 'S' ? 'take' : 'uncertain'
+  const headline = tone === 'skip' ? 'CONSIDER SKIP'
+    : tone === 'take' ? `CONSIDER ${recommendation!.bestCardName.toUpperCase()}` : 'UNCERTAIN'
+  const reason = pending ? 'Loading card ratings…'
+    : !recommendation ? 'Card ratings unavailable'
+    : !ready ? 'Ratings or deck evidence incomplete'
+    : `Best card ${recommendation.bestCardScore}/100 · ${recommendation.ratedOffers}/${recommendation.totalOffers} rated`
+  const qualifier = earlyRun && tone === 'skip' ? 'Ratings only · build starters matter' : 'Based on card ratings'
+  const title = `${headline}. ${reason}. Based on card ratings, not a Skip win estimate. ${best}. ${frequency}. Historical frequency is not advice.` +
     (recommendation?.scoreEvidence ? ` ${scoreCoverage(recommendation.scoreEvidence)}` : '')
   return (
     <SkipDecisionAnchor style={{
@@ -103,11 +121,10 @@ function SkipRecommendationBadge({
       maxWidth: `${Math.min(panel.x, 1 - panel.x) * 200}vw`,
       maxHeight: `max(0px, calc(${(1 - bottom) * 100}vh - 8px))`
     }}>
-      <SkipDecisionButton role="note" title={title} aria-label={title}>
-        <SkipDecisionHeading>OFFER CONTEXT</SkipDecisionHeading>
-        <SkipDecisionBest>{best}</SkipDecisionBest>
-        <SkipDecisionBest>{frequency}</SkipDecisionBest>
-        <SkipDecisionBest>No independent Skip estimate</SkipDecisionBest>
+      <SkipDecisionButton $tone={tone} role="note" title={title} aria-label={title}>
+        <SkipDecisionHeading $tone={tone}>{headline}</SkipDecisionHeading>
+        <SkipDecisionBest>{reason}</SkipDecisionBest>
+        <SkipDecisionQualifier>{qualifier}</SkipDecisionQualifier>
       </SkipDecisionButton>
     </SkipDecisionAnchor>
   )
@@ -773,21 +790,28 @@ const SkipDecisionAnchor = styled.div`
   user-select: none;
   filter: drop-shadow(0 3px 4px rgba(0,0,0,0.82));
 `
-const SkipDecisionButton = styled.div`
+type SkipTone = 'skip' | 'take' | 'uncertain'
+const skipPalette: Record<SkipTone, { ink: string; top: string; bottom: string; border: string }> = {
+  skip: { ink: '#b8f5d0', top: '#244438', bottom: '#15271f', border: '#62ab83' },
+  take: { ink: '#c4e7ff', top: '#243c51', bottom: '#152737', border: '#6aa9cb' },
+  uncertain: { ink: '#f5d69c', top: '#282734', bottom: '#181820', border: '#a18c67' }
+}
+const SkipDecisionButton = styled.div<{ $tone: SkipTone }>`
   box-sizing: border-box;
   width: 100%;
   padding: 5px 8px;
   color: #fff2d6;
-  background: linear-gradient(180deg, #282734, #181820);
-  border: 1px solid rgba(208,174,116,0.55);
+  background: linear-gradient(180deg, ${p => skipPalette[p.$tone].top}, ${p => skipPalette[p.$tone].bottom});
+  border: 1px solid ${p => skipPalette[p.$tone].border};
   border-radius: 7px;
   box-shadow: inset 0 1px rgba(255,255,255,0.12);
 `
-const SkipDecisionHeading = styled.div`
-  color: #f5d69c;
+const SkipDecisionHeading = styled.div<{ $tone: SkipTone }>`
+  color: ${p => skipPalette[p.$tone].ink};
   text-align: center;
-  font: 700 8px/1.3 system-ui, sans-serif;
-  letter-spacing: 0.08em;
+  font: 800 12px/1.25 system-ui, sans-serif;
+  letter-spacing: 0.035em;
+  overflow-wrap: anywhere;
 `
 const SkipDecisionBest = styled.div`
   margin-top: 3px;
@@ -796,6 +820,14 @@ const SkipDecisionBest = styled.div`
   overflow-wrap: anywhere;
   font: 10px/1.25 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+`
+
+const SkipDecisionQualifier = styled.div`
+  margin-top: 3px;
+  color: #ccc5b7;
+  text-align: center;
+  font: 9px/1.3 system-ui, sans-serif;
+  overflow-wrap: anywhere;
 `
 
 const GoldAnchor = styled.div`

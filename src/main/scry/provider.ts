@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { applyCardRecommendation } from './recommendationPanel'
+import { hasVisibleCardBounds } from '@shared/cardBadgeBounds'
 import { get as httpsGet } from 'https'
 import { telemetry } from '../telemetry/Telemetry'
 import { ReaderHost } from './ReaderHost'
@@ -239,7 +240,7 @@ export class Sts2ScryProvider {
   private skipRecommendationRequestedFor = ''
   private skipRecommendationResultFor = ''
   private skipRecommendationInFlight = ''
-  private skipRecommendationEvidenceFor = ''
+  private skipRecommendationEvidence: Record<string, RunCardAdvice> | null = null
   private skipRecommendationRetryAt = 0
   // offerKey -> per-offered-id deck advice (filled async by ensureAdvise).
   private adviceCache = new Map<string, Record<string, RunCardAdvice>>()
@@ -894,17 +895,23 @@ export class Sts2ScryProvider {
     const advice = offerKey ? this.adviceCache.get(offerKey) : undefined
 
     // Skip uses exactly the settled evidence shown on the current offers.
-    // Ratings and historical frequency are context, never an inverse Skip utility.
+    // Do not turn a partial reward read into a complete offer. Stable IDs alone
+    // cannot distinguish an ongoing card animation from a genuinely smaller offer.
+    // Ratings and historical frequency are not inverse Skip utility.
     const skipOfferIds = raw.source === 'cardReward' ? offerIds : []
     const skipKey =
       skipOfferIds.length >= 2 &&
+      raw.rewardCardCount === skipOfferIds.length &&
+      raw.items.filter(item => item.kind === 'card').every(item =>
+        !!item.id?.trim() && hasVisibleCardBounds({ x: item.cx, y: item.cy, w: item.w, h: item.h })) &&
       this.deckSnapshotComplete &&
       !!offerKey &&
       this.offerKeyStreak >= OFFER_STABLE_POLLS
         ? `${this.runScoreEpoch}|${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
         : ''
     if (skipKey && advice) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
-    const skipRecommendation = skipKey && this.skipRecommendationResultFor === skipKey
+    const skipRecommendation = skipKey && advice && this.skipRecommendationResultFor === skipKey &&
+      this.skipRecommendationEvidence === advice
       ? this.skipRecommendationCache
       : null
     const skipRecommendationPending = !!skipKey && (this.skipRecommendationInFlight === skipKey || (!advice && !this.adviceNoData.has(offerKey)))
@@ -1042,7 +1049,8 @@ export class Sts2ScryProvider {
 
     const hasEvidence = runAdvice !== null
     const hasResult = this.skipRecommendationResultFor === key && this.skipRecommendationCache !== null
-    const resultAlreadyUsesEvidence = this.skipRecommendationEvidenceFor === key
+    const resultAlreadyUsesEvidence = this.skipRecommendationResultFor === key &&
+      this.skipRecommendationEvidence === runAdvice
     // One settled batch contains all available pair/coach evidence.
     if (hasResult && (!hasEvidence || resultAlreadyUsesEvidence)) return
     if (
@@ -1065,7 +1073,7 @@ export class Sts2ScryProvider {
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = result
-      this.skipRecommendationEvidenceFor = hasEvidence ? key : ''
+      this.skipRecommendationEvidence = runAdvice
       this.skipRecommendationRequestedFor = result ? key : ''
       this.skipRecommendationRetryAt = result ? 0 : Date.now() + 15_000
       this.lastLayout = ''
@@ -1087,7 +1095,7 @@ export class Sts2ScryProvider {
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = null
-      this.skipRecommendationEvidenceFor = hasEvidence ? key : ''
+      this.skipRecommendationEvidence = runAdvice
       this.skipRecommendationRequestedFor = ''
       this.skipRecommendationRetryAt = Date.now() + 15_000
       this.lastLayout = ''
@@ -1405,7 +1413,7 @@ export class Sts2ScryProvider {
     this.skipRecommendationRequestedFor = ''
     this.skipRecommendationResultFor = ''
     this.skipRecommendationInFlight = ''
-    this.skipRecommendationEvidenceFor = ''
+    this.skipRecommendationEvidence = null
     this.skipRecommendationRetryAt = 0
     this.adviceCache.clear()
     this.adviceInFlight.clear()
