@@ -49,6 +49,12 @@ export interface HeadlessCard {
   costs_x: boolean
   current_cost: number
   default_cost: number
+  /** Optional observations; omission means unknown, not zero. */
+  base_star_cost?: number
+  local_star_cost?: number
+  last_stars_spent?: number
+  forge_damage?: number
+  forge_repeats?: number
 }
 
 export type LiveStateBuildResult =
@@ -85,6 +91,22 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     card.defaultCost == null
   ) return null
 
+  const regentFields = {
+    base_star_cost: card.regentState?.baseStarCost,
+    local_star_cost: card.regentState?.localStarCost,
+    last_stars_spent: card.regentState?.lastStarsSpent,
+    forge_damage: card.regentState?.forgeDamage,
+    forge_repeats: card.regentState?.forgeRepeats
+  }
+  const knownRegentFields: Partial<HeadlessCard> = {}
+  for (const [key, value] of Object.entries(regentFields) as Array<[keyof typeof regentFields, number | null | undefined]>) {
+    if (value == null) continue
+    const min = key === 'base_star_cost' || key === 'local_star_cost' ? -1 : 0
+    // A malformed explicit observation is not a valid expectation.
+    if (!Number.isSafeInteger(value) || value < min || value > 0x7fffffff) return null
+    knownRegentFields[key] = value
+  }
+
   return {
     id: card.id,
     upgrade_level: card.upgradeLevel,
@@ -95,7 +117,8 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     affliction_amount: card.afflictionAmount,
     costs_x: card.costsX,
     current_cost: card.cost,
-    default_cost: card.defaultCost
+    default_cost: card.defaultCost,
+    ...knownRegentFields
   }
 }
 

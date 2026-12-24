@@ -100,7 +100,76 @@ export class CardModifierModel extends AbstractModel {
   }
 }
 
+/** Optional observations of Regent-specific mutable card data. Null is unreadable,
+ * never an assumed cost or damage. These values exclude global cost/damage hooks. */
+export interface RegentCardObservation {
+  baseStarCost: number | null
+  localStarCost: number | null
+  lastStarsSpent: number | null
+  forgeDamage: number | null
+  forgeRepeats: number | null
+}
+
+function observedInt(read: () => number | null, min: number): number | null {
+  try {
+    const n = read()
+    return n !== null && Number.isSafeInteger(n) && n >= min && n <= 0x7fffffff ? n : null
+  } catch { return null }
+}
+
 export class CardModel extends AbstractModel {
+  /**
+   * v0.115 CardModel.CurrentStarCost uses the most recent TemporaryCardCost
+   * (local only), preserving a negative no-star sentinel when set to zero.
+   * Do not substitute CanonicalStarCost for an uninitialized backing field,
+   * and do not call the computed getter or simulate global modifiers.
+   */
+  observeRegentState(id: string): RegentCardObservation {
+    const observation: RegentCardObservation = {
+      baseStarCost: null, localStarCost: null, lastStarsSpent: null,
+      forgeDamage: null, forgeRepeats: null
+    }
+    try {
+      if (this.boolean('_starCostSet') === true) {
+        const base = observedInt(() => this.number('_baseStarCost'), -1)
+        if (base !== null) {
+          observation.baseStarCost = base
+          const temporary = new List(this.object('_temporaryStarCosts'), ScryObject)
+          const version = temporary.version
+          const count = temporary.length
+          if (Number.isSafeInteger(count) && count >= 0 && count <= 1024) {
+            const last = count === 0 ? null : temporary.at(count - 1)
+            const override = last ? observedInt(() => last.number('Cost'), 0) : null
+            if (temporary.version === version && temporary.length === count &&
+              this.boolean('_starCostSet') === true &&
+              this.number('_baseStarCost') === base) {
+              if (count === 0) observation.localStarCost = base
+              else if (override !== null) observation.localStarCost = override === 0 && base < 0 ? base : override
+            } else {
+              // A changing cost must not be sent as a stale known base value.
+              observation.baseStarCost = null
+            }
+          }
+        }
+      }
+    } catch {
+      // A torn or unreadable local state does not become an observed cost.
+      observation.baseStarCost = null
+      observation.localStarCost = null
+    }
+    observation.lastStarsSpent = observedInt(() => this.number('_lastStarsSpent'), 0)
+    if (id === 'SOVEREIGN_BLADE') {
+      // Exact mutable decimal fields on v0.115 SovereignBlade, updated by
+      // AddDamage/SetRepeats. Only send losslessly readable integral values.
+      // Native decimal boxes are not guessed or coerced.
+      const damage = observedInt(() => this.number('_currentDamage'), 0)
+      const repeats = observedInt(() => this.number('_currentRepeats'), 0)
+      if (damage !== null && damage === observedInt(() => this.number('_currentDamage'), 0)) observation.forgeDamage = damage
+      if (repeats !== null && repeats === observedInt(() => this.number('_currentRepeats'), 0)) observation.forgeRepeats = repeats
+    }
+    return observation
+  }
+
   get _currentUpgradeLevel(): number {
     return this.number('_currentUpgradeLevel') as number
   }

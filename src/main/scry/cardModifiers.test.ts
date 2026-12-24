@@ -45,10 +45,10 @@ function card(enchantment: NativeObject | null = null, affliction: NativeObject 
     _energyCost: new NativeObject({ _base: 1, Canonical: 1, CostsX: false, _localModifiers: new NativeList([]) })
   }, 'Defend', 'card-1')
 }
-function context(draw: NativeList, pileName = 'DrawPile'): GodotContext {
+function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD'): GodotContext {
   const pile = (cards = new NativeList([])) => new NativeObject({ _cards: cards })
   const player = new NativeObject({
-    NetId: 1, Deck: pile(), _relics: new NativeList([]), _potionSlots: new NativeList([]),
+    NetId: 1, Character: new NativeObject({Id:id(character)}), Deck: pile(), _relics: new NativeList([]), _potionSlots: new NativeList([]),
     PlayerCombatState: new NativeObject(Object.fromEntries(
       ['DrawPile', 'Hand', 'DiscardPile', 'ExhaustPile', 'PlayPile'].map(name => [name, pile(name === pileName ? draw : undefined)])))
   })
@@ -62,9 +62,9 @@ function context(draw: NativeList, pileName = 'DrawPile'): GodotContext {
     return new NativeObject({ NetId: 1 })
   } } as unknown as GodotContext
 }
-function snapshot(draw: NativeList, pileName = 'DrawPile'): RawSnapshot {
+function snapshot(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD'): RawSnapshot {
   return {
-    nGame: { roomType: 'combat' }, pile: readPileState(context(draw, pileName)),
+    nGame: { roomType: 'combat' }, pile: readPileState(context(draw, pileName, character)),
     enemies: {
       enemiesComplete: true, enemies: [], roundNumber: 1, isCombatInProgress: true, currentSide: 1,
       player: { energy: 3, maxEnergy: 3, stars: 0, currentHp: 50, maxHp: 60, block: 0, powers: [], powersComplete: true }
@@ -193,5 +193,78 @@ export function runCardCostTests() {
     assert.equal(buildHeadlessLiveState(snapshot(new NativeList([native]))).ok,false,bad+' stays fail-closed')
   }
   console.log('Card cost parity: 12 local-cost contracts, draw[16]/hand[5] ordered duplicates, JSON preservation and incomplete modifiers passed.')
+  return fixtures
+}
+
+// Exact v0.115 CardModel.CurrentStarCost and SovereignBlade mutable decimal
+// backing fields. Native get() fixtures, not a game simulation.
+export function runRegentCardStateTests() {
+  const fixtures: unknown[] = []
+  type Case = {name:string; id:string; energy:number; base:number; temporary:number[]; local:number; spent:number; damage?:number; repeats?:number}
+  const cases: Case[] = [
+    {name:'Falling Star fixed stars',id:'FALLING_STAR',energy:0,base:2,temporary:[],local:2,spent:0},
+    {name:'Regent temporary cost order',id:'QUASAR',energy:0,base:2,temporary:[0,1],local:1,spent:2},
+    {name:'temporary zero is real',id:'FALLING_STAR',energy:0,base:2,temporary:[0],local:0,spent:0},
+    {name:'Sovereign Blade retains no-star sentinel and Forge values',id:'SOVEREIGN_BLADE',energy:2,base:-1,temporary:[0],local:-1,spent:0,damage:26,repeats:2}
+  ]
+  function native(c:Case) {
+    const raw=card()
+    if(c.damage!==undefined) raw.fields._currentDamage=c.damage
+    if(c.repeats!==undefined) raw.fields._currentRepeats=c.repeats
+    raw.fields.Id=id(c.id)
+    raw.fields._starCostSet=true
+    raw.fields._baseStarCost=c.base
+    raw.fields._temporaryStarCosts=new NativeList(c.temporary.map(Cost=>new NativeObject({Cost})))
+    raw.fields._lastStarsSpent=c.spent
+    raw.fields._energyCost=new NativeObject({_base:c.energy,Canonical:c.energy,CostsX:false,_localModifiers:new NativeList([])})
+    return raw
+  }
+  for(const c of cases) {
+    const raw=native(c)
+    const result=buildHeadlessLiveState(snapshot(new NativeList([raw]),'Hand','REGENT'))
+    assert.ok(result.ok,c.name)
+    const expected=result.state.piles.hand[0]!
+    assert.equal(expected.base_star_cost,c.base,c.name)
+    assert.equal(expected.local_star_cost,c.local,c.name)
+    assert.equal(expected.last_stars_spent,c.spent,c.name)
+    assert.equal(expected.forge_damage,c.damage,c.name)
+    assert.equal(expected.forge_repeats,c.repeats,c.name)
+    fixtures.push({...c,expectedCards:result.state.piles.hand})
+  }
+  const changing=native(cases[3]!)
+  const before=buildHeadlessLiveState(snapshot(new NativeList([changing]),'Hand','REGENT'))
+  assert.ok(before.ok)
+  changing.fields._currentDamage=42
+  changing.fields._currentRepeats=3
+  const after=buildHeadlessLiveState(snapshot(new NativeList([changing]),'Hand','REGENT'))
+  assert.ok(after.ok)
+  assert.equal(after.state.piles.hand[0]!.forge_damage,42)
+  assert.equal(after.state.piles.hand[0]!.forge_repeats,3)
+  assert.equal(before.state.piles.hand[0]!.forge_damage,26)
+  // Decimal native box shapes are not guessed or coerced.
+  changing.fields._currentDamage=new NativeObject({value:42})
+  const unknown=buildHeadlessLiveState(snapshot(new NativeList([changing]),'Hand','REGENT'))
+  assert.ok(unknown.ok)
+  assert.equal(unknown.state.piles.hand[0]!.forge_damage,undefined)
+  const uninitialized=native(cases[0]!)
+  uninitialized.fields._starCostSet=false
+  uninitialized.fields._baseStarCost=0
+  const lazy=buildHeadlessLiveState(snapshot(new NativeList([uninitialized]),'Hand','REGENT'))
+  assert.ok(lazy.ok)
+  assert.equal(lazy.state.piles.hand[0]!.base_star_cost,undefined)
+  assert.equal(lazy.state.piles.hand[0]!.local_star_cost,undefined)
+  const torn=native(cases[1]!)
+  ;(torn.fields._temporaryStarCosts as NativeList).mutate=true
+  const tornResult=buildHeadlessLiveState(snapshot(new NativeList([torn]),'Hand','REGENT'))
+  assert.ok(tornResult.ok)
+  assert.equal(tornResult.state.piles.hand[0]!.local_star_cost,undefined)
+  const ordinary=buildHeadlessLiveState(snapshot(new NativeList([native(cases[0]!)]),'Hand','DEFECT'))
+  assert.ok(ordinary.ok)
+  assert.equal(ordinary.state.piles.hand[0]!.base_star_cost,undefined)
+  assert.equal(ordinary.state.piles.hand[0]!.last_stars_spent,undefined)
+  const two=buildHeadlessLiveState(snapshot(new NativeList([native(cases[2]!),native(cases[0]!)]),'Hand','REGENT'))
+  assert.ok(two.ok)
+  assert.deepEqual(two.state.piles.hand.map(c=>c.local_star_cost),[0,2])
+  console.log('Regent local star and Forge parity: 4 exact projection fixtures, ordered duplicates, real zero/no-star, unknown/torn, mutable Blade updates and non-Regent isolation passed.')
   return fixtures
 }

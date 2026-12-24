@@ -661,6 +661,10 @@ export interface Sts2CombatAdvisorStep {
   energyBefore?: number | null
   /** Engine-reported available energy at the next decision after this action. */
   energyAfter?: number | null
+  /** Engine-reported star balance immediately before this action. */
+  starsBefore?: number | null
+  /** Engine-reported star balance at a verified same-turn next decision. Never inferred from card text. */
+  starsAfter?: number | null
 }
 
 export interface Sts2HeadlessAdvisorState {

@@ -20,7 +20,7 @@ import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
-import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
+import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -575,9 +575,9 @@ function buildPolicyAdvisorUpdate(
   const snapshot = summary.decision_snapshot
   if (!snapshot) throw new Error('SpireNet did not return the matched legal-action snapshot.')
   const ranked = rankActions(inference, snapshot)
-  const energy = energyOf(snapshot)
+  energyOf(snapshot) // keep the existing validation even when no action is ranked
   const toRecommendation = (rankedAction: { action: PolicyLegalAction; probability: number }) => {
-    const step = policyStep(rankedAction.action, energy)
+    const step = policyStepAtSnapshot(rankedAction.action, snapshot, policyStep)
     return {
       label: step.label,
       verb: step.verb,
@@ -1034,7 +1034,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       const advancedFrom = turnMemory.origin(rootKey)
       const forced = onlyEndTurn(snapshot)
       if (forced) {
-        const step = policyStep(forced, energyOf(snapshot))
+        const step = policyStepAtSnapshot(forced, snapshot, policyStep)
         publishHeadlessAdvisor({
           status: 'recommended', detail: 'End turn is the only legal action. No model evaluation needed.',
           liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
