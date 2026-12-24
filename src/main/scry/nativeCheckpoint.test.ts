@@ -78,12 +78,17 @@ export function fullFixture(){
   option.values.Variables=dict([['name','hello'],['flag',true],['amount',new Native({_flags:0x20000,_hi32:0,_lo64:123n},'System.Decimal')]])
   const eventField=checkpointSchema.PlayerMapPointHistoryEntry!.find(f=>f[2]==='List<EventOptionHistoryEntry>')![0]
   stats.values[eventField]=list([option])
+  const ancient=fixtureObject('AncientChoiceHistoryEntry')
+  delete ancient.values.TextKey
+  ancient.values.Title=new Native({'<locTable>P':'events','<locEntryKey>P':'NEOW.pages.INITIAL.options.PRECISE_SCISSORS.title'},'LocString')
+  ancient.values.WasChosen=true
+  stats.values.AncientChoices=list([ancient])
   history.values.PlayerStats=list([stats])
   run.values.MapPointHistory=list([list([history])])
-  return {run,p1,p2,option}
+  return {run,p1,p2,option,ancient}
 }
 export function runNativeCheckpointTests(){
-  const {run,p1,p2,option}=fullFixture()
+  const {run,p1,p2,option,ancient}=fullFixture()
   const trial=projectNativeCheckpoint(run)
   assert.equal(trial.status,'observed',trial.status==='incomplete'?trial.field:'')
   if(trial.status!=='observed')return
@@ -101,6 +106,11 @@ export function runNativeCheckpointTests(){
   assert.equal(parsed.map_drawings,null)
   assert.match(trial.json,/"decimal_value":1\.23/)
   assert.match(trial.json,/"type":"String"/)
+  assert.match(trial.json,/"TextKey":"PRECISE_SCISSORS"/)
+  const originalTitle=ancient.values.Title
+  ancient.values.Title=new Native({'<locTable>P':'events','<locEntryKey>P':'invalid'},'LocString')
+  assert.equal(projectNativeCheckpoint(run).status,'incomplete')
+  ancient.values.Title=originalTitle
   const ids=['18446744073709551614','18446744073709551615']
   const plan=twoSeatCheckpoint(trial.json,{
     status:'recording',headerComplete:true,checkpointPresent:true,version:'v0.115.0',gitCommit:'5b7e59a8',

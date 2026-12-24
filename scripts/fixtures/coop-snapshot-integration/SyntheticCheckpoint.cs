@@ -203,7 +203,7 @@ public bool IsAffectedByFurCoat { get; set; } = false;
 public class AncientChoiceHistoryEntry {
 public LocString Title { get; set; } = new();
 public bool WasChosen { get; set; } = false;
-public string TextKey { get; set; } = "fixture";
+public string TextKey => Title.LocEntryKey.Split(".")[^2];
 }
 public class LocString(string locTable="fixture",string locEntryKey="fixture") {
 public string LocTable => locTable;

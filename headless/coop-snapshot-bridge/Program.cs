@@ -40,7 +40,9 @@ internal static class Program
             }
             ulong replayAddress=Address(token);
             var sw=Stopwatch.StartNew();
-            using DataTarget target=DataTarget.CreateSnapshotAndAttach(pid);
+            JsonObject result;
+            using (DataTarget target=DataTarget.CreateSnapshotAndAttach(pid))
+            {
             var runtime=target.ClrVersions.Single().CreateRuntime();
             var module=runtime.EnumerateModules().Single(m=>m.Name!=null&&
                 Path.GetFileName(m.Name).Equals("sts2.dll",StringComparison.OrdinalIgnoreCase));
@@ -54,7 +56,8 @@ internal static class Program
             IClrValue local=localField.ReadStruct(domain);
             if(!Slot.Member(local,"hasValue").Bool())throw new SnapshotFailure("local-id");
             string localId=Slot.Member(local,"value").ULong().ToString(CultureInfo.InvariantCulture);
-            var result=GameSnapshot.Read(manager,localId,replayAddress,token,eventCount,time,includeCheckpoint,expectedCheckpoint);
+            result=GameSnapshot.Read(manager,localId,replayAddress,token,eventCount,time,includeCheckpoint,expectedCheckpoint);
+            } // Release the OS snapshot before JSON encoding or pipe delivery.
             result["status"]="observed";
             result["captureMs"]=sw.ElapsedMilliseconds;
             string json=result.ToJsonString();

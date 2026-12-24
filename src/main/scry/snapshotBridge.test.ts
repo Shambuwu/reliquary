@@ -3,7 +3,7 @@ import { projectNativeCheckpoint } from './nativeCheckpoint'
 import { replayEvent } from './readers'
 import { CombatReplayEventModel } from './models'
 import { fullFixture } from './nativeCheckpoint.test'
-import { decodeSnapshotReply, matchSnapshotCandidate, snapshotNode } from './snapshotBridge'
+import { decodeSnapshotReply, matchSnapshotCandidate, snapshotNode, SnapshotCaptureBudget } from './snapshotBridge'
 import { parseCheckpointJson } from '../headless/parseCheckpointJson'
 import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
 import type { RawCombatReplay } from './readers'
@@ -43,6 +43,21 @@ function proofReply(r:RawCombatReplay,roster:string[],checkpoint:unknown,events:
     checkpointAddress:'12345',liveAddresses:['111','222'],proof:p,checkpoint,events}
 }
 export function runSnapshotBridgeTests(){
+  const budget=new SnapshotCaptureBudget()
+  assert.ok(budget.canStart('combat',0))
+  budget.started(0);budget.settled('combat',1700,'checkpoint:AncientChoiceHistoryEntry.TextKey:field')
+  assert.equal(budget.canStart('combat',90000),false,'immutable failures do not retry')
+  assert.equal(budget.canStart('next-combat',2000),false,'global cooldown survives reset')
+  assert.ok(budget.canStart('next-combat',22000))
+  budget.started(22000);budget.settled('next-combat',23500,'projection-or-fence')
+  assert.equal(budget.canStart('next-combat',40000),false)
+  assert.ok(budget.canStart('next-combat',43500))
+  budget.started(43500);budget.settled('next-combat',45000,'projection-or-fence')
+  assert.equal(budget.canStart('next-combat',100000),false,'bounded retry')
+  assert.ok(budget.canStart('third-combat',100000))
+  budget.started(100000);budget.settled('third-combat',101500,null)
+  assert.equal(budget.canStart('third-combat',107999),false)
+  assert.ok(budget.canStart('third-combat',108000))
   const {run,p1,p2}=fullFixture()
   const roster=[String(p1.values.NetId),String(p2.values.NetId)]
   const r=raw('0x1234',2,1)
@@ -106,6 +121,7 @@ export function runWindowsSnapshotIntegration(reply: any){
   // The host consumes the untouched JSON; the metadata parser only retains
   // roster/RNG tokens. Check the original history token independently.
   assert.match(candidate.checkpoint.json,/"player_id":76561198000000001(?:[,}])/)
+  assert.match(candidate.checkpoint.json,/"TextKey":"PRECISE_SCISSORS"/)
   assert.equal(parsed.visited_map_coords[0].col,2)
   assert.ok(matchSnapshotCandidate(r,observed(r,reply.proof,reply.liveAddresses),candidate))
   console.log('WINDOWS_COOP_SNAPSHOT_INTEGRATION: PASS actual C# typed game graph → private TS replay/checkpoint admission.')

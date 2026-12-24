@@ -89,7 +89,7 @@ namespace MegaCrit.Sts2.Core.Runs {
             var point=new MapPointHistoryEntry{MapPointType=MapPointType.E5};
             point.Rooms.Add(new MapPointRoomHistoryEntry{RoomType=RoomType.E1,ModelId=new ModelId{Category="ENCOUNTER",Entry="TEST"}});
             var stats=new PlayerMapPointHistoryEntry{PlayerId=ids[1],CurrentHp=23,MaxHp=70};
-            stats.AncientChoices.Add(new AncientChoiceHistoryEntry{Title=new LocString("events","test"),WasChosen=true,TextKey="test"});
+            stats.AncientChoices.Add(new AncientChoiceHistoryEntry{Title=new LocString("events","NEOW.pages.INITIAL.options.PRECISE_SCISSORS.title"),WasChosen=true});
             stats.EventChoices.Add(new EventOptionHistoryEntry{Title=new LocString("events","test"),Variables=new Dictionary<string,object>{
                 ["plain"]="hello",["flag"]=true,["amount"]=1.23m}});
             point.PlayerStats.Add(stats);

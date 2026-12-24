@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.123 — co-op history projection and snapshot load guard (test candidate)
+
+- Live .122 reached the checkpoint but failed on `AncientChoiceHistoryEntry.TextKey`. The pinned game computes it as `Title.LocEntryKey.Split(".")[^2]`; derive from the captured title instead of seeking a nonexistent CLR field. Native and PSS fixtures now use the computed source shape.
+- The owner also reported game disconnects. Their cause is not yet isolated. Reduce snapshot load: a stable decision for one second, global eight-second start spacing, minimum five-second successful completion spacing, twenty-second failure cooldown and at most one retry for transient failures. Immutable checkpoint failure and capture timeout stop retries for the encounter. Release the clone before encoding/pipe delivery. No claim that these measures resolve actual co-op network disconnects; test with the CA off first if problems persist.
+- No new host change or Repair SpireNet if .119+ is installed. Actual game test remains required.
+
 ## 0.10.122 — exact Windows co-op snapshot reader (test candidate)
 
 - The live three-player test confirmed the old bridge cannot establish the exact local player ID. Add an asynchronous, Windows-only typed ClrMD PSS snapshot sidecar tied to the independently observed actual game process, v0.115.0 replay address/header and event count. Read the game's private original MCR checkpoint graph and complete supported typed action/choice prefix losslessly, including UInt64 IDs and RNG words. No inferred rounded IDs, process writes, game suspension, mod or teammate advice.

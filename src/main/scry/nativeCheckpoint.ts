@@ -221,6 +221,16 @@ function readProjection(root:unknown):string{
         result[key]=null
         continue
       }
+      // Pinned AncientChoiceHistoryEntry.TextKey => Title.LocEntryKey.Split(".")[^2].
+      // It has no backing field; use the already projected exact LocString title.
+      if(type==='AncientChoiceHistoryEntry'&&member==='TextKey'){
+        const title=result.title
+        if(!title||typeof title!=='object'||Array.isArray(title)||!('key' in title)||typeof title.key!=='string')return fail(childPath)
+        const segments=title.key.split('.')
+        if(segments.length<2)return fail(childPath)
+        result[key]=segments[segments.length-2]!
+        continue
+      }
       const value=type==='LocString' ? locMember(obj,member,childPath)
         : nativeMember(obj,member,auto,canNull,childPath)
       if(special==='locvars'){

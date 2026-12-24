@@ -99,6 +99,9 @@ internal sealed class CheckpointGraph
             bool nullable=field[3]!.GetValue<bool>(),auto=field[4]!.GetValue<bool>();
             string? special=field[5]?.GetValue<string>();
             if(special=="drawings")continue; // exclusively presentation, ignored by projector
+            // AncientChoiceHistoryEntry.TextKey is computed from Title.LocEntryKey;
+            // the TS projector derives it from that exact captured value.
+            if(schemaType=="AncientChoiceHistoryEntry" && member=="TextKey")continue;
             try {
             Slot slot;
             if(schemaType=="LocString" && (member=="LocTable"||member=="LocEntryKey"))

@@ -142,6 +142,29 @@ export function matchSnapshotCandidate(raw:RawCombatReplay,objects:CoopObjectCon
   return local?{replay:c.replay,checkpoint:c.checkpoint,proof:c.proof}:null
 }
 
+/** Global cooldown survives temporary native disconnects, CA toggles and room
+ * resets. A deterministic immutable checkpoint failure must never trigger a
+ * tight loop of costly process snapshots. Transient failures get one retry. */
+export class SnapshotCaptureBudget {
+  private key:string|null=null
+  private failures=0
+  private blocked=false
+  private next=0
+  canStart(key:string,now:number):boolean {
+    if(this.key!==key){this.key=key;this.failures=0;this.blocked=false}
+    return !this.blocked&&now>=this.next
+  }
+  started(now:number){this.next=Math.max(this.next,now+8000)}
+  settled(key:string,now:number,reason:string|null){
+    this.next=Math.max(this.next,now+(reason?20000:5000))
+    if(key!==this.key)return
+    if(!reason){this.failures=0;return}
+    this.failures++
+    if(reason.startsWith('checkpoint:')||reason==='capture-timeout-or-size'||this.failures>=2)this.blocked=true
+  }
+  isBlocked(key:string){return this.key===key&&this.blocked}
+}
+
 /** Start at most one read-only PSS clone on a stable co-op decision, without
  * blocking native polls. Cache the immutable checkpoint for that encounter;
  * newer actions require a fresh exact prefix and matched live roster state.
@@ -152,7 +175,7 @@ export class SnapshotBridge {
   private candidate:Candidate|null=null
   private stableKey:string|null=null
   private stableSince=0
-  private nextAttempt=0
+  private budget=new SnapshotCaptureBudget()
   private generation=0
   private sessionKey:string|null=null
   stage: 'snapshot-capture' | 'snapshot-unavailable' | 'snapshot-rejected' | null = null
@@ -161,7 +184,7 @@ export class SnapshotBridge {
     this.generation++
     this.child?.kill()
     this.saved=null;this.candidate=null
-    this.stableKey=null;this.sessionKey=null;this.nextAttempt=0;this.stage=null;this.detail=null
+    this.stableKey=null;this.sessionKey=null;this.stage=null;this.detail=null
   }
   observe(raw:RawCombatReplay,objects:CoopObjectContext,pid:number,gameDir:string,now=Date.now()):Accepted|null{
     const session=pid+':'+headerKey(raw)
@@ -170,12 +193,12 @@ export class SnapshotBridge {
     if(accepted){this.stage=null;this.detail=null;return accepted}
     const stable=JSON.stringify([raw.eventCount,raw.checksumCount,objects])
     if(stable!==this.stableKey){this.stableKey=stable;this.stableSince=now;return null}
-    if(this.child||now<this.nextAttempt||now-this.stableSince<500)return null
+    if(this.child||now-this.stableSince<1000||!this.budget.canStart(session,now))return null
     const dotnet=process.env['RELIQUARY_COOP_DOTNET']
     const bridge=process.env['RELIQUARY_COOP_BRIDGE_PATH']
     if(process.platform!=='win32'||!dotnet||!bridge||!existsSync(dotnet)||!existsSync(bridge)){this.stage='snapshot-unavailable';return null}
     this.stage='snapshot-capture';this.detail=null
-    this.nextAttempt=now+3000
+    this.budget.started(now)
     const generation=this.generation
     const cached=this.saved?.headerKey===headerKey(raw)?this.saved:null
     try {
@@ -196,8 +219,7 @@ export class SnapshotBridge {
         clearTimeout(timeout)
         if(this.child===child)this.child=null
         if(generation!==this.generation)return
-        this.nextAttempt=Date.now()+2000
-        if(oversized||code!==0){this.saved=null;this.stage='snapshot-rejected';this.detail=oversized?'capture-timeout-or-size':'bridge-exit';return}
+        if(oversized||code!==0){this.saved=null;this.stage='snapshot-rejected';this.detail=oversized?'capture-timeout-or-size':'bridge-exit';this.budget.settled(session,Date.now(),this.detail);return}
         try{
           const reply:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'))
           const decoded=decodeSnapshotReply(raw,reply,cached)
@@ -205,15 +227,17 @@ export class SnapshotBridge {
             this.saved=null;this.stage='snapshot-rejected'
             const reason=object(reply)?reply.stage:null
             this.detail=typeof reason==='string'&&reason.length<=120&&/^[a-zA-Z0-9._:-]+$/.test(reason)?reason:'projection-or-fence'
+            this.budget.settled(session,Date.now(),this.detail)
             return
           }
           this.saved=decoded.saved;this.candidate=decoded.candidate
-        }catch{this.saved=null;this.stage='snapshot-rejected';this.detail='invalid-response'}
+          this.budget.settled(session,Date.now(),null)
+        }catch{this.saved=null;this.stage='snapshot-rejected';this.detail='invalid-response';this.budget.settled(session,Date.now(),this.detail)}
       })
       child.stdin.end(JSON.stringify({pid,gameDir,replayToken:raw.replayToken,eventCount:raw.eventCount,
         runStartTime:raw.runStartTime,version:raw.version,commit:raw.gitCommit,
         includeCheckpoint:cached===null,checkpointAddress:cached?.address??null})+'\n')
-    }catch{this.child=null;this.saved=null;this.stage='snapshot-rejected';this.detail='bridge-start';this.nextAttempt=Date.now()+3000}
+    }catch{this.child=null;this.saved=null;this.stage='snapshot-rejected';this.detail='bridge-start';this.budget.settled(session,Date.now(),this.detail)}
     return null
   }
 }
