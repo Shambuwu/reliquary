@@ -185,6 +185,32 @@ export type KnownRunEvent =
  */
 export type RunEvent = KnownRunEvent | RunEventBase
 
+/**
+ * A resolved recorder window is not necessarily a known choice. Historical
+ * room-change and run-ended nulls, read gaps, ambiguous gains and malformed
+ * choice ids cannot establish that the player skipped an offered card.
+ * A deadline null is still only the recorder's no-gain inference.
+ */
+export function journalOfferOutcome(event: RunEvent, offered: readonly string[]): {
+  known: boolean
+  picked: string | null
+  ambiguous: boolean
+} {
+  const raw = event as unknown as Record<string, unknown>
+  const picked = raw['picked']
+  const ambiguous = typeof picked === 'string' && picked.startsWith('ambiguous:')
+  if (raw['uncertain'] === true || raw['acrossGap'] === true || ambiguous) {
+    return { known: false, picked: null, ambiguous }
+  }
+  if (typeof picked === 'string' && offered.includes(picked)) {
+    return { known: true, picked, ambiguous: false }
+  }
+  if (picked === null && raw['reason'] === 'deadline') {
+    return { known: true, picked: null, ambiguous: false }
+  }
+  return { known: false, picked: null, ambiguous: false }
+}
+
 // ── deck, combats, snapshot ──────────────────────────────────────────────────
 
 /** A grouped multiset row, as the run file stores a final deck. */
@@ -224,6 +250,8 @@ export interface RunOpenOffer {
   shownAt: number
   /** The deadline after which no deck gain counts as a pick. */
   deadlineAt: number
+  /** A read gap interrupted the choice observation; never infer a certain skip. */
+  evidenceGap?: boolean
 }
 
 /**
@@ -498,6 +526,8 @@ export interface RunSaveData {
   killedByEvent: string | null
   ascension: number | null
   gameMode: string | null
+  /** Separate since RunHistory schema 11. Missing/old journal files are unknown. */
+  isCustomGame?: boolean | null
   buildId: string | null
   modifiers: string[]
   /** The act *route* — always all three, regardless of how far the run got. */

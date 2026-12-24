@@ -17,6 +17,7 @@ import {
 } from '@shared/journal'
 import type { RawCard, RawNGameState, RawPileState, RawVisibleItems } from '../scry/readers'
 import type { RawSnapshot } from '../scry/readerProtocol'
+import { hasVisibleCardBounds } from '@shared/cardBadgeBounds'
 import type { RawTapContext, RawTapSignal } from '../scry/provider'
 import {
   buildFingerprint,
@@ -428,6 +429,17 @@ export class RunRecorder {
     this.errorStreak = ctx.errorStreak
     if (ctx.gameVersion) this.gameVersion = ctx.gameVersion
     const at = this.now()
+    // ReaderHost may deliberately hold its last nGame payload on a failed
+    // read. It is suitable for display, not another identity/game-over poll.
+    if (raw.readFailures?.nGame) {
+      this.pending = null
+      this.pendingPolls = 0
+      this.gameOverPolls = 0
+      this.nullSince = null
+      if (this.run) this.markOfferGap(this.run, at)
+      this.publishCurrentRun()
+      return
+    }
 
     // A snapshot means the reader is alive and reading, which settles a pending
     // `processGone` in favour of "hiccup" without waiting out the grace window.
@@ -438,6 +450,7 @@ export class RunRecorder {
     }
 
     if (!raw.nGame) {
+      if (this.run) this.markOfferGap(this.run, at)
       this.pending = null
       this.pendingPolls = 0
       this.observeAbsence(at)
@@ -485,7 +498,7 @@ export class RunRecorder {
    * one.
    */
   private observeSighting(raw: RawSnapshot, nGame: RawNGameState, at: number): void {
-    const pile = raw.pile
+    const pile = raw.readFailures?.pile ? null : raw.pile
     const fingerprint = pile
       ? buildFingerprint({
           character: nGame.characterId,
@@ -799,7 +812,7 @@ export class RunRecorder {
     const { added } = deckDelta(run.snapshot.deck, f.deck)
     const gained = added.map(cardBaseId).filter((id) => offer.offered.includes(id))
     const picked = gained.length === 1 ? gained[0]! : gained.length > 1 ? `ambiguous:${gained[0]!}` : null
-    pushEvent(run.events, { t: at, type: 'offer_resolved', eid: offer.eid, picked, acrossGap: true })
+    pushEvent(run.events, { t: at, type: 'offer_resolved', eid: offer.eid, picked, acrossGap: true, uncertain: true })
     run.snapshot.openOffer = null
     this.commit(run, at)
   }
@@ -815,6 +828,12 @@ export class RunRecorder {
   ): void {
     const run = this.run!
     run.lastSeenAt = Math.max(run.lastSeenAt, at)
+    const matchingCharacter = !!nGame.characterId?.trim() &&
+      normalizeCharacter(nGame.characterId) === normalizeCharacter(run.character)
+    const deckFresh = matchingCharacter && !raw.readFailures?.pile && this.completeOwnedDeck(raw.pile)
+    const offerFresh = matchingCharacter && deckFresh && !raw.readFailures?.items &&
+      this.completeRewardSurface(raw.items)
+    if (!offerFresh) this.markOfferGap(run, at)
 
     // ── D9: game over, with the two-poll guard (Q9) ──
     if (nGame.isGameOver) {
@@ -841,9 +860,12 @@ export class RunRecorder {
     }
 
     // ── rooms: the game's own floor is the boundary (WP1 findings retire A7) ──
+    let roomChanged = false
     if (nGame.totalFloor !== null) {
       if (this.lastFloor === null) this.lastFloor = nGame.totalFloor
       else if (nGame.totalFloor > this.lastFloor) {
+        roomChanged = true
+        if (nGame.totalFloor - this.lastFloor > 1) this.markOfferGap(run, at)
         for (let floor = this.lastFloor + 1; floor <= nGame.totalFloor; floor++) {
           this.enterRoom(run, at, floor, nGame.roomType)
         }
@@ -856,10 +878,15 @@ export class RunRecorder {
     if (this.lastTraveling && !nGame.isTraveling) this.travelRooms++
     this.lastTraveling = nGame.isTraveling
 
-    if (raw.pile) this.observeCombat(raw.pile, raw.enemies, ctx, at)
-    if (raw.pile && !raw.pile.deckPartial) this.observeDeck(run, raw.pile, at)
-    this.observeOffers(run, raw.items, at)
-    this.expireOffer(run, at)
+    if (raw.pile && !raw.readFailures?.pile) this.observeCombat(raw.pile, raw.enemies, ctx, at)
+    if (raw.pile && deckFresh) this.observeDeck(run, raw.pile, at)
+    // The first complete deck in the next room may contain the reward pick.
+    // Close the old choice only AFTER observing that delta.
+    if (roomChanged) this.resolveOffer(run, at, 'room-change')
+    if (offerFresh) {
+      this.observeOffers(run, raw.items, at, nGame)
+      this.expireOffer(run, at)
+    }
     this.maybeConfirm(at)
     this.maybeHeartbeat(run, at)
   }
@@ -876,9 +903,6 @@ export class RunRecorder {
       actIndex: this.lastAct,
       floor
     })
-    // A room boundary also closes any open offer's inference window: whatever
-    // the deck did before we left the room is the answer.
-    this.resolveOffer(run, at, 'room-change')
     this.confirmNow(at, 'room_enter')
     this.commit(run, at, true)
     this.publishLedgerMoved()
@@ -1017,6 +1041,7 @@ export class RunRecorder {
     // are not six deck changes.
     const pendingRemoved = [...removed]
     const offer = run.snapshot.openOffer
+    const offerGains: Array<{ t: number; type: string; id: string; upgradeLevel: number; offerEid?: number }> = []
     for (const card of added) {
       const id = cardBaseId(card)
       const level = cardUpgradeLevel(card)
@@ -1034,15 +1059,9 @@ export class RunRecorder {
         })
         continue
       }
-      const fromOffer = offer && offer.offered.includes(id) ? offer.eid : undefined
-      pushEvent(run.events, {
-        t: at,
-        type: 'deck_add',
-        id,
-        upgradeLevel: level,
-        ...(fromOffer === undefined ? {} : { offerEid: fromOffer })
-      })
-      if (fromOffer !== undefined) this.resolveOffer(run, at, 'picked', id)
+      const gain = { t: at, type: 'deck_add', id, upgradeLevel: level }
+      pushEvent(run.events, gain)
+      if (offer?.offered.includes(id)) offerGains.push(gain)
     }
     for (const card of pendingRemoved) {
       pushEvent(run.events, {
@@ -1052,11 +1071,42 @@ export class RunRecorder {
         upgradeLevel: cardUpgradeLevel(card)
       })
     }
+    if (offer && offerGains.length === 1) {
+      if (!offer.evidenceGap) offerGains[0].offerEid = offer.eid
+      this.resolveOffer(run, at, 'picked', offerGains[0].id)
+    } else if (offer && offerGains.length > 1) {
+      this.resolveOffer(run, at, 'ambiguous-gain')
+    }
     // A deck mutation is the strongest possible confirmation that this run is
     // the one being played: no other run could have produced it.
     this.confirmNow(at, 'deck-mutation')
     this.commit(run, at)
     this.publishLedgerMoved()
+  }
+
+  private completeOwnedDeck(pile: RawPileState | null): boolean {
+    return !!pile && pile.deckPartial === false && Number.isSafeInteger(pile.deckSize) &&
+      pile.deckSize === pile.deck.length && pile.deck.every(card => !!card.id?.trim())
+  }
+
+  private completeRewardSurface(items: RawVisibleItems | null): boolean {
+    if (items?.source !== 'cardReward') return true
+    const cards = items.items.filter(item => item.kind === 'card')
+    return Number.isSafeInteger(items.rewardCardCount) && items.rewardCardCount === cards.length &&
+      cards.length > 0 && cards.every(item => !!item.id?.trim() && hasVisibleCardBounds({
+        x: item.cx, y: item.cy, w: item.w, h: item.h
+      }))
+  }
+
+  /** A held or partial read is not another stable offer or a confirmed skip. */
+  private markOfferGap(run: RunFile, at: number): void {
+    this.offerKey = ''
+    this.offerStreak = 0
+    const open = run.snapshot.openOffer
+    if (open && !open.evidenceGap) {
+      open.evidenceGap = true
+      this.commit(run, at)
+    }
   }
 
   /**
@@ -1065,7 +1115,7 @@ export class RunRecorder {
    * stability debounce the provider uses keeps a mid-transition flicker from
    * opening a phantom offer.
    */
-  private observeOffers(run: RunFile, items: RawVisibleItems | null, at: number): void {
+  private observeOffers(run: RunFile, items: RawVisibleItems | null, at: number, nGame: RawNGameState): void {
     if (!items || !ADDITIVE_SOURCES.has(items.source)) {
       this.offerKey = ''
       this.offerStreak = 0
@@ -1098,6 +1148,10 @@ export class RunRecorder {
       source: items.source,
       offered,
       costs,
+      ...(items.source === 'cardReward' ? { rewardComplete: true, rewardCardCount: items.rewardCardCount } : {}),
+      actIndex: nGame.currentActIndex,
+      floor: nGame.totalFloor,
+      contextFresh: true,
       deckBefore: [...(this.lastDeck ?? run.snapshot.deck)]
     })
     const open: RunOpenOffer = {
@@ -1134,7 +1188,8 @@ export class RunRecorder {
       type: 'offer_resolved',
       eid: offer.eid,
       picked: picked ?? null,
-      reason
+      reason,
+      ...(offer.evidenceGap || reason === 'ambiguous-gain' || reason === 'run-ended' ? { uncertain: true } : {})
     })
     this.commit(run, at)
     this.publishLedgerMoved()

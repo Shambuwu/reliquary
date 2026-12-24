@@ -2,6 +2,13 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.108 — trustworthy journal identity and offer evidence (test candidate)
+
+- Retain exact unsigned 64-bit player identities from the two run-history JSON paths. A normal JavaScript number rounded adjacent Steam IDs together, which could attribute a teammate's cards or floor stats to the wrong player. Contradictory known local identity and malformed/duplicate roster IDs no longer fall back to a guess. Carry the separate schema 11 custom-game flag, preserving unknown rather than assuming standard.
+- Read failures and incomplete reward/deck observations no longer create stable journal offers or expire them as definite skips. Require fresh complete reward holders and owned deck, capture actual act/floor, mark interrupted inference unknown, process the first new-room deck gain before closing the earlier reward, and avoid arbitrary selection when multiple offered cards are gained.
+- Journal review and the route ledger distinguish uncertain/unresolved/ambiguous outcomes from inferred no-gain. Do not spend draft-advice requests or produce skipped-card findings for an unobserved decision. Existing confirmed deck gains remain recorded.
+- Source-pinned RunHistory v11→v12 migration assessment found a ModelId rename, not a new layout, but the history ingestion gate remains at 11 until an actual v0.115 history file is inspected. Active-run schema 22 is separate. [Evidence, limitations and tests](docs/journal-history-evidence.md). No game-save writes, no new uploads, no score-model or SpireNet host change.
+
 ## 0.10.107 — Codex freshness and active compendium (test candidate)
 
 - A changed modern Spire Codex aggregate could match the old version-0 cache, and the ready provider stopped checking status. Refresh at bounded intervals based on the observed source cursor/count, with an age ceiling and strict incomplete/rebuilding/change checks. An actual local snapshot replacement invalidates dependent card, Skip, watchlist and Smith evidence; old callbacks cannot repopulate it.

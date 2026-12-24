@@ -231,6 +231,8 @@ npm run build
 ```
 
 Windows CI also runs the SpireNet host/patch and installer checks and publishes a CI artifact.
+The local journal distinguishes observed choices from uncertain offer inference; see
+[journal history evidence](docs/journal-history-evidence.md) for the read-only save gate and cohort limitations.
 The full game-backed beta smoke test requires the configured archive secrets; otherwise it is
 explicitly skipped. Automated fixtures are not a live game test. CI artifacts from pull requests
 are test builds, not published releases; the release download above always points to the latest
