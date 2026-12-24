@@ -18,7 +18,7 @@
 import { ScryConnection } from './connection'
 import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
-import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext } from './seatProbe'
+import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext, type MultiplayerReadStage } from './seatProbe'
 import { GuestCheckpointGate, readGuestNativeCheckpoint } from './nativeCheckpoint'
 import { MapProbeGate, mapProbeAvailability, readMapProbe, readMapProbeBuild, supportsMapProbe, type MapProbeBuild } from './mapProbe'
 import {
@@ -227,9 +227,10 @@ function poll(): void {
     })
   }
   const replay = snapshot.combatReplay
+  let multiplayerReadStage: MultiplayerReadStage | null = null
   const multiplayerContext = replay.status === 'recording' &&
     snapshot.nGame?.playerCount!=null && snapshot.nGame.playerCount>=2 && snapshot.nGame.playerCount<=4 && snapshot.enemies?.isCombatInProgress === true
-    ? readMultiplayerCheckpointContext(context, replay) : null
+    ? readMultiplayerCheckpointContext(context, replay, stage => { multiplayerReadStage=stage }) : null
   const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
   const replayFenceStable =
     replayFenceBefore?.token === replayFenceAfter?.token &&
@@ -262,12 +263,13 @@ function poll(): void {
     ? multiplayerContext : null
   // A full MCR checkpoint graph may take longer than a normal poll. Only
   // guests need this path; retry no more often than every three seconds.
+  if (multiplayerContext && !matchedContext) multiplayerReadStage='changed'
   if (replay.status === 'inactive' || replay.replayReset) guestCheckpointGate.reset()
   const guestToken = matchedContext?.saveOwner === 'guest' ? matchedContext.replayToken : null
   const guestCheckpoint = matchedContext && guestCheckpointGate.shouldRead(guestToken, Date.now())
     ? readGuestNativeCheckpoint(context, replay, matchedContext) : null
   if (guestCheckpoint) guestCheckpointGate.accept(guestCheckpoint.replayToken)
-  send({ type: 'snapshot', ...snapshot, readFailures, multiplayerContext: matchedContext, guestCheckpoint })
+  send({ type: 'snapshot', ...snapshot, readFailures, multiplayerContext: matchedContext, guestCheckpoint, multiplayerReadStage })
   // Debug-only, read-only capture. Never a core read failure or a source for
   // actionable advice; no probe at all on the normal retail poll path.
   if (seatProbe.shouldSample(process.env['SPECTRA_SEAT_PROBE'] === '1',

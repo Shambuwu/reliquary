@@ -182,6 +182,68 @@ export function runSeatProbeTests() {
   assert.equal(findLocalPlayer(backingOnly.context, backingOnly.run)?.getCharacterId(), 'SILENT')
   backingOnly.live[1].fields.NetId = Number(backingOnly.guest)
   assert.equal(findLocalPlayer(backingOnly.context, backingOnly.run), null, 'Never replace an observed malformed ID with a backing value')
+  // The actual game initializes NTopBar._player with LocalContext.GetMe.
+  // The native bridge may return SteamID64 as imprecise Number; this must
+  // not hide the pictured player's deck or substitute a teammate's deck.
+  const withTopBar = (x: ReturnType<typeof fixture>, player: Native) => {
+    const global = x.run.obj.fields.GlobalUi as Native
+    global.fields.TopBar = new Native({_player: player}, 'MegaCrit.Sts2.Core.Nodes.CommonUi.NTopBar')
+    return global.fields.TopBar as Native
+  }
+  const roundedRoster = fixture()
+  roundedRoster.local.fields.NetId = Number(roundedRoster.guest)
+  roundedRoster.live[0].fields.NetId = Number(roundedRoster.host)
+  roundedRoster.live[1].fields.NetId = Number(roundedRoster.guest)
+  assert.equal(findLocalPlayer(roundedRoster.context,roundedRoster.run),null)
+  withTopBar(roundedRoster,roundedRoster.live[1])
+  assert.equal(findLocalPlayer(roundedRoster.context,roundedRoster.run)?.getCharacterId(),'SILENT')
+  assert.deepEqual(readPlayers(roundedRoster.context,roundedRoster.run)?.otherCharacterIds,['DEFECT'])
+  assert.equal(readNGameState(roundedRoster.context)?.characterId,'SILENT')
+  const stages: string[]=[]
+  assert.equal(readMultiplayerCheckpointContext(roundedRoster.context,roundedRoster.raw,stage=>stages.push(stage)),null,
+    'an exact local UI object is not proof of the entire numeric replay roster')
+  assert.deepEqual(stages,['local-identity'])
+  const roundedPeer = fixture()
+  roundedPeer.live[0].fields.NetId=Number(roundedPeer.host)
+  withTopBar(roundedPeer,roundedPeer.live[1])
+  stages.length=0
+  assert.equal(readMultiplayerCheckpointContext(roundedPeer.context,roundedPeer.raw,stage=>stages.push(stage)),null)
+  assert.deepEqual(stages,['roster-identity'])
+  const missingLocal = fixture()
+  missingLocal.local.fields.NetId=undefined
+  missingLocal.local.fields['<NetId>k__BackingField']=new Native({hasValue:true,value:missingLocal.guest})
+  assert.equal(findLocalPlayer(missingLocal.context,missingLocal.run)?.getCharacterId(),'SILENT')
+  delete missingLocal.local.fields['<NetId>k__BackingField']
+  withTopBar(missingLocal,missingLocal.live[1])
+  assert.equal(readMultiplayerCheckpointContext(missingLocal.context,missingLocal.raw)?.localId,String(missingLocal.guest))
+  const conflicting = fixture()
+  withTopBar(conflicting,conflicting.live[0])
+  assert.equal(findLocalPlayer(conflicting.context,conflicting.run),null)
+  assert.equal(readMultiplayerCheckpointContext(conflicting.context,conflicting.raw),null)
+  const duplicateAddress = fixture()
+  duplicateAddress.local.fields.NetId=undefined
+  withTopBar(duplicateAddress,duplicateAddress.live[1])
+  duplicateAddress.liveRoster.fields._items=list([duplicateAddress.live[1],duplicateAddress.live[1]]).fields._items
+  assert.equal(findLocalPlayer(duplicateAddress.context,duplicateAddress.run),null)
+  const foreign = fixture()
+  withTopBar(foreign,new Native({NetId:foreign.guest}))
+  assert.equal(findLocalPlayer(foreign.context,foreign.run),null)
+  const tornUi = fixture()
+  tornUi.local.fields.NetId=undefined
+  const topBar=withTopBar(tornUi,tornUi.live[1])
+  let topBarReads=0
+  Object.defineProperty(topBar.fields,'_player',{get:()=>++topBarReads===1?tornUi.live[1]:tornUi.live[0]})
+  assert.equal(findLocalPlayer(tornUi.context,tornUi.run),null)
+  for(const count of [3,4]){
+    const team=fixture()
+    team.local.fields.NetId=Number(team.guest)
+    for(let i=2;i<count;i++)team.live.push(new Native({NetId:Number(team.guest),Character:new Native({Id:new Native({Entry:'SILENT'})})}))
+    team.live.forEach(player=>player.fields.NetId=Number(team.guest))
+    Object.assign(team.liveRoster.fields,list(team.live).fields)
+    withTopBar(team,team.live[count-1])
+    assert.equal(findLocalPlayer(team.context,team.run)?.baseAddress,team.live[count-1].getBaseAddress())
+  }
+
   const oversized = fixture()
   oversized.liveRoster.fields._size = 1000000
   assert.equal(findLocalPlayer(oversized.context, oversized.run), null)

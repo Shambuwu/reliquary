@@ -22,7 +22,7 @@ import {
 } from './cardData'
 import { GamePack } from './gamePack'
 import { routeSeatProbe } from './seatProbeLog'
-import type { MultiplayerCheckpointContext } from './seatProbe'
+import type { MultiplayerCheckpointContext, MultiplayerReadStage } from './seatProbe'
 import type { GuestNativeCheckpoint } from './nativeCheckpoint'
 import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
 import { CombatReplayAccumulator } from './combatReplayAccumulator'
@@ -110,6 +110,7 @@ export interface RawCombatReplayTap {
   save: LiveRunSaveResult | null
   /** Private headless input, intentionally excluded from the journal RawSnapshot. */
   multiplayerContext?: MultiplayerCheckpointContext | null
+  multiplayerReadStage?: MultiplayerReadStage | null
 }
 
 /**
@@ -403,7 +404,8 @@ export class Sts2ScryProvider {
           ? null
           : { replay: replayState, save: this.currentRunSave,
             multiplayerContext: msg.multiplayerContext?.eventCount === replayState.eventCount &&
-              msg.multiplayerContext.replayToken === replayState.replayToken ? msg.multiplayerContext : null }
+              msg.multiplayerContext.replayToken === replayState.replayToken ? msg.multiplayerContext : null,
+            multiplayerReadStage: msg.multiplayerReadStage ?? null }
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a

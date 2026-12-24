@@ -346,3 +346,7 @@ Reliquary is only possible thanks to the data behind it:
 [MIT](LICENSE) © KZS for this fork's modifications. The upstream copyright notice is retained
 in [LICENSE](LICENSE). The vendored native module and third-party assets or APIs remain the
 property of their respective owners.
+
+### Co-op live-read update (0.10.120)
+
+Local deck identity now uses the game-owned top-bar player reference when exact numeric IDs cannot be read. Exact multiplayer replay proof is still required for Combat Advisor comparisons; unsupported or incomplete states remain paused. No new SpireNet repair is needed if the 0.10.119 host is already repaired.

@@ -1442,7 +1442,13 @@ export class CombatManager extends ScryObject {
 
 export class LocalContext {
   static NetId(context: GodotContext): NetId {
-    return readLocalNetId(() => context.getClass('MegaCrit.Sts2.Core.Context.LocalContext').get('NetId'))
+    return readLocalNetId(() => {
+      const cls = context.getClass('MegaCrit.Sts2.Core.Context.LocalContext')
+      let value: unknown
+      try { value=cls.get('NetId') } catch { /* exact static auto-property backing field */ }
+      if (value === undefined) return cls.get('<NetId>k__BackingField')
+      return value
+    })
   }
 }
 
@@ -1823,6 +1829,36 @@ export interface RunPlayers {
   otherCharacterIds: string[]
 }
 
+/** The game's NTopBar.Initialize assigns _player = LocalContext.GetMe(runState).
+ * This is an independently game-selected object, not a guessed seat or
+ * character. It also exists between combats and after loading a saved run. */
+function localTopBarPlayer(run: NRun): ScryObject | null {
+  try {
+    const global = run.GlobalUi
+    if (!global) return null
+    let topBar: unknown
+    try { topBar = global.unsafe('TopBar') } catch { /* exact auto-property fallback */ }
+    if (topBar === undefined || topBar === null) topBar = global.unsafe('<TopBar>k__BackingField')
+    if (!topBar || typeof topBar !== 'object') return null
+    const top = new ScryObject(topBar)
+    if (top.className !== 'MegaCrit.Sts2.Core.Nodes.CommonUi.NTopBar') return null
+    const player = top.object('_player', true)
+    return player ? new ScryObject(player) : null
+  } catch { return null }
+}
+
+function rosterAddress(object: ScryObject | null): string | null {
+  if (!object) return null
+  try {
+    const value = object.baseAddress
+    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return null
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') return null
+    if (typeof value === 'bigint' && value <= 0n) return null
+    const address = String(value)
+    return address && address !== '0' && !/^0x0+$/i.test(address) ? address : null
+  } catch { return null }
+}
+
 function resolvePlayerRoster(context: GodotContext, run: NRun) {
   const state = run._state
   if (!state) return null
@@ -1830,11 +1866,16 @@ function resolvePlayerRoster(context: GodotContext, run: NRun) {
   const count = list.length
   const result = { count, local: null as Player | null, players: [] as Player[] }
   const localId = LocalContext.NetId(context)
-  if (localId === undefined || !Number.isSafeInteger(count) || count < 1 || count > 16) return result
+  if (!Number.isSafeInteger(count) || count < 1 || count > 16) return result
 
   const version = list.version
   const ids = new Set<string>()
   let match: Player | null = null
+  let allIdsExact = true
+  const topBarAddress = count >= 2 && count <= 4 ? rosterAddress(localTopBarPlayer(run)) : null
+  const rosterAddresses: (string | null)[] = []
+  const rosterIds: NetId[] = []
+  let uiMatch: Player | null = null
   for (const player of list) {
     if (!player) return result
     result.players.push(player)
@@ -1843,12 +1884,47 @@ function resolvePlayerRoster(context: GodotContext, run: NRun) {
       continue
     }
     const id = player.NetId
-    if (typeof id !== 'string' || ids.has(id)) return result
-    ids.add(id)
-    if (id === localId) match = player
+    rosterIds.push(id)
+    if (typeof id !== 'string') allIdsExact = false
+    else {
+      if (ids.has(id)) return result
+      ids.add(id)
+      if (id === localId) match = player
+    }
+    if (topBarAddress !== null) {
+      const currentAddress = rosterAddress(player)
+      if (currentAddress === null || rosterAddresses.includes(currentAddress)) return result
+      rosterAddresses.push(currentAddress)
+      if (currentAddress === topBarAddress) uiMatch = player
+    }
   }
-  if (localId === LocalContext.NetId(context) && Number.isInteger(version) &&
-      version === list.version && count === list.field('_size')) result.local = match
+  if (localId !== LocalContext.NetId(context) || !Number.isInteger(version) ||
+      version !== list.version || count !== list.field('_size')) return result
+
+  if (topBarAddress !== null) {
+    // When the native bridge cannot represent UInt64 exactly, the actual
+    // top-bar Player reference still proves which deck belongs to this user.
+    // Re-check all object identities; a readable conflicting exact ID or
+    // missing/duplicated/torn roster must never be overridden.
+    if (!uiMatch || (match !== null && uiMatch !== match) ||
+        (typeof localId === 'string' && (allIdsExact && !match ||
+          typeof uiMatch.NetId === 'string' && uiMatch.NetId !== localId))) return result
+    const stateAgain = run._state
+    if (!stateAgain || rosterAddress(stateAgain) !== rosterAddress(state) ||
+        rosterAddress(state) === null) return result
+    const listAgain = stateAgain._players
+    if (rosterAddress(listAgain) !== rosterAddress(list) || rosterAddress(list) === null ||
+        listAgain.length !== count || listAgain.version !== version) return result
+    for (let i=0;i<count;i++) {
+      const again=listAgain.at(i)
+      if (!again || rosterAddress(again) !== rosterAddresses[i] ||
+          again.NetId !== rosterIds[i]) return result
+    }
+    if (rosterAddress(localTopBarPlayer(run)) !== topBarAddress ||
+        LocalContext.NetId(context) !== localId || listAgain.version !== version ||
+        listAgain.field('_size') !== count) return result
+    result.local=uiMatch
+  } else if (localId !== undefined && allIdsExact) result.local=match
   return result
 }
 

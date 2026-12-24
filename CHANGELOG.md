@@ -2,6 +2,13 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.120 — co-op local-deck identification (test candidate)
+
+- A live three-player Steam session reported missing deck synergy/top cards and a waiting checkpoint message, even in a new fight. The game's own NTopBar initializes its private player reference from LocalContext.GetMe. Use that exact object, twice matched to the stable current roster, as an independent local-deck identity when native numeric IDs cannot be represented losslessly. Never select by character, list index or rounded ID; reject known conflicting exact identities, foreign/duplicate pointers and torn reads. Existing solo behavior remains unchanged.
+- Replay can also use this local object when its exact UInt64 ID is available but the nullable LocalContext read is missing. All exact recorded roster/identity, checkpoint and original checksum requirements remain enforced for actual co-op combat comparison. A deck-reading fix does not establish a working co-op simulator.
+- Show a safe categorical waiting reason (local/team ID, replay header, network role, team metrics, checksum, state settling), rather than the same generic message for all failures. No raw identifiers, pointers, values or checkpoint data appear in the renderer. No new host change or Repair SpireNet if already repaired for 0.10.119.
+- Source-shaped regressions cover rounded IDs, adjacent Steam IDs, identical-character 2–4-player teams, exact local-ID fallback, mismatches and foreign/torn player references. Windows/live game verification still needed.
+
 ## 0.10.119 — multiplayer host/guest role compatibility (test candidate)
 
 - The pinned game's host and client service classes expose a computed Type getter, not a stored field. Recognize their exact native CLR class identities when that getter is unavailable; an observed contradictory value or unknown service remains unverified. Read the exact NetService auto-property backing field only when needed.

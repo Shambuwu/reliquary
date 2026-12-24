@@ -622,8 +622,20 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
   const key=multiplayerRevision()
   if(!key||!cp||!replay||replay.modelIdHash===null){
     multiplayerStableKey=null;multiplayerStablePolls=0
-    publishHeadlessAdvisor({...base,status:'preparing',detail:cp?.multiplayerContext?.saveOwner==='guest'
-      ?'Waiting for the complete in-memory guest checkpoint.':'Waiting for the exact co-op checkpoint and live team state.',liveStateMatch:null})
+    // Safe stage labels only. No raw player IDs, addresses, save data,
+    // error strings or teammate information are exposed in the overlay.
+    const stage = cp?.multiplayerReadStage
+    const detail = stage === 'local-identity' ? 'Co-op: waiting for an exact local player ID.' :
+      stage === 'roster-identity' ? 'Co-op: one or more exact team player IDs could not be read.' :
+      stage === 'checksums' ? 'Co-op: waiting for the recorded combat checksums.' :
+      stage === 'team-metrics' ? 'Co-op: waiting for complete live HP, energy and block readings.' :
+      stage === 'replay-header' || !replay?.headerComplete ? 'Co-op: waiting for a complete replay header.' :
+      stage === 'network-role' ? 'Co-op: could not establish whether you are host or guest.' :
+      stage === 'changed' ? 'Co-op: waiting for the live team state to settle.' :
+      cp?.multiplayerContext?.saveOwner==='guest' ? 'Waiting for the complete in-memory guest checkpoint.' :
+      !replay ? 'Co-op: waiting for the game to begin recording a combat replay.' :
+      'Waiting for the exact co-op checkpoint and live team state.'
+    publishHeadlessAdvisor({...base,status:'preparing',detail,liveStateMatch:null})
     return
   }
   if (key!==multiplayerStableKey) {
