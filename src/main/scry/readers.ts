@@ -331,17 +331,17 @@ export interface RawPileState {
    * materialised, or null when the deck could not be reached at all this poll
    * (no local player, no `Deck` object, or the read threw).
    *
-   * `deck.length` alone cannot be trusted as the deck size: `List.map` walks
-   * `0..length-1` over a `_version`-keyed `_items` array and the mapper above
-   * drops slots that read back empty, so a read racing a game-side mutation
-   * returns a short list of *real* cards. Carrying the size lets a consumer
+   * `deck.length` alone cannot be trusted as the deck size: a slot that
+   * reads back empty is dropped, so a partial read can return a short list
+   * of *real* cards. Carrying the size lets a consumer
    * tell a 9-card read of a 12-card deck from a genuine 9-card deck.
    */
   deckSize: number | null
   /**
    * True when this deck read is known to be incomplete — either nothing was
    * readable (`deckSize === null`, where the empty array is an absence rather
-   * than an empty deck) or fewer cards materialised than `_size` promised.
+   * than an empty deck), a changed list revision/size, or fewer cards
+   * materialised than `_size` promised.
    *
    * Anything deriving run identity from the deck must discard such a poll
    * outright: a truncated deck hashes to a plausible-looking wrong value, and a
@@ -358,25 +358,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
   if (!scene || (scene as any).className !== NRun.ClassName) return null
   const run = scene as NRun
 
-  const cards = (list: { length: number; at: (index: number) => CardModel | undefined } | undefined | null): RawCard[] => {
-    if (!list) return []
-    const result: RawCard[] = []
-    let length = 0
-    try { length = list.length } catch { return result }
-    for (let index = 0; index < length; index++) {
-      try {
-        const card = toCardData(list.at(index))
-        if (card) result.push(card)
-      } catch {
-        // Keep reading later slots; composition availability will expose the gap.
-      }
-    }
-    return result
-  }
-
   const readPileCards = (
     list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null,
-    observeRegent = false
+    observeRegent = false,
+    observeCombatReplay = true
   ): { cards: RawCard[]; count: number | null; complete: boolean } => {
     if (!list) return { cards: [], count: null, complete: false }
     try {
@@ -389,14 +374,17 @@ export function readPileState(context: GodotContext): RawPileState | null {
       const result: RawCard[] = []
       for (let index = 0; index < count; index++) {
         try {
-          const card = toCardData(items.at(index), observeRegent, true)
+          const card = toCardData(items.at(index), observeRegent, observeCombatReplay)
           if (card) result.push(card)
         } catch {
           // Keep the readable prefix/slots. Composition will be marked incomplete.
         }
       }
       const versionAfter = list.version
-      const stable = versionBefore === versionAfter
+      const stable = versionBefore === versionAfter &&
+        // The owned deck can change in place without changing its size (e.g.
+        // a transformation). Require a real revision and a stable size there.
+        (observeCombatReplay || (Number.isSafeInteger(versionBefore) && list.number('_size') === count))
       if (!stable) return { cards: [], count: null, complete: false }
       return {
         cards: result,
@@ -420,6 +408,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
   let relicsFailure: string | null = null
   let potionsFailure: string | null = null
   let deckSize: number | null = null
+  let deckComplete = false
   try {
     const player = findLocalPlayer(context, run)
     if (!player) {
@@ -526,13 +515,12 @@ export function readPileState(context: GodotContext): RawPileState | null {
       potionsFailure ??= 'Player.PotionSlots list access: ' + readErrorMessage(error)
     }
     const pile = player?.Deck
-    // Take the list's `_size` BEFORE materialising, so a mutation that lands
-    // between the two shows up as a mismatch instead of passing silently.
-    const list = pile?._cards ?? null
-    if (list) {
-      deckSize = list.length
-      deck = cards(list)
-    }
+    // Fence the owned list just like combat piles; count equality alone does
+    // not detect replacement/reordering. Owned cards need no combat counters.
+    const owned = readPileCards(pile?._cards ?? null, false, false)
+    deckSize = owned.count
+    deck = owned.cards
+    deckComplete = owned.complete
     if (process.env['SPECTRA_DEBUG']) {
       console.log(
         `[reader] deck read: player=${player ? 'yes' : 'NO'} pile=${pile ? 'yes' : 'NO'} ` +
@@ -547,7 +535,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       console.log(`[reader] deck read failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  const deckPartial = deckSize === null || deck.length !== deckSize
+  const deckPartial = !deckComplete
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {

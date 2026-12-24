@@ -45,10 +45,10 @@ function card(enchantment: NativeObject | null = null, affliction: NativeObject 
     _energyCost: new NativeObject({ _base: 1, Canonical: 1, CostsX: false, _localModifiers: new NativeList([]) })
   }, 'Defend', 'card-1')
 }
-function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD', relics = new NativeList([])): GodotContext {
+function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD', relics = new NativeList([]), owned = new NativeList([])): GodotContext {
   const pile = (cards = new NativeList([])) => new NativeObject({ _cards: cards })
   const player = new NativeObject({
-    NetId: 1, Character: new NativeObject({Id:id(character)}), Deck: pile(), _relics: relics, _potionSlots: new NativeList([]),
+    NetId: 1, Character: new NativeObject({Id:id(character)}), Deck: pile(owned), _relics: relics, _potionSlots: new NativeList([]),
     PlayerCombatState: new NativeObject(Object.fromEntries(
       ['DrawPile', 'Hand', 'DiscardPile', 'ExhaustPile', 'PlayPile'].map(name => [name, pile(name === pileName ? draw : undefined)])))
   })
@@ -125,6 +125,28 @@ export function runCardModifierTests(): void {
   assert.equal(toCardData(mutable)?.afflictionAmount, 2)
   tainted.fields._amount = 7
   assert.equal(toCardData(mutable)?.afflictionAmount, 7)
+  const readOwned = (owned: NativeList) => readPileState(context(new NativeList([]), 'DrawPile', 'IRONCLAD', new NativeList([]), owned))
+  const completeDeck = readOwned(new NativeList([card(),card()]))
+  assert.equal(completeDeck?.deckSize,2)
+  assert.equal(completeDeck?.deckPartial,false)
+  assert.equal(completeDeck?.deck.length,2,'owned duplicate IDs are real cards')
+  const emptyDeck = readOwned(new NativeList([]))
+  assert.equal(emptyDeck?.deckSize,0)
+  assert.equal(emptyDeck?.deckPartial,false,'true empty deck is authoritative')
+  assert.equal(readOwned(new NativeList([null,card()]))?.deckPartial,true,'short owned deck')
+  const changingOwned = new NativeList([card(),card()])
+  changingOwned.mutate = true
+  assert.equal(readOwned(changingOwned)?.deckPartial,true,'same-size version mutation is not a fresh owned deck')
+  class MissingRevision extends NativeList {
+    override get(key: string) { return key === '_version' ? null : super.get(key) }
+  }
+  assert.equal(readOwned(new MissingRevision([]))?.deckPartial,true,'missing revision cannot authorize even an empty deck')
+  class ChangingSize extends NativeList {
+    reads = 0
+    override get(key: string) { return key === '_size' && ++this.reads >= 3 ? this.values.length+1 : super.get(key) }
+  }
+  assert.equal(readOwned(new ChangingSize([card()]))?.deckPartial,true,'size recheck rejects mutation even if the revision is unchanged')
+  console.log('Owned deck: duplicates, exact zero, short, missing revision and same-size/size-mutated list passed.')
   console.log('Card modifiers: 8 readable shapes, 5 unreadable shapes, torn/null piles and live amount updates passed.')
 }
 

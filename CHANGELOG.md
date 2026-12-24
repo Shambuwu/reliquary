@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.103 — fresh recommendation evidence (test candidate)
+
+- On a held, missing or incomplete character, deck, relic or offer read, retain the tracker data where appropriate but withhold contextual card/Skip guidance. Watchlist and Smith recommendations require current authoritative deck and relic IDs. A complete reward must settle across three fresh consecutive matching polls; matching cached data may be reused after recovery.
+- Fence the owned deck list by revision and live size before trusting it, including same-size mutations; genuine empty lists and duplicate cards remain valid. No change to rating formula or simulated combat host.
+- Add native-reader and provider regressions, and run all four journal self-checks and the installation-inspection self-check in Windows CI (including 608 passing journal assertions locally). This is a fixture-backed test candidate, not native live-game validation. No new SpireNet repair is required if the 0.10.102 host is already repaired.
+
 ## 0.10.102 — Fool, potion replay and card replay-count parity (test candidate)
 
 - Fool: independently compare the exact ordered arrow slot states; clear replay-only label for unavailable access and incomplete-state rejection. Melody and Impaled history/counters are not independently observed.

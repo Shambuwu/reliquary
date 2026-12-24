@@ -47,8 +47,11 @@ rebuilt from scratch on Electron + React.
 - **Draft advice** — a shared 0–100 heuristic rating for card rewards, choose-a-card,
   shops and the run watchlist, alongside community tier, pick rate, run-win impact and
   the evidence available for your deck. An unavailable observation is not a zero.
-  The Skip panel shows the highest available card rating and historical community skip
-  frequency, not an independently calculated Skip recommendation.
+  The centered Skip panel gives qualitative card-rating guidance only when the
+  current character, owned deck, relic IDs and complete reward are freshly readable
+  and settled. It never presents an independently calculated Skip outcome. During a
+  held or partial read, global ratings remain available but contextual guidance is
+  withheld until the current evidence recovers.
 - **Attack forecast** — total incoming damage and hit count from enemy intents, in combat.
 - **The Codex** — a full in-app compendium of every card, relic, and potion, powered by
   Spire Codex community data (1M+ runs). Four views per kind — art grid, reading list,
