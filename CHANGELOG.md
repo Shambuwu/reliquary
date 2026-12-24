@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.100 — Silent player-choice replay (test candidate)
+
+- Harden player-choice envelope/type diagnostics and combat/deck instance indexes, preserving zero and ordered multi-selection. An incomplete or unstable choice pauses replay rather than inventing a selection or skipping an event.
+- Regression fixtures exercise a Survivor-style event-17 retry, optional empty and multi-card choices, malformed payloads and list mutation. The actual live game decoder remains to be verified; see [Silent combat coverage](docs/silent-combat-coverage.md).
+- Retains the 0.10.99 Regent host changes; repair SpireNet if not already repaired since that update.
+
 ## 0.10.99 — Regent star and Forge parity (test candidate)
 
 - Show live Regent stars and actual engine-observed before/after star balances for verified policy previews; no estimated star cost or imagined result.

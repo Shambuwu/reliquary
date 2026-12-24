@@ -344,6 +344,133 @@ export function runCombatReplayTests(): void {
     assert.match(bad.diag ?? '', new RegExp(field))
   }
 
+  // Silent report: Survivor -> manual Defend discard -> resume -> next play.
+  // The actual v0.115 event uses nullable NetPlayerChoiceResult (CombatCard,
+  // not positional Index). An unreadable type at absolute event 17 must retry
+  // the exact event without advancing the prefix, as in the live report.
+  const combatChoice = (result: unknown, choiceId: unknown = 0) => new FakeObject({}, {
+    eventType: 4, playerId: 123, choiceId, playerChoiceResult: result
+  }, 'CombatReplayEvent')
+  const combatResult = (cards: FakeList, type: unknown = 2) => new FakeObject({}, {
+    type, combatCards: cards
+  }, 'NetPlayerChoiceResult')
+  const backingCard = (index: unknown) => new FakeObject({}, {
+    '<CombatCardIndex>k__BackingField': index
+  }, 'NetCombatCard')
+  const survivorEvents = new FakeList([
+    ...Array.from({ length: 16 }, (_, i) => hookEvent(i, 1)),
+    gameActionEvent(netAction('NetPlayCardAction', {
+      modelId: modelId('SURVIVOR'), card: netCard(12), targetId: null
+    }))
+  ])
+  const survivorContext = contextWithReplay(makeReplay('silent-survivor-17', survivorEvents))
+  const survivorAccumulator = new CombatReplayAccumulator()
+  const survivorPrefix = readCombatReplay(survivorContext)
+  assert.equal(survivorAccumulator.apply(survivorPrefix).state.complete, true)
+  survivorEvents.append(combatChoice(nullable(combatResult(new FakeList([backingCard(0)]), null))))
+  survivorEvents.append(resumeEvent(0))
+  survivorEvents.append(gameActionEvent(netAction('NetPlayCardAction', {
+    modelId: modelId('STRIKE_SILENT'), card: backingCard(BigInt(21)), targetId: 7
+  })))
+  const badSurvivor = readCombatReplay(survivorContext)
+  assert.equal(badSurvivor.deltaComplete, false)
+  assert.match(badSurvivor.diag ?? '', /event 17 .*type=4.*choiceId=0, choiceType=null.*playerChoiceResult.type/)
+  assert.equal(survivorAccumulator.apply(badSurvivor).state.events.length, 17)
+  // Survivor requires exactly one choice. Zero is a valid instance ID.
+  survivorEvents.replace(17, combatChoice(nullable(combatResult(new FakeList([
+    backingCard(BigInt(0))
+  ]), boxEnum(2)))))
+  const survivorRetry = readCombatReplay(survivorContext)
+  assert.equal(survivorRetry.deltaComplete, true, survivorRetry.diag ?? undefined)
+  assert.equal(survivorRetry.eventsFrom, 17)
+  assert.deepEqual(survivorRetry.events.map(event => event.index), [17, 18, 19])
+  assert.deepEqual(survivorRetry.events[0].choiceCombatCardIndexes, [0])
+  assert.equal(survivorRetry.events[0].choiceIndexes, null)
+  assert.equal(survivorRetry.events[2].cardIndex, 21)
+  assert.equal(survivorAccumulator.apply(survivorRetry).state.complete, true)
+  assert.equal(readCombatReplay(survivorContext).events.length, 0)
+
+  // Optional Gambling Chip/Gambler's Brew can select nothing. An actual
+  // empty CombatCard list is valid, not the same as an absent list. A forced
+  // no-event choice is not synthesized here; the reader only reads journal.
+  survivorEvents.append(combatChoice(combatResult(new FakeList([])), 1))
+  const skipChoice = readCombatReplay(survivorContext)
+  assert.equal(skipChoice.deltaComplete, true)
+  assert.deepEqual(skipChoice.events[0].choiceCombatCardIndexes, [])
+  assert.equal(survivorAccumulator.apply(skipChoice).state.complete, true)
+
+  // Prepared+ / Gambling Chip may choose multiple instances. Two Defends may
+  // share a model ID; preserve distinct combat IDs and their selection order.
+  survivorEvents.append(combatChoice(combatResult(new FakeList([netCard(16), backingCard(BigInt(0))])), 2))
+  const multi = readCombatReplay(survivorContext)
+  assert.equal(multi.deltaComplete, true)
+  assert.deepEqual(multi.events[0].choiceCombatCardIndexes, [16, 0])
+  assert.equal(survivorAccumulator.apply(multi).state.complete, true)
+
+  // An unstable nested list rejects the whole delta even when the outer
+  // replay's list did not mutate. A stable retry cannot lose the chosen ID.
+  const nested = new FakeList([netCard(11)])
+  const getNested = nested.get.bind(nested)
+  let mutateNested = true
+  nested.get = key => {
+    const value = getNested(key)
+    if (key === '_items' && mutateNested) {
+      mutateNested = false
+      nested.bumpRevision()
+    }
+    return value
+  }
+  survivorEvents.append(combatChoice(combatResult(nested), 3))
+  const badNested = readCombatReplay(survivorContext)
+  assert.equal(badNested.deltaComplete, false)
+  assert.equal(badNested.events.length, 0)
+  assert.match(badNested.diag ?? '', /combatCards/)
+  assert.equal(survivorAccumulator.apply(badNested).state.complete, false)
+  const stableNested = readCombatReplay(survivorContext)
+  assert.equal(stableNested.deltaComplete, true)
+  assert.equal(stableNested.eventsFrom, 22)
+  assert.deepEqual(stableNested.events[0].choiceCombatCardIndexes, [11])
+  assert.equal(survivorAccumulator.apply(stableNested).state.complete, true)
+
+  // UInt16 limits are enforced for the actual serialized NetCombatCard and
+  // NetDeckCard. Reject malformed/unreadable wrappers, missing entries,
+  // oversized/truncated lists, and unsupported result arms without guessing.
+  const choiceMalformed: Array<[unknown, string]> = [
+    [null, 'playerChoiceResult'],
+    [nullable(combatResult(new FakeList([netCard(0)])), false), 'hasValue=false'],
+    [new FakeObject({ hasValue: 1, type: 2, combatCards: new FakeList([]) }), 'hasValue'],
+    [nullable(null), 'playerChoiceResult.value'],
+    [nullable(combatResult(new FakeList([]), new FakeObject({ value: 2 }))), 'playerChoiceResult.type'],
+    [new FakeObject({ type: 2, combatCards: null }), 'combatCards'],
+    [combatResult(new FakeList([null])), 'combatCards'],
+    [combatResult(new FakeList([netCard(-1)])), 'combatCards'],
+    [combatResult(new FakeList([netCard(65536)])), 'combatCards'],
+    [combatResult(new FakeList([new FakeObject({ CombatCardIndex: -1 }, { '<CombatCardIndex>k__BackingField': 0 })])), 'combatCards'],
+    [combatResult(new FakeList([backingCard('0')])), 'combatCards'],
+    [combatResult(new FakeList([backingCard(nullable(0, false))])), 'combatCards'],
+    [new FakeObject({ type: 2, combatCards: new FakeObject({ _size: 2, _version: 0, _items: new FakeArray([netCard(0)]) }) }), 'combatCards'],
+    [new FakeObject({ type: 2, combatCards: new FakeObject({ _size: -1, _version: 0, _items: new FakeArray([]) }) }), 'combatCards'],
+    [new FakeObject({ type: 2, combatCards: new FakeObject({ _size: 4097, _version: 0, _items: new FakeArray([]) }) }), 'combatCards'],
+    [new FakeObject({ type: 4, mutableCards: new FakeList([]) }), 'unsupported choice type']
+  ]
+  for (const [result, field] of choiceMalformed) {
+    const bad = readCombatReplay(contextWithReplay(makeReplay('bad-choice-'+badIndex++, new FakeList([
+      combatChoice(result)
+    ]))))
+    assert.equal(bad.deltaComplete, false)
+    assert.equal(bad.events.length, 0)
+    assert.ok(bad.diag?.includes(field), bad.diag ?? undefined)
+  }
+  const boundaryChoice = readCombatReplay(contextWithReplay(makeReplay('choice-boundary', new FakeList([
+    combatChoice(combatResult(new FakeList([netCard(65535)]))),
+    combatChoice(new FakeObject({ type: 3, deckCards: new FakeList([
+      new FakeObject({}, { '<DeckIndex>k__BackingField': BigInt(0) }, 'NetDeckCard')
+    ]) }), 1)
+  ]))))
+  assert.equal(boundaryChoice.deltaComplete, true, boundaryChoice.diag ?? undefined)
+  assert.deepEqual(boundaryChoice.events[0].choiceCombatCardIndexes, [65535])
+  assert.deepEqual(boundaryChoice.events[1].choiceDeckCardIndexes, [0])
+
   // Unknown event kinds block the cursor. Replacing the unreadable entry later
   // must return it at the same index, rather than silently skipping it.
   const retryEvents = new FakeList([new FakeObject({}, { eventType: 99 }, 'CombatReplayEvent')]);

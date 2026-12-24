@@ -1332,19 +1332,24 @@ export class CombatReplayEventModel extends ScryObject {
     return replayUInt32(this.field('choiceId', true))
   }
 
-  get ChoiceResult(): ReplayChoice | null {
-    const raw = this.field('playerChoiceResult', true)
-    if (!raw) return null
+  readChoiceResult(): { choice: ReplayChoice | null; diagnostic: string | null } {
+    const raw = replayMember(this, 'playerChoiceResult')
+    const failure = (diagnostic: string) => ({ choice: null, diagnostic })
+    if (!raw || typeof raw !== 'object') return failure('playerChoiceResult')
     const direct = new ReplayChoice(raw)
     // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
     // An explicit hasValue=false must win over any stale backing value.
     const hasValue = replayMember(direct, 'hasValue')
-    if (hasValue === false) return null
+    if (hasValue === false) return failure('playerChoiceResult.hasValue=false')
+    if (hasValue !== true && hasValue !== null) return failure('playerChoiceResult.hasValue')
+    let choice = direct
     if (hasValue === true) {
       const inner = replayMember(direct, 'value')
-      return inner && typeof inner === 'object' ? new ReplayChoice(inner) : null
+      if (!inner || typeof inner !== 'object') return failure('playerChoiceResult.value')
+      choice = new ReplayChoice(inner)
     }
-    return direct.ChoiceType !== null ? direct : null
+    if (choice.ChoiceType === null) return failure('playerChoiceResult.type')
+    return { choice, diagnostic: null }
   }
 }
 
@@ -1383,85 +1388,75 @@ function replayUInt32(value: unknown): number | null {
   return n !== null && n >= 0 && n <= 0xffffffff ? n : null
 }
 
+/** NetCombatCard and NetDeckCard use uint auto-properties and serialize 16 bits.
+ * Their exact CLR backing members are useful if the native getter cannot
+ * resolve the auto-property. Neither a missing index nor an invalid value is
+ * interchangeable with zero. Used by both play actions and choice payloads.
+ */
+export function readReplayNetCardIndex(
+  card: ScryObject, name: 'CombatCardIndex' | 'DeckIndex'
+): number | null {
+  const raw = replayMember(card, name)
+  const value = raw === null ? replayMember(card, `<${name}>k__BackingField`) : raw
+  const index = replayUInt32(value)
+  return index !== null && index <= 0xffff ? index : null
+}
+
+// A torn/malformed active union arm must prevent this replay event from
+// advancing. Capture size and version before and after the same array walk;
+// do not silently coerce invalid or truncated lists into an empty selection.
+const MAX_REPLAY_CHOICE_ITEMS = 4096
+function readReplayChoiceList<T>(
+  owner: ScryObject, name: string, decode: (raw: unknown) => T | null
+): T[] | null {
+  try {
+    const raw = owner.object(name, true)
+    if (!raw) return null
+    const list = new ScryObject(raw)
+    const version = list.number('_version')
+    const size = list.number('_size')
+    if (version === null || !Number.isSafeInteger(version) ||
+        size === null || !Number.isSafeInteger(size) || size < 0 || size > MAX_REPLAY_CHOICE_ITEMS) return null
+    const items = list.array<unknown>('_items')
+    if (!items || !Number.isSafeInteger(items.length) || items.length < size) return null
+    const result: T[] = []
+    for (let i = 0; i < size; i++) {
+      const value = decode(items.at(i))
+      if (value === null) return null
+      result.push(value)
+    }
+    return version === list.number('_version') && size === list.number('_size') ? result : null
+  } catch {
+    return null
+  }
+}
+
 class ReplayChoice extends ScryObject {
   private type?: number | null
   get ChoiceType(): number | null {
     if (this.type !== undefined) return this.type
-    try {
-      return this.type = replayInteger(this.field('type', true))
-    } catch {
-      return this.type = null
-    }
+    return this.type = replayInteger(replayMember(this, 'type'))
   }
   get ChoiceIndexes(): number[] | null {
-    try {
-      const listValue = this.field('indexes', true)
-      if (!listValue) return null
-      const list = new List<number>(listValue)
-      const indexes: number[] = []
-      for (const raw of list) {
-        const index = replayInteger(raw)
-        if (index === null || index < -1 || index > 0x7fffffff) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'indexes', raw => {
+      const index = replayInteger(raw)
+      return index !== null && index >= -1 && index <= 0x7fffffff ? index : null
+    })
   }
   get ChoiceCombatCardIndexes(): number[] | null {
-    try {
-      const listValue = this.field('combatCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const indexes: number[] = []
-      for (const card of list) {
-        if (!card) return null
-        const index = card.number('CombatCardIndex', true)
-        if (typeof index !== 'number' || !Number.isInteger(index)) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'combatCards', raw => raw && typeof raw === 'object'
+      ? readReplayNetCardIndex(new ScryObject(raw), 'CombatCardIndex') : null)
   }
-
   get ChoiceDeckCardIndexes(): number[] | null {
-    try {
-      const listValue = this.field('deckCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const indexes: number[] = []
-      for (const card of list) {
-        if (!card) return null
-        const index = card.number('DeckIndex', true)
-        if (typeof index !== 'number' || !Number.isInteger(index)) return null
-        indexes.push(index)
-      }
-      return indexes
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'deckCards', raw => raw && typeof raw === 'object'
+      ? readReplayNetCardIndex(new ScryObject(raw), 'DeckIndex') : null)
   }
-
   get ChoiceCanonicalCardIds(): string[] | null {
-    try {
-      const listValue = this.field('canonicalCards', true)
-      if (!listValue) return null
-      const list = new List<ScryObject>(listValue, ScryObject)
-      const ids: string[] = []
-      for (const card of list) {
-        if (!card) return null
-        const id = card.object('Id', true)
-        const entry = id ? new ScryObject(id).string('Entry', true) : null
-        if (!entry) return null
-        ids.push(entry)
-      }
-      return ids
-    } catch {
-      return null
-    }
+    return readReplayChoiceList(this, 'canonicalCards', raw => {
+      if (!raw || typeof raw !== 'object') return null
+      const id = new ScryObject(raw).object('Id', true)
+      return id ? new ScryObject(id).string('Entry', true) || null : null
+    })
   }
 }
 
