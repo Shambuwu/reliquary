@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
 import type { Sts2HeadlessAdvisorState } from '@shared/types'
-import { mergeHeadlessAdvisorState } from '../AdvisorPublication'
+import { mergeHeadlessAdvisorState, rejectedDiagnosticKind } from '../AdvisorPublication'
 
 export function runAdvisorPublicationTests(): void {
+  const missing = 'Repair SpireNet to verify the observed Fool arrow slots (host decision snapshot omitted the observation).'
+  const differing = 'Fool arrow slots differs from the host decision snapshot. Policy output was not requested.'
+  assert.equal(rejectedDiagnosticKind('decision', true, missing), 'host-repair')
+  assert.equal(rejectedDiagnosticKind('decision', true, differing), 'state-mismatch')
+  assert.equal(rejectedDiagnosticKind('state_mismatch', false, null), 'state-mismatch')
+  assert.equal(rejectedDiagnosticKind('state_mismatch', false, missing), 'state-mismatch')
+  assert.equal(rejectedDiagnosticKind('error', false, missing), undefined)
+  assert.equal(rejectedDiagnosticKind('error', true, 'Repair SpireNet for other reasons'), undefined)
+  assert.equal(rejectedDiagnosticKind('turn_transition', undefined, null), undefined)
   const initial: Sts2HeadlessAdvisorState = {
     status: 'idle', detail: 'Waiting for a complete live combat replay checkpoint.',
     replayEvents: 0, comparedFields: 0, liveStateMatch: null,
@@ -54,4 +63,14 @@ export function runAdvisorPublicationTests(): void {
   assert.equal(cleared.confidence, null)
   assert.equal(cleared.updatedAt, 252)
   assert.equal(mergeHeadlessAdvisorState(cleared, { status: 'preparing', detail: 'Updating turn…' }, 253), cleared)
+  const retry = mergeHeadlessAdvisorState(cleared, {
+    status: 'rejected', diagnosticKind: 'replay-retrying', detail: 'Retrying replay event'
+  }, 254)
+  assert.equal(retry.diagnosticKind, 'replay-retrying')
+  assert.equal(mergeHeadlessAdvisorState(retry, { status: 'rejected', diagnosticKind: 'replay-retrying', detail: 'Retrying replay event' }, 255), retry)
+  assert.equal(mergeHeadlessAdvisorState(retry, { status: 'recommended', detail: 'Verified.' }, 255).diagnosticKind, undefined)
+  const failure = mergeHeadlessAdvisorState(retry, {
+    status: 'rejected', detail: 'Incomplete branch observation'
+  }, 255)
+  assert.equal(failure.diagnosticKind, undefined, 'a new rejected update cannot inherit an older diagnostic')
 }

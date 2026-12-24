@@ -21,6 +21,31 @@ runInNewContext(bundle.outputFiles[0].text, {module:mod, exports:mod.exports,
   require: id => id === 'styled-components' ? Object.assign(require(id).default, require(id)) : require(id), console, process,
   window: {innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}})
 const {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview, render, renderAdvisor} = mod.exports
+const replayDiagnostic = (diagnosticKind, detail, overrides={}) => renderAdvisor({
+  characterId:'SILENT',enemiesState:{enemies:[],player:{energy:3,currentHp:45,maxHp:60}},
+  headlessState:{status:'rejected',diagnosticKind,detail,gameVersion:'v0.115.0',replayEvents:18,
+    recommendation:null,alternatives:[],...overrides}
+})
+const choiceDetail = 'Advice paused. Retrying replay event 17 (type=4, choiceId=0, choiceType=null): playerChoiceResult.type'
+const retryDiagnostic = replayDiagnostic('replay-retrying',choiceDetail)
+assert.match(retryDiagnostic, /<summary>Retrying replay read<\/summary>/)
+assert.ok(retryDiagnostic.includes(choiceDetail))
+assert.match(retryDiagnostic, /Game v0\.115\.0 · 18 replay events/)
+assert.match(retryDiagnostic, /role="status"/)
+assert.match(replayDiagnostic('replay-retrying',choiceDetail,{replayEvents:1}), /1 replay event<\//)
+assert.match(replayDiagnostic('replay-retrying',choiceDetail,{gameVersion:'path/not-version',replayEvents:-1}), /Replay event count unavailable/)
+assert.doesNotMatch(replayDiagnostic('replay-retrying',choiceDetail,{gameVersion:'path/not-version',replayEvents:-1}), /path\/not-version/)
+assert.doesNotMatch(retryDiagnostic,/Replay mismatch|Repair SpireNet/)
+assert.match(replayDiagnostic('state-mismatch','hand[0].current_cost: expected 0, host 2'), /Replay mismatch/)
+assert.match(replayDiagnostic('host-repair','Repair SpireNet to verify the observed Fool arrow slots'), /<summary>Repair SpireNet<\/summary>/)
+const hook = 'Advice paused. Retrying replay event 2 (type=2): incomplete HookAction'
+assert.ok(replayDiagnostic('replay-retrying',hook).includes(hook))
+const unknownDiagnostic = replayDiagnostic(undefined,'Incomplete branch observation',{gameVersion:'unknown',replayEvents:0})
+assert.match(unknownDiagnostic, /<summary>Advice paused<\/summary>/)
+assert.match(unknownDiagnostic,/0 replay events/)
+assert.doesNotMatch(unknownDiagnostic,/Game unknown|Replay mismatch|Repair SpireNet/)
+assert.match(replayDiagnostic(undefined,'No compatible checkpoint',{status:'unavailable'}), /<summary>Engine unavailable<\/summary>/)
+assert.doesNotMatch(replayDiagnostic(undefined,'No compatible checkpoint',{status:'unavailable'}), /NOT INSTALLED/)
 const action = (depth, end = false) => ({index:0, fingerprint:'action-'+depth, verb:end?'EndTurn':'PlayCard'})
 const frame = depth => ({ok:true, status:'decision', live_state_match:true, branch_depth:depth,
   trailing_obs:'fixture', policy_history:Array.from({length:depth},()=>({action:0})),
@@ -28,6 +53,76 @@ const frame = depth => ({ok:true, status:'decision', live_state_match:true, bran
     state:{round_number:1,current_side:'Player',player:{energy:3}}}})
 const step = a => ({kind:a.verb==='EndTurn'?'end-turn':'play-card',label:a.verb,verb:a.verb,sourceIndex:0})
 const base = {label:'PlayCard',verb:'PlayCard',cardId:null,targetId:null,score:.6,probability:.6,sequence:[]}
+async function fairyPreview({before=['FAIRY_IN_A_BOTTLE'], after=[null], matched=true, status='decision', verb='PlayCard', hp=6, round=1, side='Player', depth=1}={}) {
+  const root = frame(0)
+  const first = {...action(0),verb}
+  root.decision_snapshot.actions = [first]
+  root.decision_snapshot.state.potions = before
+  let result
+  await planTurn({},root,first,step,async()=>{
+    const next = frame(1)
+    next.status = status
+    next.live_state_match = matched
+    next.decision_snapshot.actions = [action(1,true)]
+    next.decision_snapshot.state.player.current_hp = hp
+    next.decision_snapshot.state.round_number = round
+    next.decision_snapshot.state.current_side = side
+    next.branch_depth = depth
+    next.decision_snapshot.state.potions = after
+    return next
+  },async()=>{throw Error('unexpected inference')},()=>true,
+  (sequence,note,complete)=>{result=withTurnPreview(base,sequence,note,complete)})
+  return render({recommendation:result,alternatives:[]})
+}
+assert.match(await fairyPreview(), /Fairy in a Bottle consumed/)
+assert.match(await fairyPreview({verb:'UsePotion',before:['FIRE_POTION','FAIRY_IN_A_BOTTLE'],after:[null,null]}), /Fairy in a Bottle consumed/)
+assert.match(await fairyPreview({before:['FAIRY_IN_A_BOTTLE','FAIRY_IN_A_BOTTLE'],after:[null,'FAIRY_IN_A_BOTTLE']}), /Fairy in a Bottle consumed/)
+for (const options of [{after:['FAIRY_IN_A_BOTTLE']},{after:[]},{after:['BLOCK_POTION']},
+  {after:null},{matched:false},{status:'wiped'},{status:'won'},{verb:'DiscardPotion'},{verb:'EndTurn'},
+  {before:['FAIRY_IN_A_BOTTLE',null],after:[null,'FAIRY_IN_A_BOTTLE']},
+  {before:['FAIRY_IN_A_BOTTLE',null],after:[null,{}]},
+  {hp:0},{hp:null},{hp:'6'},{round:2},{side:'Enemy'},{depth:0}]) {
+  assert.doesNotMatch(await fairyPreview(options), /Fairy in a Bottle consumed/)
+}
+const brewChoice = (verb,index,id) => ({verb,index,card_id:id,decision_kind:'CardSelect',
+  selection_kind:'HandDiscard',fingerprint:verb+'-'+index})
+const brewPickTwo = [brewChoice('SelectCard',2,'DEFEND'),brewChoice('SelectCard',0,'STRIKE'),brewChoice('ConfirmSelection',3,null)]
+async function brewPreview(choices) {
+  const calls=[]
+  let preview
+  const decision = depth => {
+    const out=frame(depth)
+    const chosen=choices[depth] ?? action(depth,true)
+    out.decision_snapshot.actions=[chosen]
+    out.policy_history=choices.slice(0,depth).map(a=>({action:a.index}))
+    return out
+  }
+  await planTurn({},decision(0),choices[0],a=>({
+    verb:a.verb,kind:a.verb==='SelectCard'?'discard-card':a.verb==='Skip'?'skip-selection':'other',
+    label:a.card_id ?? a.verb.toLowerCase(),cardId:a.card_id
+  }),async request=>{
+    calls.push(Array.from(request.branch_action_fingerprints))
+    return decision(request.branch_actions.length)
+  },async result=>({n_actions:1,actions:[{row:result.decision_snapshot.actions[0].index,prob:1}]}),
+  ()=>true,(sequence,note,complete)=>{preview=withTurnPreview(base,sequence,note,complete)})
+  assert.deepEqual(calls,choices.map((_,i)=>choices.slice(0,i+1).map(a=>a.fingerprint)))
+  assert.deepEqual(Array.from(preview.sequence.slice(0,choices.length),a=>a.verb),choices.map(a=>a.verb))
+  return render({recommendation:preview,alternatives:[]})
+}
+assert.match(await brewPreview(brewPickTwo), /Confirm selection/)
+assert.match(await brewPreview([brewChoice('Skip',4,null)]), /Choose no cards/)
+// Opening-only recommendations use the same production step constructor.
+const fakeSelectionStep = a => ({...step(a),kind:a.verb==='Skip'?'skip-selection':'other',label:'Original label'})
+for (const [verb,kind,label] of [['ConfirmSelection','confirm-selection','Confirm selection'],['Skip','skip-selection','Choose no cards']]) {
+  const actual = policyStepAtSnapshot(brewChoice(verb,3,null),frame(0).decision_snapshot,fakeSelectionStep)
+  assert.equal(actual.kind,kind)
+  assert.equal(actual.label,label)
+  assert.equal(actual.verb,verb)
+  const unrelated = policyStepAtSnapshot({...brewChoice(verb,3,null),decision_kind:'Other'},frame(0).decision_snapshot,fakeSelectionStep)
+  assert.equal(unrelated.label,'Original label','Unrelated decision kinds retain original action labels')
+}
+const cancel = policyStepAtSnapshot(brewChoice('Cancel',3,null),frame(0).decision_snapshot,a=>({...step(a),kind:'cancel-selection',label:'Cancel selection'}))
+assert.equal(cancel.label,'Cancel selection')
 const rocket = {verb:'PlayCard',card_id:'ROCKET_PUNCH',card_upgrade:0,card_cost:2,card_costs_x:false,source_kind:'Card',source_id:'ROCKET_PUNCH',target_id:1}
 const distinctCopies = [
   {...rocket,index:0,source_index:8,card_resolved_cost:0},
@@ -47,6 +142,45 @@ const previewStep = a => policyStepAtSnapshot(a,frame(0).decision_snapshot,a => 
   kind:a.verb==='UsePotion'?'use-potion':'play-card',label:a.source_id,verb:a.verb,sourceIndex:a.source_index
 }))
 const renderOpening = a => render({recommendation:{...base,sequence:[previewStep(a)]},alternatives:[]})
+const selectDefend = {verb:'SelectCard',decision_kind:'CardSelect',selection_kind:'HandDiscard',
+  selection_pile:'Hand',source_kind:'Card',card_id:'DEFEND_SILENT',source_id:'DEFEND_SILENT',card_upgrade:0,
+  card_cost:1,card_modifiers:{enchantment:null,affliction:null}}
+const selectionRows = [
+  {...selectDefend,index:0,source_index:1,fingerprint:'select-defend-a'},
+  {...selectDefend,index:1,source_index:4,fingerprint:'select-defend-b'}
+]
+assert.deepEqual(openingRows(selectionRows),[0,1],'host-exposed same-model selection rows are distinct')
+for (const [selection_kind,selection_pile] of [['HandDiscard','Hand'],['Hand','Hand'],['CombatPile','Draw'],['CombatPile','Discard'],['CombatPile','Exhaust'],['ChooseACard',null]]) {
+  const options=selectionRows.map(row=>({...row,selection_kind,selection_pile}))
+  assert.deepEqual(openingRows(options),[0,1])
+  const root=frame(0)
+  root.decision_snapshot.actions=options
+  root.decision_snapshot.action_count=options.length
+  let line
+  await planTurn({},root,options[1],a=>({...step(a),kind:'select-card',cardId:a.card_id,selectionKind:a.selection_kind,selectionPile:a.selection_pile}),async req=>{
+    assert.equal(req.branch_actions[0],1,'selected legal row remains intact')
+    assert.equal(req.branch_action_fingerprints[0],'select-defend-b')
+    const child=frame(1)
+    child.policy_history[0].action=1
+    child.decision_snapshot.actions=[action(1,true)]
+    return child
+  },async()=>{throw Error('unexpected inference')},()=>true,
+  (sequence,note,complete)=>{line=withTurnPreview(base,sequence,note,complete)})
+  const selectionHtml=render({recommendation:line,alternatives:[]})
+  assert.match(selectionHtml,/Multiple matching options · check in game/)
+  assert.match(selectionHtml,/aria-label="[^"]*multiple matching options, check in game/)
+  assert.doesNotMatch(selectionHtml,/Hand slot|Hand card 5|Option 5/)
+}
+// Distinct legal generated rows share no screen position. A visible upgrade
+// distinction or a genuinely unique option does not require the warning.
+const selectionView = (option, actions) => {
+  const snapshot = {...frame(0).decision_snapshot,actions,action_count:actions.length}
+  const chosen = policyStepAtSnapshot(option,snapshot,a=>({...step(a),kind:'select-card',cardId:a.card_id,cardUpgrade:a.card_upgrade}))
+  return render({recommendation:{...base,sequence:[chosen]},alternatives:[]})
+}
+assert.doesNotMatch(selectionView(selectionRows[0],[selectionRows[0]]),/Multiple matching options/)
+assert.doesNotMatch(selectionView(selectionRows[0],[selectionRows[0],{...selectionRows[1],card_upgrade:1}]),/Multiple matching options/)
+assert.deepEqual(openingRows([...selectionRows,{...selectionRows[0],index:2,source_index:5},{...selectionRows[1],index:3,source_index:6}]),[0,1,2], 'existing alternative cap remains')
 const tainted = {...distinctCopies[0],index:1,source_index:9,
   card_modifiers:{enchantment:null,affliction:{id:'TAINTED',amount:2}}}
 const plain = {...distinctCopies[0],card_modifiers:{enchantment:null,affliction:null}}

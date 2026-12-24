@@ -47,6 +47,18 @@ function hpOf(snapshot: Snapshot): number | null {
   return observedHp((snapshot.state.player as { current_hp?: unknown } | undefined)?.current_hp)
 }
 
+function fairyConsumed(before: Snapshot, after: Snapshot, action: PolicyLegalAction): boolean {
+  if (action.verb !== 'PlayCard' && action.verb !== 'UsePotion') return false
+  const hp = hpOf(after)
+  const previous = before.state.potions
+  const next = after.state.potions
+  if (hp === null || hp === 0 || !Array.isArray(previous) || !Array.isArray(next) ||
+      previous.length !== next.length ||
+      ![...previous, ...next].every(item => item === null || (typeof item === 'string' && item.length > 0))) return false
+  return previous.some((id, index) => id === 'FAIRY_IN_A_BOTTLE' && next[index] === null) &&
+    previous.filter(id => id === 'FAIRY_IN_A_BOTTLE').length > next.filter(id => id === 'FAIRY_IN_A_BOTTLE').length
+}
+
 /** Construct a policy action at an engine decision, including opening-only
  * previews. An unexecuted action has a before balance, never an after balance. */
 export function policyStepAtSnapshot(
@@ -54,9 +66,25 @@ export function policyStepAtSnapshot(
   snapshot: Snapshot,
   toStep: (action: PolicyLegalAction, energy: number) => Sts2CombatAdvisorStep
 ): Sts2CombatAdvisorStep {
+  const step = { ...toStep(action, energyOf(snapshot)) }
+  // The host's CardSelect frame exposes ConfirmSelection only after picks;
+  // Skip is its explicitly empty option. Other decision kinds retain labels.
+  if (action.decision_kind === 'CardSelect') {
+    if (action.verb === 'ConfirmSelection') {
+      step.kind = 'confirm-selection'
+      step.label = 'Confirm selection'
+    } else if (action.verb === 'Skip') {
+      step.kind = 'skip-selection'
+      step.label = 'Choose no cards'
+    }
+  }
   return {
-    ...toStep(action, energyOf(snapshot)),
+    ...step,
     ...(action.card_id ? { cardModifiers: cardModifiers(action.card_modifiers) } : {}),
+    ...(action.verb === 'SelectCard' && action.card_id ? {
+      sameNamedSelectionOptions: snapshot.actions.some(other => other.index !== action.index &&
+        other.verb === 'SelectCard' && other.card_id === action.card_id && other.card_upgrade === action.card_upgrade)
+    } : {}),
     resolvedEnergyCost: resolvedEnergyCost(action),
     potionSlot: potionSlot(action),
     starsBefore: starsOf(snapshot), starsAfter: null
@@ -153,7 +181,7 @@ export function distinctOpenings(inference: SpireAdvisorInference, snapshot: Sna
     const key = JSON.stringify([action.verb, action.card_id, action.card_upgrade, action.card_cost,
       action.source_id, action.potion_id, action.target_id, action.selection_kind,
       resolvedEnergyCost(action), potionSlot(action),
-      action.card_id && !modifiers ? action.index : modifiers])
+      action.verb === 'SelectCard' || (action.card_id && !modifiers) ? action.index : modifiers])
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -192,6 +220,11 @@ export async function planTurn(
       ...(defeated ? { potionDefeat: true } : {})
     }
   }
+  const recordFairyOutcome = (after: Snapshot): void => {
+    if (fairyConsumed(before, after, action)) {
+      steps[steps.length - 1] = { ...steps[steps.length - 1]!, fairyConsumed: true }
+    }
+  }
   try {
     while (current()) {
       if (action.verb === 'EndTurn') return report('End turn', true)
@@ -208,6 +241,7 @@ export async function planTurn(
         snapshot = cached.snapshot
         prediction = cached.inference
         recordPotionOutcome(hpOf(snapshot))
+        recordFairyOutcome(snapshot)
       } else {
         if (cachedOnly) return report('Cached preview · continuation not evaluated')
         report('Planning…')
@@ -236,6 +270,7 @@ export async function planTurn(
         // The immediate verified HP outcome is already known, even if a
         // subsequent policy inference fails or continuation is unavailable.
         recordPotionOutcome(hpOf(snapshot))
+        recordFairyOutcome(snapshot)
         child = memory.key(next)
         if (!onlyEndTurn(snapshot)) {
           prediction = memory.get(child)?.inference ?? await infer(next)

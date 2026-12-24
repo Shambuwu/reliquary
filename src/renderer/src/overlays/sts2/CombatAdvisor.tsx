@@ -265,15 +265,21 @@ export function CombatAdvisor({
             <Disclosure open={['error', 'unavailable', 'rejected'].includes(headlessState?.status ?? '')}>
               <summary>{headlessState?.recommendation ? 'Engine details' :
                 headlessState?.detail === 'Drawing cards…' ? 'Drawing cards…' :
-                headlessState?.status === 'rejected' ? 'Replay mismatch' :
+                headlessState?.diagnosticKind === 'replay-retrying' ? 'Retrying replay read' :
+                headlessState?.diagnosticKind === 'state-mismatch' ? 'Replay mismatch' :
+                headlessState?.diagnosticKind === 'host-repair' ? 'Repair SpireNet' :
+                headlessState?.status === 'rejected' ? 'Advice paused' :
                 headlessState?.status === 'idle' ? 'Waiting for combat' :
                 headlessState?.status === 'unavailable' ? 'Engine unavailable' :
                 headlessState?.status === 'error' ? 'Engine error' : 'Checking turn…'}</summary>
-              <EngineStatus $status={headlessState?.status ?? 'idle'}>
+              <EngineStatus $status={headlessState?.status ?? 'idle'} role="status">
               <EngineStatusTop>
                 <span>SPIRENET ENGINE</span>
                 <EngineStatusValue>
-                  {headlessState?.status === 'recommended'
+                  {headlessState?.diagnosticKind === 'replay-retrying' ? 'RETRYING READ' :
+                    headlessState?.diagnosticKind === 'state-mismatch' ? 'STATE MISMATCH' :
+                    headlessState?.diagnosticKind === 'host-repair' ? 'REPAIR NEEDED' :
+                    headlessState?.status === 'recommended'
                     ? headlessState.confidence === 'policy' ? 'POLICY READY' : 'ONLY LEGAL MOVE'
                     : headlessState?.status === 'inferring'
                       ? 'RUNNING PRETRAINED POLICY'
@@ -286,7 +292,7 @@ export function CombatAdvisor({
                             : headlessState?.status === 'preparing'
                               ? 'PREPARING'
                               : headlessState?.status === 'unavailable'
-                                ? 'NOT INSTALLED'
+                                ? 'UNAVAILABLE'
                                 : headlessState?.status === 'rejected'
                                   ? 'STATE REJECTED'
                                   : headlessState?.status === 'error'
@@ -297,6 +303,15 @@ export function CombatAdvisor({
               <EngineStatusDetail>
                 {headlessState?.detail ?? 'Waiting for an exact live combat replay.'}
               </EngineStatusDetail>
+              {headlessState && ['rejected', 'error', 'unavailable'].includes(headlessState.status) ? (
+                <EngineStatusDetail>
+                  {headlessState.gameVersion && /^v?\d+(?:\.\d+){1,3}$/.test(headlessState.gameVersion)
+                    ? 'Game ' + headlessState.gameVersion + ' · ' : ''}
+                  {Number.isSafeInteger(headlessState.replayEvents) && headlessState.replayEvents >= 0
+                    ? headlessState.replayEvents + (headlessState.replayEvents === 1 ? ' replay event' : ' replay events')
+                    : 'Replay event count unavailable'}
+                </EngineStatusDetail>
+              ) : null}
               {headlessState?.liveStateMatch === true ? (
                 <EngineStatusDetail>
                   Matched {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
@@ -361,6 +376,7 @@ function actionTag(step: Sts2CombatAdvisorStep): string {
     case 'transform-card': return 'TRANSFORM'
     case 'enchant-card': return 'ENCHANT'
     case 'select-card': return 'SELECT'
+    case 'confirm-selection': return 'CONFIRM'
     case 'skip-selection': return 'SKIP'
     case 'cancel-selection': return 'CANCEL'
     case 'end-turn': return 'END TURN'
@@ -445,7 +461,7 @@ export function RecommendedSequence({
       aria-label={defeat ? 'Projected defeat, avoid this line' : row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
       {steps.map(({ key, name, upgrade, art, tag, action, target, selection, stars }, index) => (
         <SequenceTile key={key} type="button" $active={index === 0 && !defeat} $compact={row > 0} $defeat={defeat}
-          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}${defeat ? ', projected defeat, avoid this line' : ''}`}
+          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}${action.sameNamedSelectionOptions ? ', multiple matching options, check in game' : ''}${defeat ? ', projected defeat, avoid this line' : ''}`}
           onMouseEnter={event => showPreview(key, event.currentTarget)} onMouseLeave={() => setPreview(null)}
           onFocus={event => showPreview(key, event.currentTarget)} onBlur={() => setPreview(null)}
           onClick={event => showPreview(key, event.currentTarget)}>
@@ -457,6 +473,8 @@ export function RecommendedSequence({
             <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
               {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
             {target || selection ? <small>{target ?? selection}</small> : null}
+            {action.fairyConsumed ? <small>Fairy in a Bottle consumed</small> : null}
+            {action.sameNamedSelectionOptions ? <small>Multiple matching options · check in game</small> : null}
             {action.cardModifiers === null ? <small>Modifiers unknown</small> : null}
             {action.cardModifiers?.enchantment ? <small>
               Enchantment · {humanizeId(action.cardModifiers.enchantment.id)} ×{action.cardModifiers.enchantment.amount}
@@ -657,6 +675,8 @@ const EngineStatusTop = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   color: #c4a878;
   font-size: 10px;
   font-weight: 800;
@@ -669,6 +689,7 @@ const EngineStatusValue = styled.strong`
 `
 
 const EngineStatusDetail = styled.div`
+  overflow-wrap: anywhere;
   color: rgba(255, 243, 220, 0.76);
   font-size: 9px;
   line-height: 1.35;

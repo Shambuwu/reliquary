@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { NGame, NRun, NCardRewardAlternativeButton } from './models'
+import { NGame, NRun, NCardRewardAlternativeButton, NMerchantRoom } from './models'
 import { readVisibleItems } from './readers'
 import type { GodotContext } from './godot'
 
@@ -34,4 +34,28 @@ export function runSkipGeometryTests() {
   assert.equal(raw.items[0]!.h,.05)
   assert.deepEqual(readSkipFixture(2),raw,'Uniform viewport/control scaling preserves normalized bounds')
   assert.equal(readSkipFixture(1,false).items.length,0,'Invisible Skip is absent')
+}
+
+export function readMerchantGeometryFixture(scale = 1, visible = true) {
+  const room = Object.create(NMerchantRoom.prototype)
+  const slot = {
+    getCardId: () => 'A',
+    getCost: () => 40,
+    getControl: () => ({
+      isVisible: () => visible,
+      getGlobalPosition: () => [600 * scale, 160 * scale],
+      getSize: () => [200 * scale, 320 * scale]
+    })
+  }
+  Object.defineProperty(room, 'Inventory', {value:{
+    IsOpen:true,getCharacterCardSlots:()=>[slot],getColorlessCardSlots:()=>[],
+    getRelicSlots:()=>[],getPotionSlots:()=>[]
+  }})
+  const game = {getCurrentScene:()=>({className:NRun.ClassName,
+    GlobalUi:{getSize:()=>[1000 * scale,800 * scale]},getCurrentOverlay:()=>null,getCurrentRoom:()=>room})}
+  const original = NGame.getInstance
+  try {
+    NGame.getInstance = (()=>game) as unknown as typeof NGame.getInstance
+    return readVisibleItems({} as GodotContext)!
+  } finally { NGame.getInstance=original }
 }

@@ -165,6 +165,9 @@ export class RunStore {
   private entries = new Map<string, CatalogEntry>()
   /** Run files held in memory: the live one, plus anything recently touched. */
   private runs = new Map<string, RunFile>()
+  // The live row may already describe a later save than the file on disk.
+  private beforeSave = new Map<string, CatalogEntry | undefined>()
+  private saveRevision = new Map<string, number>()
   private dirty = new Set<string>()
   private catalogDirty = false
   private rebuiltAt = 0
@@ -176,8 +179,10 @@ export class RunStore {
   private scanned = false
 
   private timer: ReturnType<typeof setTimeout> | null = null
-  private flushing: Promise<void> | null = null
-  private flushAgain = false
+  private writeQueue: Promise<void> = Promise.resolve()
+  private pendingRunWrites: string[] = []
+  private catalogWriting = false
+  private syncWriteEpoch = 0
   private refusalReported = false
   private tmpSeq = 0
   private disposed = false
@@ -233,7 +238,9 @@ export class RunStore {
       return
     }
     this.rebuiltAt = catalog.rebuiltAt
-    for (const entry of catalog.entries) this.entries.set(entry.id, entry)
+    for (const entry of catalog.entries) {
+      if (!this.entries.has(entry.id)) this.entries.set(entry.id, entry)
+    }
   }
 
   /** True until `scan()` has run once — the recorder holds sightings until then. */
@@ -253,7 +260,7 @@ export class RunStore {
    */
   scan(): Promise<ScanResult> {
     if (this.scanning) return this.scanning
-    const run = this.runScan().finally(() => {
+    const run = this.enqueueWrite(() => this.runScan()).finally(() => {
       this.scanning = null
       this.scanned = true
     })
@@ -262,6 +269,7 @@ export class RunStore {
   }
 
   private async runScan(): Promise<ScanResult> {
+    const epoch = this.syncWriteEpoch
     const started = this.now()
     const result: ScanResult = {
       files: 0,
@@ -297,6 +305,7 @@ export class RunStore {
       }
       result.bytes += info.size
       seen.add(id)
+      if (this.dirty.has(id) || epoch !== this.syncWriteEpoch) continue
       const known = this.entries.get(id)
       if (
         known &&
@@ -313,10 +322,12 @@ export class RunStore {
       }
       result.parsed++
       const loaded = await this.load(id)
+      if (this.dirty.has(id) || epoch !== this.syncWriteEpoch) continue
       if (loaded.ok) {
         if (loaded.recoveredFromTmp) result.recovered++
         // Re-stat: recovery from a temp changes the file under us.
         const after = await statSafe(path)
+        if (this.dirty.has(id) || epoch !== this.syncWriteEpoch) continue
         this.entries.set(id, catalogEntryFromRun(loaded.run, after ?? info))
         this.catalogDirty = true
         continue
@@ -334,7 +345,7 @@ export class RunStore {
     }
     // Rows whose file vanished (a manual delete, a half-finished uninstall).
     for (const id of [...this.entries.keys()]) {
-      if (seen.has(id)) continue
+      if (seen.has(id) || this.dirty.has(id) || epoch !== this.syncWriteEpoch) continue
       this.entries.delete(id)
       this.runs.delete(id)
       this.dirty.delete(id)
@@ -407,6 +418,9 @@ export class RunStore {
     } catch {
       text = null
     }
+    // A save can install a newer mutable run while the disk read is pending.
+    const latest = this.runs.get(id)
+    if (latest) return { ok: true, run: latest, recoveredFromTmp: false }
     if (text !== null) {
       const parsed = parseRunFile(text)
       if (parsed.ok) {
@@ -503,6 +517,8 @@ export class RunStore {
       run.lastSeenAt = prev.lastSeenAt
     }
     this.runs.set(run.id, run)
+    if (!this.beforeSave.has(run.id)) this.beforeSave.set(run.id, prev)
+    this.saveRevision.set(run.id, (this.saveRevision.get(run.id) ?? 0) + 1)
     this.dirty.add(run.id)
     this.entries.set(run.id, catalogEntryFromRun(run, this.entries.get(run.id)))
     this.catalogDirty = true
@@ -513,42 +529,42 @@ export class RunStore {
   /** Deletes a run and its row. The Archive's per-run Delete; nothing else prunes. */
   async delete(id: string): Promise<boolean> {
     if (!this.allowWrite()) return false
-    const name = runFileName(id)
-    this.runs.delete(id)
-    this.dirty.delete(id)
-    this.entries.delete(id)
-    this.catalogDirty = true
-    try {
-      await unlink(join(this.dir, name))
-    } catch {
-      // Already gone; the row going with it is still the right outcome.
-    }
-    for (const tmp of await this.tempsFor(name)) {
+    const revision = this.saveRevision.get(id)
+    return this.enqueueWrite(async () => {
+      const name = runFileName(id)
+      const temps = await this.tempsFor(name)
+      if (revision !== this.saveRevision.get(id)) return false
+      // Commit the deletion and update the in-memory row in one JS turn,
+      // including when a synchronous quit flush interrupts the queue.
       try {
-        await unlink(tmp)
-      } catch {
-        /* best effort */
+        for (const path of [...temps, join(this.dir, name)]) {
+          try { unlinkSync(path) } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          }
+        }
+      } catch (error) {
+        this.onIssue('journal_run_delete_failed', 'error', { id }, error)
+        return false
       }
-    }
-    await this.writeCatalog()
-    return true
+      this.beforeSave.delete(id)
+      this.runs.delete(id)
+      this.dirty.delete(id)
+      this.entries.delete(id)
+      this.catalogDirty = true
+      await this.writeCatalog()
+      return true
+    })
   }
 
-  /** Writes everything dirty. Safe to call at any time; serialised with itself. */
+  /** Writes everything dirty, in order with deletions and catalog rebuilds. */
   flush(): Promise<void> {
-    if (this.flushing) {
-      this.flushAgain = true
-      return this.flushing
-    }
-    const run = this.runFlush().finally(() => {
-      this.flushing = null
-      if (this.flushAgain) {
-        this.flushAgain = false
-        void this.flush()
-      }
-    })
-    this.flushing = run
-    return run
+    return this.enqueueWrite(() => this.runFlush())
+  }
+
+  private enqueueWrite<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.writeQueue.then(work)
+    this.writeQueue = result.then(() => {}, () => {})
+    return result
   }
 
   private async runFlush(): Promise<void> {
@@ -563,25 +579,41 @@ export class RunStore {
     }
     const ids = [...this.dirty]
     this.dirty.clear()
-    for (const id of ids) {
-      const run = this.runs.get(id)
-      if (!run) continue
-      try {
-        await mkdir(this.dir, { recursive: true })
-        const path = join(this.dir, runFileName(id))
-        const bytes = await writeAtomic(path, serializeRun(run), () => this.tempName(path))
-        this.entries.set(id, catalogEntryFromRun(run, { size: bytes, mtimeMs: this.now() }))
-        // The mtime we just guessed is close but not exact; a stat keeps the
-        // scan's cache honest instead of forcing a re-parse next launch.
-        const s = await statSafe(path)
-        if (s) this.entries.set(id, catalogEntryFromRun(run, s))
-      } catch (err) {
-        // Put it back: the next flush retries rather than dropping the run.
-        this.dirty.add(id)
-        this.onIssue('journal_run_write_failed', 'error', { id }, err)
+    this.pendingRunWrites = ids
+    const epoch = this.syncWriteEpoch
+    const current = () => this.syncWriteEpoch === epoch
+    try {
+      for (const id of ids) {
+        const run = this.runs.get(id)
+        if (!run) continue
+        try {
+          await mkdir(this.dir, { recursive: true })
+          if (!current()) return
+          const path = join(this.dir, runFileName(id))
+          const row = catalogEntryFromRun(run)
+          const bytes = await writeAtomic(path, serializeRun(run), () => this.tempName(path), current)
+          if (!current()) return
+          const info = await statSafe(path)
+          if (!current()) return
+          row.fileBytes = info?.size ?? bytes
+          row.fileMtimeMs = info?.mtimeMs ?? this.now()
+          if (this.dirty.has(id)) this.beforeSave.set(id, row)
+          else {
+            this.beforeSave.delete(id)
+            this.entries.set(id, row)
+          }
+          this.catalogDirty = true
+        } catch (err) {
+          if (!current()) return
+          // Put it back: the next flush retries rather than dropping the run.
+          this.dirty.add(id)
+          this.onIssue('journal_run_write_failed', 'error', { id }, err)
+        }
       }
+      if (this.catalogDirty) await this.writeCatalog()
+    } finally {
+      this.pendingRunWrites = []
     }
-    if (this.catalogDirty) await this.writeCatalog()
   }
 
   /**
@@ -599,7 +631,9 @@ export class RunStore {
       this.catalogDirty = false
       return
     }
-    const ids = [...this.dirty]
+    this.syncWriteEpoch++
+    const ids = new Set([...this.pendingRunWrites, ...this.dirty])
+    this.pendingRunWrites = []
     this.dirty.clear()
     for (const id of ids) {
       const run = this.runs.get(id)
@@ -609,12 +643,15 @@ export class RunStore {
         const path = join(this.dir, runFileName(id))
         const bytes = writeAtomicSync(path, serializeRun(run), () => this.tempName(path))
         const s = statSyncSafe(path)
+        this.beforeSave.delete(id)
         this.entries.set(id, catalogEntryFromRun(run, s ?? { size: bytes, mtimeMs: this.now() }))
+        this.catalogDirty = true
       } catch (err) {
+        this.dirty.add(id)
         this.onIssue('journal_run_write_failed', 'error', { id, sync: true }, err)
       }
     }
-    if (!this.catalogDirty) return
+    if (!this.catalogDirty && !this.catalogWriting) return
     try {
       const path = join(this.dir, CATALOG_FILE)
       writeAtomicSync(path, this.serializeCatalog(), () => this.tempName(path))
@@ -650,21 +687,32 @@ export class RunStore {
     const catalog: RunCatalog = {
       schema: JOURNAL_SCHEMA,
       rebuiltAt: this.rebuiltAt || this.now(),
-      entries: this.list()
+      entries: this.list().flatMap(row => {
+        if (!this.beforeSave.has(row.id)) return [row]
+        const committed = this.beforeSave.get(row.id)
+        return committed ? [committed] : []
+      })
     }
     return JSON.stringify(catalog, null, 2)
   }
 
   private async writeCatalog(): Promise<void> {
     if (!this.allowWrite()) return
+    const epoch = this.syncWriteEpoch
+    const current = () => this.syncWriteEpoch === epoch
+    this.catalogWriting = true
     try {
       await mkdir(this.dir, { recursive: true })
+      if (!current()) return
       const path = join(this.dir, CATALOG_FILE)
-      await writeAtomic(path, this.serializeCatalog(), () => this.tempName(path))
       this.catalogDirty = false
+      await writeAtomic(path, this.serializeCatalog(), () => this.tempName(path), current)
     } catch (err) {
+      if (current()) this.catalogDirty = true
       // The catalog is a cache: a failed write costs a rebuild, not data.
       this.onIssue('journal_catalog_write_failed', 'error', {}, err)
+    } finally {
+      this.catalogWriting = false
     }
   }
 
@@ -1044,11 +1092,13 @@ export function serializeRun(run: RunFile): string {
 export async function writeAtomic(
   path: string,
   data: string,
-  tempName: () => string
+  tempName: () => string,
+  canCommit?: () => boolean
 ): Promise<number> {
   const bytes = Buffer.byteLength(data)
   let lastErr: unknown
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    if (canCommit && !canCommit()) return bytes
     const tmp = tempName()
     try {
       const handle = await open(tmp, 'w')
@@ -1060,7 +1110,16 @@ export async function writeAtomic(
       } finally {
         await handle.close()
       }
-      await rename(tmp, path)
+      if (canCommit) {
+        // No event-loop gap between the epoch check and the atomic rename.
+        if (!canCommit()) {
+          await unlink(tmp).catch(() => {})
+          return bytes
+        }
+        renameSync(tmp, path)
+      } else {
+        await rename(tmp, path)
+      }
       await fsyncDir(path)
       return bytes
     } catch (err) {

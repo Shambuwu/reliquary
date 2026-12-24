@@ -24,15 +24,23 @@ const {render}=mod.exports
 const panel=(score,delta,pick=44.4)=>({id:'FIXTURE',header:'Fixture card',isCard:true,x:.5,y:.5,w:.16,h:.5,isHovered:false,rows:[],
  badge:{score,pickRate:pick,runWinDelta:delta,actWinDelta:null,winRate:null,sample:null,pickLabel:'Pick',sampleLabel:'Offers',smithing:false,smithElo:null,smithPicks:null}})
 const high=render([panel(93,2.4)]).html
+assert.match(high, /historical run win-rate delta \+2\.4 percentage points/, 'assistive text uses percentage points for the community delta')
+assert.match(high, /Not a prediction for this run/)
+assert.match(high, /title="Act clear-rate comparison unavailable"/, 'empty Act data is explicitly unavailable')
 assert.equal((high.match(/>93<\/span>/g)||[]).length,1,'Score appears once, not on shield and caption')
 assert.match(high,/>SCORE<\/span>/)
 assert.match(render([panel(0,0,0)]).html,/>0<\/span><span[^>]*>SCORE<\/span>/,'Zero occupies the central score position')
 assert.match(render([panel(null,null)]).html,/>—<\/span><span[^>]*>SCORE<\/span>/,'Unknown is not zero')
-for(const [value,expected] of [[0,'0.0%'],[.4,'+0.4%'],[-.4,'−0.4%'],[.01,'+&lt;0.1%'],[-.01,'−&lt;0.1%'],[100,'+100.0%'],[-100,'−100.0%'],[null,'—']]) {
+for(const [value,expected] of [[0,'0.0 pp'],[.4,'+0.4 pp'],[-.4,'−0.4 pp'],[.01,'+&lt;0.1 pp'],[-.01,'−&lt;0.1 pp'],[100,'+100.0 pp'],[-100,'−100.0 pp'],[null,'—']]) {
  assert.ok(render([panel(70,value)]).html.includes('>'+expected+'</span>'),'Visible signed delta '+expected)
 }
 assert.ok(render([panel(0,0,0)]).html.includes('>0.0%</span>'))
-assert.ok(high.includes('Act WR unavailable'))
+assert.match(high, />N\/A<\/span>/)
+assert.match(high, /Offers: unavailable/)
+const shop=panel(70,0,0)
+shop.badge={...shop.badge,pickLabel:'Buy',sampleLabel:'Shelf appearances',sample:0}
+const shopHtml=render([shop]).html
+assert.match(shopHtml, /Buy rate 0\.0%.*Historical run win-rate delta 0\.0 percentage points.*Shelf appearances: 0/)
 assert.equal(render([{...panel(93,2.4),x:0}]).html,'','Offscreen guard still precedes badges')
 const smith=panel(60,null);smith.badge={...smith.badge,smithing:true,smithPicks:null}
 assert.ok(render([smith]).html.includes('unavailable Smith picks'))

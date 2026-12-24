@@ -2,6 +2,20 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.115 — local energy-cost lifetime decision identity (test candidate)
+
+- Record exact host base energy cost and the engine's ordered local modifiers, including signed amounts, algorithm type, expiration flags (combat, turn, play, or turn/play), and reduce-only flag. Distinguish same-cost states whose discount may expire differently after a play or turn.
+- This is host-only continuation identity, not independent native expiration verification. Existing local current-cost matching (including the Entomancer mismatch safeguard) is unchanged; do not infer modifiers from displayed cost.
+- Reward/shop compact stats now distinguish frequency (%) from historical run win-rate difference (percentage points), explicitly label unavailable Act clear-rate evidence and the actual sample denominator. No change to recommendation scoring or Skip thresholds.
+- Correct the shop card badge centre and bottom anchor to use the measured slot rectangle instead of treating its top-left as a centre. Shop hover animation and precise card-art alignment still require live verification. Skip positioning is unchanged.
+- A verified surviving same-turn card or potion preview now identifies Fairy in a Bottle consumption from the observed belt change. No calculated revival HP, unverified terminal outcome or automatic manual-use advice.
+- Identify verified card-selection confirmation and the explicit empty option as Confirm selection and Choose no cards, respectively, including Gambler’s Brew. Actual choice order and action fingerprints are unchanged.
+- Retain distinct legal selection rows even for same-model copies, and flag matching choices without using the selector index as a screen position. No changes to host legality or policy probabilities.
+- Combat Advisor diagnostics distinguish replay-read retries, verified mismatch, proven missing host observations requiring repair, and other paused/unavailable states. Preserve existing error details and show known game version and replay event count; no new uploads or weakened verification.
+- Journal storage: prevent a pending asynchronous write from resurrecting a deleted run or overwriting a newer synchronous shutdown save. Serialize async writes/scans/deletes, preserve newer saves, keep persisted catalog rows aligned with committed run bytes and abandon superseded atomic commits. Deterministic temporary-file regressions and independent review; actual Windows/Electron shutdown and power loss remain unverified.
+- Public GitHub CI continues running source tests and the application build, but installer packaging and artifact/release publication are restricted to private repositories pending verification of third-party distribution rights. This candidate will not produce a public setup.exe.
+- Source-pinned generated host checks and compiled serializer fixture tests for equal-cost state identity, zero/empty, order, base and reduce-only. **Repair SpireNet** after installation. Native game and potion outcomes remain unverified.
+
 ## 0.10.114 — distinguish modified card alternatives (test candidate)
 
 - Equal-cost same-model copies with different observed enchantments or afflictions remain distinct in displayed Combat Advisor alternatives, including modifier IDs, integer amounts (including zero), and normal/disabled enchantment status. Unavailable or malformed modifier data keeps rows separate and is labelled unknown; matching grouping fields can still group copies. Other mutable card-local differences are not covered by this display change.

@@ -1,5 +1,13 @@
 # Silent replay choices and combat coverage (v0.115.0)
 
+Combat Advisor retains separate legal selector rows for same-model copies.
+SpireNet v2.2 can first merge candidates into classes. Its selection source
+index addresses the resulting option list, and the selector resolves the next
+member of that option. The index does not locate a card on the game screen.
+The preview flags multiple matching options without claiming a position.
+This applies after a verified replay. The original live nullable choice
+result still needs a capture.
+
 ## Report and narrow change
 
 A screenshot reported replay event 17 (`type=4`, `choiceId=0`, `choiceType=null`) after Survivor selected Defend. The earlier HookAction report motivated nullable/enum decoding in PR19. This patch distinguishes an unreadable result, its explicit `hasValue=false`, missing nullable `value`, and unreadable inner `type`; it does not invent an enum from the currently visible card. It also reads the actual `NetCombatCard` / `NetDeckCard` uint auto-property or its exact CLR backing name, checks the 16-bit serialized index, and applies the same validation to the card ID of a play action. The existing recognized scalar forms are reused; arbitrary wrappers, missing data and malformed values are rejected. No fallback to a hand slot, model ID, presumed card choice, or replay skip is used.

@@ -21,7 +21,7 @@ import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { HeadlessRevisionKey } from './headless/HeadlessRevisionKey'
 import { classStateProofFailure } from './headless/ClassStateProof'
-import { mergeHeadlessAdvisorState } from './headless/AdvisorPublication'
+import { mergeHeadlessAdvisorState, rejectedDiagnosticKind } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
@@ -676,6 +676,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
     const stalled = blockedReplay && performance.now() - blockedReplay.since >= 1500
     publishHeadlessAdvisor({
       status: stalled ? 'rejected' : 'preparing',
+      diagnosticKind: stalled ? 'replay-retrying' : undefined,
       detail: stalled ? `Advice paused. Retrying ${replay.diag}` : 'Reading combat replay…',
       replayEvents: replay.eventCount,
       comparedFields: 0,
@@ -958,6 +959,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       if (!verified) {
         deferFailure(attemptKey, {
           status: 'rejected',
+          diagnosticKind: rejectedDiagnosticKind(summary.status, summary.live_state_match, classProofFailure),
           detail: summary.live_state_match === true && classProofFailure
             ? classProofFailure
             : [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??

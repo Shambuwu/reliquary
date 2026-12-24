@@ -68,3 +68,9 @@ early deaths, abandoned-run handling and actual Act 1 completion. One
 player's local journal has insufficient representative coverage for
 general card strengths. No new uploads or telemetry; no synthetic
 numerical build-starter boost. See [early-act evidence](early-act-evidence.md).
+
+## Journal storage concurrency (0.10.115 test candidate)
+
+During integration, the storage self-check twice failed in its debounce/delete section. A controlled temporary-file barrier reproduced an in-flight older write recreating a deleted run and reverting a newer synchronous quit save. Independent review additionally reproduced a queued delete erasing a later save, scan dropping an unwritten run, stale catalog/run reads rewinding a synchronous save and a catalog row describing 44 rooms while its associated committed file described 1.
+
+Async flush, delete and directory scan now queue in order. A newer synchronous quit save includes pending and newly dirty runs and invalidates older atomic commits before their rename. The in-memory row can reflect pending edits, while the persisted catalog is based on the last committed projection. A later save overrides a queued stale deletion; failed writes retain dirty work for retry. The tests coordinate actual filesystem operations in temporary directories, rather than relying on a fixed debounce sleep. The independent review's transient/failed rename, failed delete, and concurrent flush checks are included. No real user Journal files were changed, and actual Windows locking, power loss and Electron shutdown remain unverified.

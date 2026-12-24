@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { recommendationScore } from '@shared/recommendationScore'
 import { CodexClient } from './CodexClient'
 import { Sts2ScryProvider } from '../scry/provider'
-import { readSkipFixture, runSkipGeometryTests } from '../scry/skipGeometry.test'
+import { readMerchantGeometryFixture, readSkipFixture, runSkipGeometryTests } from '../scry/skipGeometry.test'
 import { applyCardRecommendation } from '../scry/recommendationPanel'
 
 const neutral = { base: 0.5, score: 0.5, reasons: [], contributions: [] }
@@ -178,6 +178,12 @@ export function skipLayoutFixture() {
   const p = provider(client())
   p.ensureAdvise = () => ''
   return p.toLayoutState(readSkipFixture())
+}
+
+export function merchantLayoutFixture(scale = 1, visible = true) {
+  const p = provider(client())
+  p.ensureAdvise = () => ''
+  return p.toLayoutState(readMerchantGeometryFixture(scale, visible))
 }
 
 // A small/currently unrepresented deck can have no nearby winning neighbours.

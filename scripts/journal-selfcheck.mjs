@@ -65,8 +65,8 @@ async function freshDir(tag) {
 
 // ── bundle the TypeScript under test ─────────────────────────────────────────
 
-const outFile = join(tmpdir(), 'journal-selfcheck-bundle', 'RunStore.mjs')
-await mkdir(dirname(outFile), { recursive: true })
+const outFile = join(await mkdtemp(join(tmpdir(), 'journal-selfcheck-bundle-')), 'RunStore.mjs')
+tempDirs.push(dirname(outFile))
 
 // esbuild comes along with vite; nothing is added to package.json for this.
 let build
@@ -88,6 +88,29 @@ await build({
   // mirrors tsconfig's `@shared/*` so the source needs no test-only import path.
   alias: { '@shared/journal': join(repo, 'src/shared/journal.ts') },
   external: ['electron'],
+  plugins: [{
+    name: 'controlled-journal-io',
+    setup(build) {
+      build.onResolve({filter:/^fs\/promises$/}, () => ({path:'journal-io',namespace:'fixture'}))
+      build.onLoad({filter:/.*/,namespace:'fixture'}, () => ({contents:`
+        import * as fs from 'node:fs/promises';
+        export * from 'node:fs/promises';
+        export const readFile = async (...args) => {
+          const result = await fs.readFile(...args);
+          globalThis.journalTestAfterRead?.(args[0]);
+          return result;
+        };
+        export const readdir = async (...args) => {
+          const result = await fs.readdir(...args);
+          await globalThis.journalTestAfterList?.();
+          return result;
+        };
+        export const open = async (...args) => {
+          await globalThis.journalTestOpenBarrier?.(args[0]);
+          return fs.open(...args);
+        };`}))
+    }
+  }],
   logLevel: 'warning'
 })
 
@@ -455,9 +478,27 @@ await section('delete, debounce and the will-quit flush', async () => {
   const s = new RunStore({ baseDir: dir, env: {}, onIssue: silent, debounceMs: 20 })
   await s.open()
   const run = sampleRun()
+  let debounceStarted, debounceFailed
+  const debounceWrite = new Promise((resolve, reject) => {
+    debounceStarted = resolve
+    debounceFailed = reject
+  })
+  globalThis.journalTestOpenBarrier = async temp => {
+    if (!temp.startsWith(join(dir, runFileName(run.id)) + '.')) return
+    delete globalThis.journalTestOpenBarrier
+    debounceStarted()
+  }
+  // The store unrefs its debounce timer, so keep this isolated test alive.
+  const watchdog = setTimeout(() => debounceFailed(new Error('Debounced write never started')), 5000)
   s.save(run)
   ok('debounced: nothing on disk yet', !existsSync(join(dir, runFileName(run.id))))
-  await new Promise((r) => setTimeout(r, 60))
+  try {
+    await debounceWrite
+    await s.flush()
+  } finally {
+    clearTimeout(watchdog)
+    delete globalThis.journalTestOpenBarrier
+  }
   ok('debounce flushed it', existsSync(join(dir, runFileName(run.id))))
 
   // The quit path: synchronous, and idempotent because will-quit fires twice.
@@ -485,6 +526,172 @@ await section('delete, debounce and the will-quit flush', async () => {
   const catalog = JSON.parse(await readFile(join(dir, CATALOG_FILE), 'utf8'))
   eq('catalog written on delete', catalog.entries.length, 0)
   s.dispose()
+})
+
+await section('controlled in-flight write vs delete and synchronous quit flush', async () => {
+  for (const mode of ['delete', 'quit', 'quit-clean-dirty-set', 'quit-catalog', 'follow-up-save', 'mutate', 'replace', 'delete-save']) {
+    const dir = await freshDir(mode)
+    const s = new RunStore({baseDir:dir, env:{}, onIssue:silent, debounceMs:100_000})
+    await s.open()
+    const run = sampleRun()
+    run.roomsEntered = 1
+    const path = join(dir, runFileName(run.id))
+    let entered, release
+    const started = new Promise(resolve => { entered = resolve })
+    const paused = new Promise(resolve => { release = resolve })
+    globalThis.journalTestOpenBarrier = async temp => {
+      if (!temp.startsWith((mode === 'quit-catalog' ? join(dir, CATALOG_FILE) : path) + '.')) return
+      delete globalThis.journalTestOpenBarrier
+      entered()
+      await paused
+    }
+    s.save(run)
+    const flushing = s.flush()
+    await started
+    let deleting
+    let followUp
+    try {
+      if (mode === 'delete') {
+        deleting = s.delete(run.id)
+        // The old store removes the row immediately and can finish deletion
+        // while the already-serialized run is held before opening its temp.
+        if (s.entry(run.id) === null) await deleting
+      } else if (['mutate','replace','delete-save'].includes(mode)) {
+        if (mode === 'delete-save') deleting = s.delete(run.id)
+        const next = mode === 'replace' ? structuredClone(run) : run
+        next.roomsEntered = 44
+        s.save(next)
+      } else if (mode === 'follow-up-save') {
+        run.roomsEntered = 44
+        s.save(run)
+        followUp = s.flush()
+      } else {
+        if (mode !== 'quit-clean-dirty-set') {
+          run.roomsEntered = 44
+          s.save(run)
+        }
+        s.flushSync()
+        eq('quit persisted latest state before allowing older write to finish',
+          JSON.parse(await readFile(path, 'utf8')).roomsEntered, run.roomsEntered)
+      }
+    } finally {
+      release()
+    }
+    await flushing
+    if (mode === 'mutate' || mode === 'replace') {
+      eq(mode + ': first commit still has original run', JSON.parse(await readFile(path, 'utf8')).roomsEntered, 1)
+      eq(mode + ': catalog matches committed bytes',
+        JSON.parse(await readFile(join(dir, CATALOG_FILE), 'utf8')).entries[0]?.roomsEntered, 1)
+      eq(mode + ': live row retains pending edit', s.entry(run.id)?.roomsEntered, 44)
+      await s.flush()
+      run.roomsEntered = 44
+    }
+    if (mode === 'delete-save') {
+      eq('superseded delete declines to erase later save', await deleting, false)
+      await s.flush()
+      eq('later save survives queued deletion', s.entry(run.id)?.roomsEntered, 44)
+      if (!existsSync(path)) { s.dispose(); continue }
+    }
+    if (deleting) await deleting
+    if (followUp) await followUp
+    if (mode === 'delete') {
+      ok('pending flush cannot resurrect a deleted run file', !existsSync(path))
+      eq('pending flush cannot resurrect a deleted catalog row', s.entry(run.id), null)
+      eq('deleted entry stays absent from catalog on disk',
+        JSON.parse(await readFile(join(dir, CATALOG_FILE), 'utf8')).entries.length, 0)
+    } else {
+      eq(mode + ': disk contains the latest run',
+        JSON.parse(await readFile(path, 'utf8')).roomsEntered, run.roomsEntered)
+      eq(mode + ': disk contains the latest catalog row',
+        JSON.parse(await readFile(join(dir, CATALOG_FILE), 'utf8')).entries[0].roomsEntered, run.roomsEntered)
+    }
+    s.dispose()
+  }
+})
+
+await section('scan before pending save commits', async () => {
+  const dir = await freshDir('pending-scan')
+  const s = new RunStore({baseDir:dir, env:{}, onIssue:silent, debounceMs:100_000})
+  await s.open()
+  const run = sampleRun()
+  s.save(run)
+  await s.scan()
+  await s.flush()
+  ok('scan preserves unwritten run', existsSync(join(dir, runFileName(run.id))))
+  s.dispose()
+})
+
+await section('sync quit during directory scan', async () => {
+  const dir = await freshDir('scan-sync')
+  const s = new RunStore({baseDir:dir, env:{}, onIssue:silent})
+  await s.open()
+  const run = sampleRun()
+  globalThis.journalTestAfterList = () => {
+    delete globalThis.journalTestAfterList
+    s.save(run)
+    s.flushSync()
+  }
+  try { await s.scan() } finally { delete globalThis.journalTestAfterList }
+  eq('stale directory listing cannot evict quit save', s.entry(run.id)?.id, run.id)
+  eq('catalog keeps quit save', JSON.parse(await readFile(join(dir, CATALOG_FILE), 'utf8')).entries[0]?.id, run.id)
+  s.dispose()
+})
+
+await section('quit after reading stale catalog or run', async () => {
+  for (const mode of ['open','scan']) {
+    const dir = await freshDir(mode)
+    const seed = new RunStore({baseDir:dir, env:{}, onIssue:silent})
+    const run = sampleRun()
+    run.roomsEntered = 1
+    seed.save(run)
+    seed.flushSync()
+    seed.dispose()
+    const s = new RunStore({baseDir:dir, env:{}, onIssue:silent})
+    globalThis.journalTestAfterRead = path => {
+      if (path !== join(dir, mode === 'open' ? CATALOG_FILE : runFileName(run.id))) return
+      delete globalThis.journalTestAfterRead
+      run.roomsEntered = 44
+      s.save(run)
+      s.flushSync()
+    }
+    try { await s[mode]() } finally { delete globalThis.journalTestAfterRead }
+    eq(mode + ': stale read cannot rewind live row', s.entry(run.id)?.roomsEntered, 44)
+    eq(mode + ': stale read cannot rewind mutable run', (await s.getRun(run.id))?.roomsEntered, 44)
+    s.dispose()
+  }
+})
+
+await section('local injected filesystem failures', async () => {
+ const fs=(await import('node:fs')).default
+ const {syncBuiltinESMExports}=await import('node:module')
+ const {renameSync,unlinkSync}=fs
+ const dir=await freshDir('faults')
+ const s=new RunStore({baseDir:dir,env:{},onIssue:silent,debounceMs:100000})
+ await s.open()
+ const run=sampleRun()
+ const path=join(dir,runFileName(run.id))
+ run.roomsEntered=1
+ s.save(run)
+ await s.flush()
+ let code='EIO', attempts=0
+ try {
+   fs.renameSync=(a,b)=>{if(b===path && ++attempts===1) throw Object.assign(Error(code),{code}); return renameSync(a,b)}
+   fs.unlinkSync=a=>{if(a===path) throw Object.assign(Error('locked'),{code:'EBUSY'});return unlinkSync(a)}
+   syncBuiltinESMExports()
+   run.roomsEntered=44
+   s.save(run)
+   await s.flush()
+   eq('failed rename keeps file',JSON.parse(await readFile(path,'utf8')).roomsEntered,1)
+   eq('failed rename keeps catalog',JSON.parse(await readFile(join(dir,CATALOG_FILE),'utf8')).entries[0].roomsEntered,1)
+   attempts=0;code='EPERM'
+   await Promise.all([s.flush(),s.flush(),s.flush()])
+   eq('transient rename retries',attempts,2)
+   eq('retry saved',JSON.parse(await readFile(path,'utf8')).roomsEntered,44)
+   eq('failed delete',await s.delete(run.id),false)
+   eq('failed delete retains row',s.entry(run.id)?.roomsEntered,44)
+ } finally { Object.assign(fs,{renameSync,unlinkSync});syncBuiltinESMExports() }
+ eq('queue still usable',await s.delete(run.id),true)
+ s.dispose()
 })
 
 // ── 9. atomic write primitives ───────────────────────────────────────────────

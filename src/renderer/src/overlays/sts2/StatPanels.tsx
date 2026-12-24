@@ -168,10 +168,10 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
   const heat = heatFor(stats.score)
   const label = stats.smithing
     ? `${panel.header}: card score ${stats.score ?? 'unrated'}, Smith Elo ${stats.smithElo ?? 'unavailable'}, ${stats.smithPicks ?? 'unavailable'} Smith picks, upgrade win rate ${stats.winRate == null ? 'unavailable' : `${stats.winRate}%`}`
-    : `${panel.header}: score ${stats.score ?? 'unrated'}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : `${stats.pickRate}%`}, act win impact unavailable, run win impact ${stats.runWinDelta == null ? 'unavailable' : `${stats.runWinDelta}%`}`
+    : `${panel.header}: ${panel.isCard ? 'card rating' : 'rating'} ${stats.score == null ? 'unavailable' : `${Math.round(stats.score)} out of 100`}, ${stats.pickLabel.toLowerCase()} rate ${stats.pickRate == null ? 'unavailable' : formatPercent(stats.pickRate)}, Act clear-rate comparison unavailable, historical run win-rate delta ${stats.runWinDelta == null ? 'unavailable' : formatDelta(stats.runWinDelta, true)}`
   const baseTitle = stats.smithing
     ? `Card score ${stats.score ?? '—'} · Smith Elo ${stats.smithElo == null ? '—' : stats.smithElo.toFixed(0)} · Smith picks ${stats.smithPicks ?? '—'} · Upgrade WR ${stats.winRate == null ? '—' : `${stats.winRate.toFixed(1)}%`}`
-    : `Score ${stats.score ?? '—'} · ${stats.pickLabel} ${stats.pickRate == null ? '—' : `${stats.pickRate.toFixed(1)}%`} · Act WR unavailable (Codex does not publish per-act card win impact) · Run ${formatDelta(stats.runWinDelta)} · Sample ${stats.sample == null ? '—' : stats.sample.toLocaleString()}`
+    : `${panel.isCard ? 'Card rating' : 'Rating'} ${stats.score == null ? 'unavailable' : `${Math.round(stats.score)}/100`} · ${stats.pickLabel} rate ${stats.pickRate == null ? 'unavailable' : formatPercent(stats.pickRate)} · Act clear-rate comparison unavailable · Historical run win-rate delta ${stats.runWinDelta == null ? 'unavailable' : formatDelta(stats.runWinDelta, true)} · Not a prediction for this run · ${stats.sampleLabel}: ${stats.sample == null ? 'unavailable' : stats.sample.toLocaleString()}`
 
   const title = baseTitle + (panel.scoreEvidence ? ` · ${scoreCoverage(panel.scoreEvidence)}` : '')
 
@@ -205,12 +205,12 @@ function ChoiceBadge({ panel }: { panel: Sts2StatPanel }): JSX.Element | null {
             <MetricLabel>{stats.pickLabel}</MetricLabel>
             <MetricValue>{formatPercent(stats.pickRate)}</MetricValue>
           </MetricCell>
-          <MetricCell>
-            <MetricLabel>Act WR</MetricLabel>
-            <MetricValue $tone="muted">—</MetricValue>
+          <MetricCell title="Act clear-rate comparison unavailable">
+            <MetricLabel>Act clear</MetricLabel>
+            <MetricValue $tone="muted">N/A</MetricValue>
           </MetricCell>
-          <MetricCell>
-            <MetricLabel>Run</MetricLabel>
+          <MetricCell title="Historical run win-rate difference in percentage points; not a prediction for this run">
+            <MetricLabel>Run Δ</MetricLabel>
             <MetricValue $tone={toneFor(stats.runWinDelta)}>{formatDelta(stats.runWinDelta)}</MetricValue>
           </MetricCell>
         </>
@@ -467,12 +467,13 @@ function formatPercent(value: number | null): string {
   return value == null ? '—' : `${value.toFixed(1)}%`
 }
 
-function formatDelta(value: number | null): string {
+function formatDelta(value: number | null, fullUnit = false): string {
   if (value == null) return '—'
-  if (value === 0) return '0.0%'
+  const unit = fullUnit ? ' percentage points' : ' pp'
+  if (value === 0) return '0.0' + unit
   const magnitude = Math.abs(value)
   const text = magnitude < 0.05 ? '<0.1' : magnitude.toFixed(1)
-  return `${value > 0 ? '+' : '−'}${text}%`
+  return `${value > 0 ? '+' : '−'}${text}${unit}`
 }
 
 function toneFor(value: number | null): 'good' | 'bad' | 'muted' {

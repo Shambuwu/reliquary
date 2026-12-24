@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
@@ -329,6 +330,7 @@ internal static class ShadowDecisionSnapshot
                 ["affliction"] = card.Affliction?.Id.Entry,
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
                 ["current_cost"] = Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)),
+                ["local_cost_state"] = CaptureLocalCostState(card.EnergyCost),
                 ["default_cost"] = card.EnergyCost.Canonical,
                 ["costs_x"] = card.EnergyCost.CostsX,
                 ["base_replay_count"] = card.BaseReplayCount,
@@ -357,6 +359,32 @@ internal static class ShadowDecisionSnapshot
             result.Add(item);
         }
         return result;
+    }
+
+    private static readonly BindingFlags CostFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private static readonly FieldInfo? LocalCostBase = typeof(CardEnergyCost).GetField("_base", CostFields);
+    private static readonly FieldInfo? LocalCostModifiers = typeof(CardEnergyCost).GetField("_localModifiers", CostFields);
+
+    // The decision identity includes bypassed/X modifiers too. Their lifetime
+    // and order belong to the engine state independently of today's cost.
+    private static JsonObject CaptureLocalCostState(CardEnergyCost cost)
+    {
+        if (LocalCostBase?.GetValue(cost) is not int baseCost ||
+            LocalCostModifiers?.GetValue(cost) is not IReadOnlyList<LocalCostModifier> modifiers)
+            throw new InvalidOperationException("Host local energy-cost lifecycle is unavailable.");
+
+        JsonArray ordered = new JsonArray();
+        foreach (LocalCostModifier modifier in modifiers)
+        {
+            ordered.Add(new JsonObject
+            {
+                ["amount"] = modifier.Amount,
+                ["type"] = (int)modifier.Type,
+                ["expiration"] = (int)modifier.Expiration,
+                ["reduce_only"] = modifier.IsReduceOnly
+            });
+        }
+        return new JsonObject { ["base"] = baseCost, ["modifiers"] = ordered };
     }
 
     private static int? SnapshotForgeInt(CardModel card, string field)

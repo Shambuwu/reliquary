@@ -98,6 +98,8 @@ const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostCl
   read('headless/spirenet-patches/ShadowDecisionSnapshot.cs')
 ]);
 
+assert.ok(decisionSnapshot.includes('["local_cost_state"] = CaptureLocalCostState(card.EnergyCost)'),
+  'same current cost with different modifier lifetime must enter the serialized decision identity');
 assert.ok(titleBar.includes("id: 'spirenet', label: 'SpireNet', to: '/spirenet'"));
 assert.ok(app.includes("path: '/spirenet'"));
 assert.ok(app.includes('component: SpireNet'));

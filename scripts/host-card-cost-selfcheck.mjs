@@ -27,6 +27,7 @@ export async function checkHostCardCosts(fixtures,regentFixtures=[], replayFixtu
     await writeFile(join(dir,'replay-fixtures.json'),JSON.stringify(replayFixtures))
     await writeFile(join(dir,'Program.cs'),`using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text.Json.Nodes;
 [Flags] enum CostModifiers { None=0, Local=2, Global=4, All=-1 }
 class ModelId { public string Entry="ROCKET_PUNCH"; }
@@ -52,7 +53,14 @@ namespace MegaCrit.Sts2.Core.Models.Cards {
 // Source contract: CardEnergyCost.GetWithModifiers + LocalCostModifier.Modify,
 // hongyipan152/STS2SourceCode d3db818409984371aa5582b94c55877ee2f72e3e.
 class CardEnergyCost {
- public int Base, Canonical; public bool CostsX; public JsonArray Locals=new();
+ private int _base;
+ private readonly List<LocalCostModifier> _localModifiers = new();
+ public int Base { get => _base; set => _base = value; }
+ public int Canonical; public bool CostsX; public JsonArray Locals=new();
+ public void AddLocal(LocalCostModifier modifier) {
+  _localModifiers.Add(modifier);
+  Locals.Add(new JsonObject { ["amount"]=modifier.Amount, ["type"]=modifier.Type, ["reduceOnly"]=modifier.IsReduceOnly });
+ }
  public int GetWithModifiers(CostModifiers flags) {
   int n=Base;
   if(n<0 || CostsX)return n;
@@ -65,12 +73,52 @@ class CardEnergyCost {
   return Math.Max(0,n);
  }
 }
+record LocalCostModifier(int Amount, int Type, int Expiration, bool IsReduceOnly);
 class Program {
 ${compare}
 ${helpers}
 ${cards}
  static void Must(bool value,string label) {if(!value)throw new Exception(label);}
  static void Main(string[] args) {
+  JsonObject Lifetime(params LocalCostModifier[] modifiers) {
+   var card = new CardModel { EnergyCost = new() { Base=2, Canonical=2 } };
+   foreach (var modifier in modifiers) card.EnergyCost.AddLocal(modifier);
+   return Cards(new[]{card})[0]!.AsObject();
+  }
+  var freeUntilPlayed = Lifetime(new LocalCostModifier(0,1,4,false));
+  foreach (int expiry in new[]{0,2,6}) {
+   var later = Lifetime(new LocalCostModifier(0,1,expiry,false));
+   Must(freeUntilPlayed["current_cost"]!.GetValue<int>() == 0 && later["current_cost"]!.GetValue<int>() == 0,
+     "same local cost before cleanup");
+   Must(freeUntilPlayed.ToJsonString() != later.ToJsonString(), "expiration alone changes decision identity");
+   Must(later["local_cost_state"]!["modifiers"]![0]!["expiration"]!.GetValue<int>() == expiry,
+     "exact expiration flags including permanent zero");
+  }
+  var absolute = new LocalCostModifier(0,1,2,false);
+  var relative = new LocalCostModifier(-2,2,4,false);
+  var forward = Lifetime(absolute,relative);
+  var reverse = Lifetime(relative,absolute);
+  var maskedAmount = Lifetime(relative with { Amount=-3 },absolute);
+  Must(forward["current_cost"]!.GetValue<int>() == 0 && reverse["current_cost"]!.GetValue<int>() == 0 &&
+    maskedAmount["current_cost"]!.GetValue<int>() == 0, "clamping hides order and amount changes from current cost");
+  Must(forward.ToJsonString() != reverse.ToJsonString(),
+    "ordered zero-cost modifiers differ even when clamping hides the difference");
+  Must(reverse.ToJsonString() != maskedAmount.ToJsonString(),
+    "masked modifier amount changes decision identity");
+  var reduceOnly = Lifetime(new LocalCostModifier(0,1,4,true));
+  Must(reduceOnly["current_cost"]!.GetValue<int>() == 0 &&
+    reduceOnly.ToJsonString() != freeUntilPlayed.ToJsonString() &&
+    reduceOnly["local_cost_state"]!["modifiers"]![0]!["reduce_only"]!.GetValue<bool>(),
+    "reduce-only flag must differ even when current costs match");
+  var cheaperBase = new CardModel { EnergyCost = new() { Base=1,Canonical=2 } };
+  cheaperBase.EnergyCost.AddLocal(new LocalCostModifier(0,1,4,false));
+  var baseState = Cards(new[]{cheaperBase})[0]!.AsObject();
+  Must(baseState["current_cost"]!.GetValue<int>() == 0 &&
+    baseState["local_cost_state"]!["base"]!.GetValue<int>() == 1 &&
+    baseState.ToJsonString() != freeUntilPlayed.ToJsonString(), "base cost is not canonical or current cost");
+  var noMods = Lifetime();
+  Must(noMods["local_cost_state"]!["modifiers"]!.AsArray().Count == 0 &&
+    noMods["local_cost_state"]!["base"]!.GetValue<int>() == 2, "known empty modifier list");
   var genetic = new MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm();
   var improved = new MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm { CurrentBlock = 7, IncreasedBlock = 6 };
   var actualGenetics = new CardModel[] { genetic, improved };

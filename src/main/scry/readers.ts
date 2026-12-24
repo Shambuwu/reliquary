@@ -1696,10 +1696,10 @@ export interface RawItem {
   cost?: number
   isHovered: boolean
   /**
-   * Anchor as a fraction [0..1] of the game window. This is the item's CENTRE:
-   * StS2 item controls are centre-anchored, so getGlobalPosition() returns the
-   * centre, not the top-left. Consumers must offset by w/h to place a tip beside
-   * the item (mirrors the original's getCanvasItemData + useHoverTipPosition).
+   * Anchor as a fraction of the game window, expected by consumers to be the
+   * item's centre. Control global positions for card and Skip rectangles are
+   * top-left and require the half-size offset. A measured slot rectangle is
+   * not necessarily the rendered card-art/hitbox transform (e.g. shop hover).
    */
   cx: number
   cy: number
@@ -1862,7 +1862,8 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       const control = slot.getControl()
       if (!control.isVisible()) continue
       const { cx, cy, w, h } = itemFraction(screenSize, control, control)
-      items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
+      // The measured slot position is top-left; card badge panels consume centres.
+      items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx: cx + w / 2, cy: cy + h / 2, w, h })
     }
     for (const slot of inv.getRelicSlots()) {
       const id = safe(() => slot.getRelicId(), null)

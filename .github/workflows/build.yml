@@ -115,17 +115,24 @@ jobs:
             exit 1
           fi
 
-      # On a v* tag this publishes the installer AND latest.yml to the GitHub
-      # Release. latest.yml is the update feed electron-updater polls, so a
-      # release without it is invisible to already-installed clients.
+      # Public CI runs the source tests and build above, but must not package
+      # or distribute installers containing the bundled third-party modules.
+      # The private build flow is available only in a genuinely private repo.
       - name: Package Windows installer (electron-builder, NSIS)
-        run: npx electron-builder --win nsis --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+        if: ${{ github.event.repository.private == true }}
+        run: npx electron-builder --win nsis --publish ${{ github.event.repository.private == true && startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
         env:
           # Unsigned build — don't attempt cert auto-discovery.
           CSC_IDENTITY_AUTO_DISCOVERY: false
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Explain public artifact hold
+        if: ${{ github.event.repository.private != true }}
+        shell: bash
+        run: echo 'Source checks completed; installer packaging and upload disabled in public CI.'
+
       - name: Upload installer artifact
+        if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@v4
         with:
           name: Reliquary-windows-installer
@@ -136,7 +143,7 @@ jobs:
 
       # On a version tag (e.g. v0.1.0), attach the installer to a GitHub Release.
       - name: Attach installer to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ github.event.repository.private == true && startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@v2
         with:
           files: release/*.exe

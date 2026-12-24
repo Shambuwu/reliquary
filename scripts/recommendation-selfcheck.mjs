@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests, runWatchlistRetryTests, runAggregateRefreshTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, merchantLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests, runWatchlistRetryTests, runAggregateRefreshTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -33,7 +33,8 @@ import { WatchlistPanel } from './src/renderer/src/overlays/sts2/WatchlistPanel'
 export const renderWatchlist = (items, extra = {}) => renderToStaticMarkup(React.createElement(WatchlistPanel, {items, pending:false, cardData:null,...extra}));
 import { recommendationScore } from './src/shared/recommendationScore';
 import { applyCardRecommendation } from './src/main/scry/recommendationPanel';
-export const renderSkip = (panel, extra = {}) => renderToStaticMarkup(React.createElement(StatPanels, {panels:[panel],showHoverPanels:false,...extra}));
+export const renderPanel = (panel, extra = {}) => renderToStaticMarkup(React.createElement(StatPanels, {panels:[panel],showHoverPanels:false,...extra}));
+export const renderSkip = renderPanel;
 const panel = { isCard: true, id: 'A', header: 'A', x: .5, y: .5, w: .2, h: .4, isHovered: false, rows: [], badge: { pickRate: 44, runWinDelta: 3 } };
 applyCardRecommendation(panel, recommendationScore({ baseline: 65, pair: {base: .25, score: .5}, coach: 80 }));
 export const badSizes = [0, -1, NaN, Infinity, 2].map(w => renderToStaticMarkup(React.createElement(StatPanels, {panels: [{...panel, w}], showHoverPanels: false})));
@@ -49,6 +50,14 @@ const uiRequire = (id) => id === 'styled-components'
   ? Object.assign(require(id).default, require(id)) : require(id);
 runInNewContext(ui.outputFiles[0].text, {module: rendered, exports: rendered.exports, require: uiRequire, console, process, window:{innerWidth:1920,innerHeight:1080,localStorage:{getItem:()=>null}}});
 const assert = require('node:assert/strict');
+const merchant = mod.exports.merchantLayoutFixture().panels[0]
+assert.equal(merchant.x,.7,'merchant slot centre includes half the measured width')
+assert.equal(merchant.y,.4,'merchant slot centre includes half the measured height')
+const merchantHtml = rendered.exports.renderPanel(merchant)
+const anchor = merchantHtml.match(/left:70%;top:calc\(([\d.]+)% \+ 6px\)/)
+assert.ok(anchor && Math.abs(Number(anchor[1]) - 60) < 1e-9, 'metrics anchor uses the measured slot centre and bottom')
+assert.equal(rendered.exports.renderPanel(mod.exports.merchantLayoutFixture(2).panels[0]),merchantHtml)
+assert.equal(mod.exports.merchantLayoutFixture(1,false).panels.length,0)
 const watchHtml = rendered.exports.renderWatchlist(watchlistFixtures.partial,{retrying:true});
 assert.ok(watchHtml.includes('Some recommendation data unavailable'));
 assert.ok(watchHtml.includes('>A<'),'baseline-only card actually renders');
@@ -62,7 +71,7 @@ const invalid = {...watchlistFixtures.partial[0],id:'BAD',name:'Malformed',syner
 assert.ok(!rendered.exports.renderWatchlist([invalid],{retrying:true}).includes('Malformed'));
 console.log('Production WatchlistPanel renders nullable baseline/coach evidence, genuine zero, and unavailable/retrying separately.');
 
-assert.ok(rendered.exports.html.includes('A: score 93'));
+assert.ok(rendered.exports.html.includes('A: card rating 93 out of 100'));
 assert.ok(rendered.exports.html.includes('3/3 sources: community, pairwise, coach; heuristic, uncalibrated'));
 assert.ok(rendered.exports.html.includes('44.0%'));
 console.log('Production StatPanels rendered score, evidence coverage and retained pickrate passed.');
@@ -118,7 +127,7 @@ console.log('Skip reader → provider → renderer: button centre/bottom, scalin
 await import('./badge-readability-selfcheck.mjs');
 
 const sparseHtml = rendered.exports.renderSkip(sparseContextPanel);
-assert.ok(sparseHtml.includes('A: score 80'));
+assert.ok(sparseHtml.includes('A: card rating 80 out of 100'));
 assert.ok(sparseHtml.includes('2/3 sources: community, pairwise'));
 assert.ok(!sparseHtml.includes('community, pairwise, coach'));
 

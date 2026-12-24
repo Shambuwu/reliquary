@@ -637,7 +637,7 @@ export interface SpireNetRuntimeState {
 export type Sts2CombatAdvisorStepKind =
   | 'play-card' | 'use-potion' | 'discard-potion' | 'discard-card' | 'remove-card'
   | 'upgrade-card' | 'transform-card' | 'enchant-card' | 'select-card'
-  | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
+  | 'confirm-selection' | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
 
 /** One actual SpireNet legal action, including its target or card-selection context. */
 export interface CombatAdvisorCardModifiers {
@@ -648,6 +648,8 @@ export interface CombatAdvisorCardModifiers {
 export interface Sts2CombatAdvisorStep {
   /** Null means an older or incomplete host snapshot. */
   cardModifiers?: CombatAdvisorCardModifiers | null
+  /** Multiple legal selector rows share the displayed card model and upgrade. */
+  sameNamedSelectionOptions?: boolean
   kind: Sts2CombatAdvisorStepKind
   label: string
   verb: string
@@ -676,6 +678,8 @@ export interface Sts2CombatAdvisorStep {
   /** Foul Potion HP observed around the verified engine branch. */
   potionHp?: { before: number; after: number }
   potionDefeat?: boolean
+  /** A verified surviving successor has an empty slot that held a Fairy. */
+  fairyConsumed?: boolean
   /** Engine-reported star balance immediately before this action. */
   starsBefore?: number | null
   /** Engine-reported star balance at a verified same-turn next decision. Never inferred from card text. */
@@ -683,6 +687,7 @@ export interface Sts2CombatAdvisorStep {
 }
 
 export interface Sts2HeadlessAdvisorState {
+  diagnosticKind?: 'replay-retrying' | 'state-mismatch' | 'host-repair'
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
   replayEvents: number

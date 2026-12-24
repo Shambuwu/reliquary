@@ -1,5 +1,19 @@
 import type { Sts2HeadlessAdvisorState } from '@shared/types'
 
+/** Describe only an explicit host status or our independent root proof's
+ * known missing-field / different-field result. Never diagnose a retry as
+ * a state mismatch or prescribe repair for an unrelated error. */
+export function rejectedDiagnosticKind(
+  hostStatus: string, hostMatched: boolean | undefined, classProofFailure: string | null
+): Sts2HeadlessAdvisorState['diagnosticKind'] {
+  if (hostMatched === true && classProofFailure) {
+    if (classProofFailure.startsWith('Repair SpireNet to verify ') &&
+        classProofFailure.endsWith(' (host decision snapshot omitted the observation).')) return 'host-repair'
+    if (classProofFailure.endsWith(' differs from the host decision snapshot. Policy output was not requested.')) return 'state-mismatch'
+  }
+  return hostStatus === 'state_mismatch' ? 'state-mismatch' : undefined
+}
+
 /**
  * Merge an advisor update. Keep reference and timestamp for semantically equal
  * wire state: repeated idle/preparing/rejected polls are not new information.
@@ -17,6 +31,7 @@ export function mergeHeadlessAdvisorState(
     update.recommendation === undefined
   const next = {
     ...previous,
+    ...(update.status !== undefined ? { diagnosticKind: undefined } : {}),
     ...update,
     ...(clearOldRecommendation ? {
       turnNote: undefined,
