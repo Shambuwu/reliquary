@@ -103,7 +103,9 @@ export function runWindowsSnapshotIntegration(reply: any){
   assert.equal(parsed.players[2].net_id,'18446744073709551615')
   assert.equal(parsed.players[0].rng.seed,'9007199254740993')
   assert.ok(twoSeatCheckpoint(candidate.checkpoint.json,candidate.replay,candidate.proof.savedRoster,candidate.proof.localId,42))
-  assert.equal(parsed.map_point_history[0][0].player_stats[0].player_id,'76561198000000001')
+  // The host consumes the untouched JSON; the metadata parser only retains
+  // roster/RNG tokens. Check the original history token independently.
+  assert.match(candidate.checkpoint.json,/"player_id":76561198000000001(?:[,}])/)
   assert.equal(parsed.visited_map_coords[0].col,2)
   assert.ok(matchSnapshotCandidate(r,observed(r,reply.proof,reply.liveAddresses),candidate))
   console.log('WINDOWS_COOP_SNAPSHOT_INTEGRATION: PASS actual C# typed game graph → private TS replay/checkpoint admission.')
