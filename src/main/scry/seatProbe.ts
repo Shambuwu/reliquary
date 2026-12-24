@@ -71,6 +71,27 @@ function sampleChecksums(replay:ScryObject,delta:ReplaySeatFence){
   return result
 }
 
+/** The exact v0.115 host/client classes have a computed Type getter
+ * (not a stored field). Use their pinned CLR class identities even when that
+ * getter is unavailable to Scry. Any observed conflicting role rejects. */
+function readSaveOwner(manager:ScryObject): 'host'|'guest'|'unknown' {
+  try {
+    let raw:unknown
+    try { raw=manager.unsafe('NetService') } catch { /* try exact AutoProperty backing field */ }
+    if(raw===undefined||raw===null) raw=manager.unsafe('<NetService>k__BackingField')
+    if(raw===null||typeof raw!=='object')return 'unknown'
+    const service=new ScryObject(raw)
+    const role=service.className==='MegaCrit.Sts2.Core.Multiplayer.NetHostGameService'?'host':
+      service.className==='MegaCrit.Sts2.Core.Multiplayer.NetClientGameService'?'guest':'unknown'
+    if(role==='unknown')return role
+    let type:unknown
+    try{type=service.unsafe('Type')}catch{return role}
+    if(type===null||type===undefined)return role
+    if(typeof type==='object')type=new ScryObject(type).unsafe('value__')
+    return type===(role==='host'?2:3)?role:'unknown'
+  }catch{return 'unknown'}
+}
+
 function sampleSeatContext(context: GodotContext, delta: ReplaySeatFence, includeMetrics = false) {
   const scene = NGame.getInstance(context).getCurrentScene()
   if (scene?.className !== NRun.ClassName) return null
@@ -87,15 +108,7 @@ function sampleSeatContext(context: GodotContext, delta: ReplaySeatFence, includ
   const local = LocalContext.NetId(context)
   if (local === null) return null
   if (local === undefined) throw new MalformedSeatProof()
-  let saveOwner: 'host' | 'guest' | 'unknown' = 'unknown'
-  if (includeMetrics) {
-    // NetGameType: None=0, Singleplayer=1, Host=2, Client=3, Replay=4.
-    // Only the real host writes current_run_mp.save on this pinned build.
-    try {
-      const type = new ScryObject(manager.object('NetService')).number('Type')
-      saveOwner = type === 2 ? 'host' : type === 3 ? 'guest' : 'unknown'
-    } catch { /* a missing role is not a host */ }
-  }
+  const saveOwner = includeMetrics ? readSaveOwner(manager) : 'unknown'
   const eventList = replay.Events
   const eventVersion = eventList.version
   if (!Number.isInteger(eventVersion) || !Number.isSafeInteger(eventList.length) || eventList.length < 0) {

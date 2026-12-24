@@ -44,7 +44,7 @@ function fixture() {
   ]
   const eventList = list(entries)
   const replay = new Native({serializableRun: checkpoint, events: eventList, checksumData:list([new Native({checksumData:new Native({id:9,checksum:0xffffffff})})]), version: 'v0.115.0', gitCommit: '5b7e59a8'})
-  const manager = new Native({_startTime: 1, NetService:new Native({Type:2}), CombatReplayWriter: new Native({_replay: replay})})
+  const manager = new Native({_startTime: 1, NetService:new Native({},'MegaCrit.Sts2.Core.Multiplayer.NetHostGameService'), CombatReplayWriter: new Native({_replay: replay})})
   const run = new Native({
     _state: new Native({_players: liveRoster}), _roomContainer: null,
     GlobalUi: new Native({Overlays: new Native({_overlays: list([])})})
@@ -79,9 +79,19 @@ export function runSeatProbeTests() {
       {seat:1,currentHp:55,maxHp:70,block:2,energy:3,maxEnergy:3,stars:0}] })
   const guestSeatOne = fixture()
   guestSeatOne.checkpoint.fields.Players = list([new Native({NetId:guestSeatOne.host}),new Native({NetId:guestSeatOne.guest})])
-  guestSeatOne.manager.fields.NetService = new Native({Type:3})
+  guestSeatOne.manager.fields.NetService = new Native({},'MegaCrit.Sts2.Core.Multiplayer.NetClientGameService')
   assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.localSeat,1)
   assert.equal(readMultiplayerCheckpointContext(guestSeatOne.context,guestSeatOne.raw)?.saveOwner,'guest')
+  const contradictory=fixture()
+  contradictory.manager.fields.NetService=new Native({Type:3},'MegaCrit.Sts2.Core.Multiplayer.NetHostGameService')
+  assert.equal(readMultiplayerCheckpointContext(contradictory.context,contradictory.raw)?.saveOwner,'unknown')
+  const unknownClass=fixture()
+  unknownClass.manager.fields.NetService=new Native({Type:2},'FixtureService')
+  assert.equal(readMultiplayerCheckpointContext(unknownClass.context,unknownClass.raw)?.saveOwner,'unknown')
+  const backingRole=fixture()
+  backingRole.manager.fields['<NetService>k__BackingField']=new Native({},'MegaCrit.Sts2.Core.Multiplayer.NetHostGameService')
+  delete backingRole.manager.fields.NetService
+  assert.equal(readMultiplayerCheckpointContext(backingRole.context,backingRole.raw)?.saveOwner,'host')
   for(const count of [3,4]){
     const team=fixture()
     const ids=[team.host,team.guest,9007199254740993n,18446744073709551615n].slice(0,count)
@@ -94,13 +104,15 @@ export function runSeatProbeTests() {
     Object.assign(team.liveRoster.fields,teamList.fields)
     // Unique local seat is the last player even with same-class teammates.
     team.local.fields.NetId=ids[count-1]
-    team.manager.fields.NetService=new Native({Type:3})
+    team.manager.fields.NetService=new Native({},'MegaCrit.Sts2.Core.Multiplayer.NetClientGameService')
     team.checkpoint.fields.Players=list(ids.map(NetId=>new Native({NetId})))
     const multi=readMultiplayerCheckpointContext(team.context,{...team.raw,checkpointPlayerCount:count})
     assert.equal(multi?.localSeat,count-1)
     assert.equal(multi?.metrics.length,count)
     assert.equal(multi?.savedRoster[count-1],String(ids[count-1]))
     assert.equal(multi?.metrics[count-1]?.currentHp,12+count-1)
+    team.manager.fields.NetService=new Native({},'MegaCrit.Sts2.Core.Multiplayer.NetHostGameService')
+    assert.equal(readMultiplayerCheckpointContext(team.context,{...team.raw,checkpointPlayerCount:count})?.saveOwner,'host')
   }
   assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,eventCount:f.raw.eventCount+1}),null)
   assert.equal(readMultiplayerCheckpointContext(f.context,{...f.raw,gitCommit:'not-pinned'}),null)

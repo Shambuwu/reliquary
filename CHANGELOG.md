@@ -2,6 +2,11 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.119 — multiplayer host/guest role compatibility (test candidate)
+
+- The pinned game's host and client service classes expose a computed Type getter, not a stored field. Recognize their exact native CLR class identities when that getter is unavailable; an observed contradictory value or unknown service remains unverified. Read the exact NetService auto-property backing field only when needed.
+- Regression fixtures cover absent getters, conflicting roles, unknown classes, backing-field access and host/guest for three and four players. Retains the 2–4-player isolated MCR prefix and immediate local-action beta. Repair SpireNet if not already repaired for the 0.10.117+ beta host; real live verification remains required.
+
 ## 0.10.118 — three- and four-player co-op beta (test candidate)
 
 - Extend the exact original MCR replay, guest native checkpoint and host save admission to 2–4 players. Verify the complete ordered roster, full per-seat metrics, reward/choice counters and original combat checksums for every recorded participant. Retain the local player identity even for identical characters and guest seat 2 or 3.
