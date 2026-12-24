@@ -1229,28 +1229,38 @@ export class LocalContext {
  * isolated here.
  */
 export class CombatReplayEventModel extends ScryObject {
-  get EventType(): number {
-    return this.field('eventType') as number
+  get EventType(): number | null {
+    return replayInteger(this.field('eventType', true))
   }
   get PlayerId(): string | null {
-    const value = this.field('playerId', true)
-    return value === null || value === undefined ? null : String(value)
+    const value = replayScalar(this.field('playerId', true))
+    // CLR ulong can exceed the JS safe integer range; never stringify an
+    // unreadable wrapper or an already rounded 64-bit Number as an owner ID.
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) return null
+    if (typeof value === 'string' && !/^\d+$/.test(value)) return null
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') return null
+    try {
+      const id = BigInt(value)
+      return id >= 0n && id <= 0xffffffffffffffffn ? id.toString() : null
+    } catch { return null }
   }
   get Action(): ScryObject | null {
     const value = this.field('action', true)
     return value ? new ScryObject(value) : null
   }
   get HookId(): number | null {
-    return this.field('hookId', true) as number | null
+    return replayUInt32(this.field('hookId', true))
   }
   get ActionId(): number | null {
-    return this.field('actionId', true) as number | null
+    return replayUInt32(this.field('actionId', true))
   }
   get GameActionType(): number | null {
-    return this.field('gameActionType', true) as number | null
+    // v0.115 GameActionType is a five-member enum (None through Any).
+    const type = replayInteger(this.field('gameActionType', true))
+    return type !== null && type >= 0 && type <= 4 ? type : null
   }
   get ChoiceId(): number | null {
-    return replayInteger(this.field('choiceId', true))
+    return replayUInt32(this.field('choiceId', true))
   }
 
   get ChoiceResult(): ReplayChoice | null {
@@ -1258,24 +1268,50 @@ export class CombatReplayEventModel extends ScryObject {
     if (!raw) return null
     const direct = new ReplayChoice(raw)
     // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
-    if (direct.ChoiceType !== null) return direct
-    if (direct.field('hasValue', true) !== true) return null
-    return new ReplayChoice(direct.object('value'))
+    // An explicit hasValue=false must win over any stale backing value.
+    const hasValue = replayMember(direct, 'hasValue')
+    if (hasValue === false) return null
+    if (hasValue === true) {
+      const inner = replayMember(direct, 'value')
+      return inner && typeof inner === 'object' ? new ReplayChoice(inner) : null
+    }
+    return direct.ChoiceType !== null ? direct : null
   }
 }
 
+/** Read the known CLR members via Scry's get()-backed access only. */
+function replayMember(owner: ScryObject, key: string): unknown {
+  try { return owner.field(key, true) }
+  catch { return null }
+}
+
+/**
+ * The v0.115 CombatReplayEvent contains nullable uint/ulong and enum
+ * fields. A native value may already be unboxed, may expose the CLR
+ * Nullable<T> hasValue/value members, or may expose enum value__.
+ * Unwrap only these recognized forms, bounded and without defaulting
+ * null to zero. A Nullable<T> with false never exposes its backing value.
+ */
+function replayScalar(value: unknown, depth = 0): number | bigint | string | null {
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'string') return value
+  if (depth >= 4 || !value || typeof value !== 'object') return null
+  const boxed = new ScryObject(value)
+  const hasValue = replayMember(boxed, 'hasValue')
+  if (hasValue === false) return null
+  if (hasValue === true) return replayScalar(replayMember(boxed, 'value'), depth + 1)
+  if (hasValue !== null) return null
+  return replayScalar(replayMember(boxed, 'value__'), depth + 1)
+}
+
 function replayInteger(value: unknown): number | null {
-  if (value && typeof value === 'object') {
-    const boxed = new ScryObject(value)
-    try {
-      value = boxed.field('value__') // CLR enum
-    } catch {
-      if (boxed.field('hasValue', true) !== true) return null
-      value = boxed.field('value')
-    }
-  }
-  const n = typeof value === 'bigint' ? Number(value) : value
+  const scalar = replayScalar(value)
+  const n = typeof scalar === 'bigint' ? Number(scalar) : scalar
   return typeof n === 'number' && Number.isSafeInteger(n) ? n : null
+}
+
+function replayUInt32(value: unknown): number | null {
+  const n = replayInteger(value)
+  return n !== null && n >= 0 && n <= 0xffffffff ? n : null
 }
 
 class ReplayChoice extends ScryObject {

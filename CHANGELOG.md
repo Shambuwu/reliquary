@@ -2,6 +2,11 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.98 — nullable replay hook fields (test candidate)
+
+- Normalize exact CLR scalar values from replay event 2 (HookAction), including nullable unsigned IDs and boxed action enums. Preserve zero and full 64-bit player identity. A truly incomplete or malformed event still pauses, with the unreadable field named.
+- Source-confirmed v0.115 shapes and a synthetic event-11 reproduction pass the production read/retry path, without changing the strict host verifier. Live Regent replay still needs confirmation. This build retains the 0.10.97 Skip UI.
+
 ## 0.10.97 — clearer Skip choice guidance (review candidate)
 
 - The centered Skip badge leads with “Consider Skip”, “Consider [card]”, or “Uncertain” instead of a block of historical statistics. Guidance uses existing card rating bands, not an independently measured Skip outcome.

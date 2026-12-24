@@ -5,7 +5,7 @@ on:
     branches: [main, spirenet-policy-integration]
     tags: ['v*']
   pull_request:
-    branches: [main, spirenet-policy-integration, fix/card-modifier-readability, fix/recommendation-score-evidence, fix/card-badge-bounds, fix/skip-abstention, fix/search-diagnostics, fix/badge-readability, fix/local-card-cost-parity, fix/skip-context-anchor]
+    branches: [main, spirenet-policy-integration, fix/card-modifier-readability, fix/recommendation-score-evidence, fix/card-badge-bounds, fix/skip-abstention, fix/search-diagnostics, fix/badge-readability, fix/local-card-cost-parity, fix/skip-context-anchor, fix/skip-guidance-review]
   workflow_dispatch:
 
 concurrency:
