@@ -92,6 +92,7 @@ import { List, ScryObject } from './scryObject'
 import {
   CombatManager,
   CombatReplayEventModel,
+  readReplayNetCardIndex,
   NCombatRoom,
   NEventRoom,
   NGame,
@@ -846,7 +847,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
           let modelId: string | null = null;
 
           if (cardRead.ok && cardRead.value) {
-            cardIndex = safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null);
+            cardIndex = safeReplay(() => readReplayNetCardIndex(cardRead.value!, "CombatCardIndex"), null);
             if (!Number.isInteger(cardIndex)) {
               cardIndex = null;
               missing.push("card.CombatCardIndex");
@@ -962,7 +963,8 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
 
       case 4: { // CombatReplayEventType.PlayerChoice
         const choiceId = safeReplay(() => event.ChoiceId, null);
-        const choice = safeReplay(() => event.ChoiceResult, null);
+        const result = event.readChoiceResult();
+        const choice = result.choice;
         const choiceType = choice?.ChoiceType ?? null;
         const choiceIndexes = choiceType === 6 ? choice!.ChoiceIndexes : null;
         const choiceCombatCardIndexes = choiceType === 2 ? choice!.ChoiceCombatCardIndexes : null;
@@ -971,7 +973,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
         const choicePlayerId = choice && choiceType === 5 ? replayIdField(choice, "playerId").value : null;
         const missing = !playerId ? "playerId" :
           choiceId === null || choiceId < 0 || choiceId > 0xffffffff ? "choiceId" :
-          !choice ? "playerChoiceResult" :
+          !choice ? (result.diagnostic ?? "playerChoiceResult") :
           choiceType === 1 ? (choiceCanonicalCardIds ? null : "canonicalCards") :
           choiceType === 2 ? (choiceCombatCardIndexes ? null : "combatCards") :
           choiceType === 3 ? (choiceDeckCardIndexes ? null : "deckCards") :
