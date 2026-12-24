@@ -176,7 +176,9 @@ const rawCallbackStart = main.indexOf('onRaw: (raw: RawSnapshot, ctx: RawTapCont
 const rawCallbackEnd = main.indexOf('onRawSignal:', rawCallbackStart);
 assert.ok(rawCallbackStart >= 0 && rawCallbackEnd > rawCallbackStart, 'raw poll callback must remain present');
 const rawCallback = main.slice(rawCallbackStart, rawCallbackEnd);
-const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = raw');
+const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = replayCheckpoint?.verifiedCoopReplay');
+assert.match(rawCallback, /latestRawCombatSnapshot = replayCheckpoint\?\.verifiedCoopReplay\s*\? \{\.\.\.raw,combatReplay:replayCheckpoint\.verifiedCoopReplay\} : raw/, 'only this poll’s private validated replay may replace its raw replay');
+assert.ok(rawCallback.includes('recorder?.observe(raw, ctx)'), 'journal must continue receiving the unmodified raw snapshot');
 const rawVerifyIndex = rawCallback.indexOf('tryVerifyLatestCombat(ctx.seq)');
 assert.ok(rawInstallIndex >= 0 && rawVerifyIndex > rawInstallIndex, 'live verification must run only after the current raw poll is installed');
 assert.ok(main.includes('headlessStabilityCandidatePolls < 2'), 'policy inference must wait for two stable raw polls');
