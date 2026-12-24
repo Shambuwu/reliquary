@@ -173,7 +173,10 @@ report the exact mismatch and supported game profile; see [combat diagnostics](d
 and [local card-cost parity](docs/card-cost-parity.md).
 Class-specific audit coverage and remaining test cases: [Regent](docs/regent-combat-coverage.md),
 [Silent](docs/silent-combat-coverage.md), [Ironclad](docs/ironclad-combat-coverage.md),
-[Necrobinder](docs/necrobinder-combat-coverage.md), [Defect](docs/defect-combat-coverage.md).
+[Necrobinder](docs/necrobinder-combat-coverage.md), [Defect](docs/defect-combat-coverage.md),
+[Fool](docs/fool-combat-coverage.md).
+[All potion coverage](docs/potion-combat-coverage.md) inventories the 67 non-deprecated, non-mock potion models;
+[card replay-count parity](docs/card-replay-count-parity.md) documents independent base and temporary counters.
 [Attack Potion replay coverage](docs/attack-potion-replay.md) documents a targeted choice-event fixture.
 
 ### Build from source (development)

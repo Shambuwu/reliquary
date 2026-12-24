@@ -128,16 +128,20 @@ export function runCardModifierTests(): void {
   console.log('Card modifiers: 8 readable shapes, 5 unreadable shapes, torn/null piles and live amount updates passed.')
 }
 
-// CardEnergyCost/LocalCostModifier semantics: hongyipan152/STS2SourceCode
-// d3db818409984371aa5582b94c55877ee2f72e3e, src/Core/Entities/Cards/*.cs.
-// RocketPunch.AfterCardGeneratedForCombat sets a local absolute zero until
-// end-of-turn or play. None reads _base; Local applies the ordered modifiers.
+// Exact v0.115 RocketPunch.cs and CardEnergyCost.cs at source commit
+// 838dbced3bf16b02201c549e485af8ba032b5f57: owner-generated Status adds a
+// relative -1 until played, NOT an absolute zero or end-turn expiration.
+// None reads _base; Local applies the ordered modifiers. These fixtures
+// model observed snapshots, not game hook execution.
 export function runCardCostTests() {
   type Local = { amount: number; type: number; reduceOnly?: boolean }
   const nativeLocal = (m: Local) => new NativeObject({Amount:m.amount, Type:m.type, IsReduceOnly:m.reduceOnly ?? false})
   const cases: Array<{name:string; base:number; canonical?:number; x?:boolean; mods:Local[]; expected:number}> = [
     {name:'plain',base:2,mods:[],expected:2},
-    {name:'Rocket Punch status-generated discount',base:2,mods:[{amount:0,type:1}],expected:0},
+    {name:'Rocket Punch one generated Status',base:2,mods:[{amount:-1,type:2}],expected:1},
+    {name:'Rocket Punch two generated Statuses',base:2,mods:[{amount:-1,type:2},{amount:-1,type:2}],expected:0},
+    {name:'Rocket Punch retained until played after EndTurn',base:2,mods:[{amount:-1,type:2},{amount:-1,type:2}],expected:0},
+    {name:'unrelated absolute zero',base:2,mods:[{amount:0,type:1}],expected:0},
     {name:'expired local removed',base:2,mods:[],expected:2},
     {name:'upgraded/custom base',base:1,canonical:2,mods:[],expected:1},
     {name:'relative discount',base:2,mods:[{amount:-1,type:2}],expected:1},
@@ -170,7 +174,7 @@ export function runCardCostTests() {
       const raw=card()
       raw.fields.Id=id('ROCKET_PUNCH')
       raw.fields._energyCost=new NativeObject({_base:2,Canonical:2,CostsX:false,
-        _localModifiers:new NativeList(i===slot?[nativeLocal({amount:0,type:1})]:[])})
+        _localModifiers:new NativeList(i===slot?[nativeLocal({amount:-1,type:2}),nativeLocal({amount:-1,type:2})]:[])})
       return new NativeObject(raw.fields,'RocketPunch','rocket-'+i)
     })
     const result=buildHeadlessLiveState(snapshot(new NativeList(natives),pileName))
@@ -182,7 +186,7 @@ export function runCardCostTests() {
     assert.equal(cards[slot].default_cost,2)
     // Contract reproduction: the old host's None result was _base=2.
     assert.notEqual(cards[slot].current_cost,2,'Old unmodified host cost must reject the discounted card')
-    assert.equal(cards[slot].current_cost,Math.max(0,0),'Local absolute-zero host contract matches')
+    assert.equal(cards[slot].current_cost,Math.max(0,0),'Local stacked relative-discount host contract matches')
   }
   for(const bad of ['missing','unknown type','mutating'] as const) {
     const locals=new NativeList(bad==='missing'?[null]:[nativeLocal({amount:0,type:bad==='unknown type'?99:1})])
@@ -192,7 +196,7 @@ export function runCardCostTests() {
     assert.equal(toCardData(new CardModel(native)),null,bad)
     assert.equal(buildHeadlessLiveState(snapshot(new NativeList([native]))).ok,false,bad+' stays fail-closed')
   }
-  console.log('Card cost parity: 12 local-cost contracts, draw[16]/hand[5] ordered duplicates, JSON preservation and incomplete modifiers passed.')
+  console.log('Card cost parity: ' + cases.length + ' local-cost contracts, stacked Rocket Punch discounts, draw[16]/hand[5] ordered duplicates, JSON preservation and incomplete modifiers passed.')
   return fixtures
 }
 
@@ -330,5 +334,66 @@ export function runIroncladRelicStateTests() {
   assert.deepEqual(ordered.map(r=>r.id),cases.map(c=>c.id))
   cases.forEach((c,i)=>assert.equal(ordered[i]![c.key],i!==1))
   console.log('Ironclad relic parity: 6 exact booleans, unknown/malformed/torn reads, identity guard and ordered live inventory passed.')
+  return fixtures
+}
+
+// Source-grounded: v0.115 CardModel.BaseReplayCount and ExtraReplayThisTurn
+// independently back the number of replay iterations. SoldiersStew and
+// Transfigure both increment the former, not the current-turn counter.
+export function runCardReplayCountTests() {
+  const fixtures: Array<{ name: string; expectedCards: unknown[]; counters: Array<{ base: number; extra: number }> }> = []
+  const make = (base: unknown, extra: unknown, instanceId: string) => {
+    const native = card()
+    // Soldiers Stew can modify multiple same-ID Strike instances, while Transfigure selects a single instance.
+    return new NativeObject({ ...native.fields, Id: id('STRIKE_IRONCLAD'),
+      _baseReplayCount: base, _extraReplayThisTurn: extra }, 'Strike', instanceId)
+  }
+  for (const [name, counters] of [
+    { name: 'Soldiers Stew two Strikes', counters: [{ base: 1, extra: 0 }, { base: 1, extra: 0 }] },
+    { name: 'Transfigure selected instance among duplicates', counters: [{ base: 0, extra: 1 }, { base: 2, extra: 0 }] },
+    { name: 'True zero and temporary replay only', counters: [{ base: 0, extra: 0 }, { base: 0, extra: 2 }] }
+  ].map(c => [c.name, c.counters] as const)) {
+    const native = counters.map((c, i) => make(c.base, c.extra, 'replay-card-' + i))
+    const result = buildHeadlessLiveState(snapshot(new NativeList(native), 'Hand'))
+    assert.ok(result.ok)
+    const cards = result.state.piles.hand
+    assert.deepEqual(cards.map(c => [c.base_replay_count, c.extra_replay_this_turn]), counters.map(c => [c.base, c.extra]))
+    fixtures.push({ name, counters, expectedCards: JSON.parse(JSON.stringify(cards)) })
+  }
+  const changing = make(0, 0, 'changing')
+  const before = buildHeadlessLiveState(snapshot(new NativeList([changing]), 'DrawPile'))
+  assert.ok(before.ok)
+  changing.fields._baseReplayCount = 1
+  changing.fields._extraReplayThisTurn = 2
+  const after = buildHeadlessLiveState(snapshot(new NativeList([changing]), 'DrawPile'))
+  assert.ok(after.ok)
+  assert.equal(after.state.piles.draw[0]?.base_replay_count, 1)
+  assert.equal(after.state.piles.draw[0]?.extra_replay_this_turn, 2)
+  assert.equal(before.state.piles.draw[0]?.base_replay_count, 0)
+  for (const bad of [null, undefined, -1, 1.5, '2', 0x80000000, Number.NaN]) {
+    const value = make(bad, 0, 'invalid-base')
+    if (bad === undefined) delete value.fields._baseReplayCount
+    const result = buildHeadlessLiveState(snapshot(new NativeList([value]), 'Hand'))
+    assert.ok(result.ok, 'unknown observation must preserve pile')
+    assert.equal(result.state.piles.hand[0]?.base_replay_count, undefined)
+    assert.equal(result.state.piles.hand[0]?.extra_replay_this_turn, 0)
+  }
+  const missingExtra = make(1, null, 'invalid-extra')
+  const partial = buildHeadlessLiveState(snapshot(new NativeList([missingExtra]), 'Hand'))
+  assert.ok(partial.ok)
+  assert.equal(partial.state.piles.hand[0]?.base_replay_count, 1)
+  assert.equal(partial.state.piles.hand[0]?.extra_replay_this_turn, undefined)
+  const torn = make(1, 0, 'torn')
+  let reads = 0
+  const get = torn.get.bind(torn)
+  torn.get = key => key === '_baseReplayCount' ? ++reads : get(key)
+  const unstable = buildHeadlessLiveState(snapshot(new NativeList([torn]), 'Hand'))
+  assert.ok(unstable.ok)
+  assert.equal(unstable.state.piles.hand[0]?.base_replay_count, undefined)
+  assert.equal(unstable.state.piles.hand[0]?.extra_replay_this_turn, 0)
+  const malformed = snapshot(new NativeList([make(1, 0, 'malformed')]), 'Hand')
+  malformed.pile!.hand[0]!.replayState = { baseReplayCount: -1, extraReplayThisTurn: 0 }
+  assert.equal(buildHeadlessLiveState(malformed).ok, false, 'explicit malformed transport observation cannot match')
+  console.log('Card replay count: all-class ordered instances, base/temporary separation, true zero, unknown/torn and malformed projection passed.')
   return fixtures
 }

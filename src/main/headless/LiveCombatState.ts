@@ -1,5 +1,6 @@
 import type { RawSnapshot } from '../scry/readerProtocol'
 import { isDefectCharacter, observedDefectOrbQueue, type DefectOrbQueue } from '../../shared/defectOrbQueue'
+import { isFoolCharacter, observedFoolArrowSlots, type FoolArrowSlot } from '../../shared/foolArrowSlots'
 import type { RawCard, RawCombatPower, RawEnemiesState } from '../scry/readers'
 import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
@@ -12,6 +13,8 @@ export interface HeadlessLiveState {
     stars: number
     /** Compare whenever completely observed. Native shape is not yet live-proven. */
     orb_queue?: DefectOrbQueue
+    /** Ordered independently observed Fool arrow slots, not Impaled counters or melody state. */
+    arrow_slots?: FoolArrowSlot[]
     osty?: { observed: false } | { present: false } | { present: true; current_hp: number; max_hp: number; block: number; powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }> }
     current_hp: number
     max_hp: number
@@ -65,6 +68,8 @@ export interface HeadlessCard {
   current_cost: number
   default_cost: number
   /** Optional observations; omission means unknown, not zero. */
+  base_replay_count?: number
+  extra_replay_this_turn?: number
   base_star_cost?: number
   local_star_cost?: number
   last_stars_spent?: number
@@ -106,6 +111,17 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     card.defaultCost == null
   ) return null
 
+  const replayFields = {
+    base_replay_count: card.replayState?.baseReplayCount,
+    extra_replay_this_turn: card.replayState?.extraReplayThisTurn
+  }
+  const knownReplayFields: Partial<HeadlessCard> = {}
+  for (const [key, value] of Object.entries(replayFields) as Array<[keyof typeof replayFields, number | null | undefined]>) {
+    if (value == null) continue
+    if (!Number.isSafeInteger(value) || value < 0 || value > 0x7fffffff) return null
+    knownReplayFields[key] = value
+  }
+
   const regentFields = {
     base_star_cost: card.regentState?.baseStarCost,
     local_star_cost: card.regentState?.localStarCost,
@@ -133,7 +149,8 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     costs_x: card.costsX,
     current_cost: card.cost,
     default_cost: card.defaultCost,
-    ...knownRegentFields
+    ...knownRegentFields,
+    ...knownReplayFields
   }
 }
 
@@ -213,6 +230,14 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
   const orbQueue = orbRead?.status === 'observed' ? observedDefectOrbQueue(orbRead.queue) : null
   if (defect && orbRead && orbRead.status !== 'unavailable' && !orbQueue) {
     return { ok: false, reason: 'Defect orb queue was partially read or malformed; waiting for a complete observation.' }
+  }
+
+  const fool = isFoolCharacter(raw.nGame.characterId)
+  const arrowRead = fool ? player.arrows : undefined
+  const arrowSlots = arrowRead?.status === 'observed' ? observedFoolArrowSlots(arrowRead.slots) : null
+  if (fool && arrowRead && arrowSlots === null &&
+      !(arrowRead.status === 'unavailable' && arrowRead.slots === null)) {
+    return { ok: false, reason: 'Fool arrow slots were partially read or malformed; waiting for a complete observation.' }
   }
 
   const playerPowers = completePowers(player.powers, player.powersComplete, 'Player')
@@ -301,6 +326,7 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
         max_energy: player.maxEnergy,
         stars: player.stars,
         ...(orbQueue ? { orb_queue: orbQueue } : {}),
+        ...(arrowSlots !== null ? { arrow_slots: arrowSlots } : {}),
         ...(osty ? { osty } : {}),
         current_hp: player.currentHp,
         max_hp: player.maxHp,

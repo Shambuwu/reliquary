@@ -238,6 +238,7 @@ export interface Sts2CombatPlayerState {
   maxEnergy?: number | null
   stars?: number | null
   orbQueue?: import('./defectOrbQueue').DefectOrbQueueObservation
+  arrows?: import('./foolArrowSlots').FoolArrowSlotsObservation
   osty?: { status: 'unknown' | 'absent' | 'unobserved' } | { status: 'present'; currentHp: number; maxHp: number; block: number; powers: Sts2CombatPower[] }
   currentHp: number | null
   maxHp: number | null

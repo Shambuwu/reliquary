@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Orbs;
+using MegaCrit.Sts2.Core.Entities.FoolArrows;
 using MegaCrit.Sts2.Core.Models.Orbs;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
@@ -21,6 +22,21 @@ namespace SpireHost.Search;
 /// </summary>
 internal static class ShadowDecisionSnapshot
 {
+    private static JsonArray CaptureFoolArrowSlots(System.Collections.Generic.IReadOnlyList<ArrowSlot> slots)
+    {
+        JsonArray result = new JsonArray();
+        foreach (ArrowSlot slot in slots)
+        {
+            result.Add(slot.Status switch
+            {
+                ArrowStatus.Retrieved => "retrieved",
+                ArrowStatus.Away => "away",
+                _ => throw new InvalidOperationException("Unknown host arrow status.")
+            });
+        }
+        return result;
+    }
+
     public static JsonObject Capture(RunContext ctx, Decision decision)
     {
         if (ctx.Run.CurrentRoom is not CombatRoom room || !ctx.CombatManager.IsInProgress)
@@ -184,6 +200,8 @@ internal static class ShadowDecisionSnapshot
             state["player"]!["osty"] = OstyState(player.Osty);
         if (player.Character.Id.Entry is "DEFECT" or "THE_DEFECT")
             state["player"]!["orb_queue"] = CaptureOrbQueue(pcs.OrbQueue);
+        if (player.Character.Id.Entry is "FOOL" or "THE_FOOL")
+            state["player"]!["arrow_slots"] = CaptureFoolArrowSlots(pcs.Arrows);
         // StateSignature adds hidden RNG and run internals. The serialized
         // live projection adds modifiers and lifecycle fields omitted by that hash.
         string stateSignature = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
@@ -290,7 +308,9 @@ internal static class ShadowDecisionSnapshot
                 ["affliction_amount"] = card.Affliction?.Amount ?? 0,
                 ["current_cost"] = Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)),
                 ["default_cost"] = card.EnergyCost.Canonical,
-                ["costs_x"] = card.EnergyCost.CostsX
+                ["costs_x"] = card.EnergyCost.CostsX,
+                ["base_replay_count"] = card.BaseReplayCount,
+                ["extra_replay_this_turn"] = card.ExtraReplayThisTurn
             };
             // Include the actual engine-side values in Regent decision state
             // identity, so these changes do not look like the same board.

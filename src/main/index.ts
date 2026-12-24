@@ -19,7 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
-import { sameDefectOrbQueue } from '../shared/defectOrbQueue'
+import { classStateProofFailure } from './headless/ClassStateProof'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
@@ -1003,14 +1003,9 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         })
         return
       }
-      const expectedOrbQueue = liveState.state.player.orb_queue
-      const decisionPlayer = summary.decision_snapshot?.state.player
-      const reportedOrbQueue = decisionPlayer && typeof decisionPlayer === 'object'
-        ? (decisionPlayer as Record<string, unknown>).orb_queue : undefined
-      // An older host can ignore an added expected-live field. Require its
-      // actual decision snapshot to corroborate any observed Defect queue.
-      const orbQueueProof = !expectedOrbQueue || sameDefectOrbQueue(expectedOrbQueue, reportedOrbQueue)
-      const verified = orbQueueProof && summary.ok === true &&
+      const classProofFailure = classStateProofFailure(liveState.state, summary.decision_snapshot?.state)
+      const classProof = classProofFailure === null
+      const verified = classProof && summary.ok === true &&
         summary.status === 'decision' &&
         summary.live_state_match === true &&
         summary.decision_snapshot !== null &&
@@ -1021,15 +1016,13 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       if (!verified) {
         deferFailure(attemptKey, {
           status: 'rejected',
-          detail: summary.live_state_match === true && !orbQueueProof
-            ? reportedOrbQueue === undefined
-              ? 'Repair SpireNet to verify the observed Defect orb queue (older host did not report it).'
-              : 'Defect orb queue differs from the host decision snapshot. Policy output was not requested.'
+          detail: summary.live_state_match === true && classProofFailure
+            ? classProofFailure
             : [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
               'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
           replayEvents: replay.eventCount,
           comparedFields: summary.live_state_fields_compared ?? 0,
-          liveStateMatch: summary.live_state_match === true && orbQueueProof,
+          liveStateMatch: summary.live_state_match === true && classProof,
           gameVersion: replay.version,
           gameCommit: replay.gitCommit,
           rngValidation: null,

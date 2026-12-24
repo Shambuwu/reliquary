@@ -2,6 +2,14 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.102 — Fool, potion replay and card replay-count parity (test candidate)
+
+- Fool: independently compare the exact ordered arrow slot states; clear replay-only label for unavailable access and incomplete-state rejection. Melody and Impaled history/counters are not independently observed.
+- Audit all 63 ordinary and 4 special/event/token potion models at the supported source pin; correct potion target decoding of source-backed nullable combat/player IDs. Missing or malformed values reject, explicit absence and valid zero are preserved. No legal-target or host replay bypass.
+- Verify separate observed base and temporary card replay counts for every class and ordered combat pile, including Soldiers Stew and Transfigure cases. Unknown native observations are not zero, and actual total plays remain the engine's responsibility.
+- Root decision independently corroborates observed class-specific values to prevent older hosts silently ignoring added fields; missing observation prompts repair and mismatches withhold advice. Additional Rocket Punch relative-discount fixtures reflect exact v0.115 behavior.
+- This candidate updates host code: **SpireNet → Repair SpireNet** after installation. Fixture validation is not live game verification or a claim that every potion/class mechanic is fully certified.
+
 ## 0.10.101 — cross-class combat parity (test candidate)
 
 - Ironclad: independently compare the three observed relic hook flags for Demon Tongue, Ruined Helmet and Red Skull, preserving actual false and distinguishing unknown values.

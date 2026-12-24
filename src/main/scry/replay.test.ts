@@ -280,6 +280,67 @@ export function runCombatReplayTests(): void {
   }));
   assert.deepEqual(readCombatReplay(potionContext).events[0].choiceCombatCardIndexes, [17, 18]);
 
+  // NetUsePotionAction's exact nullable uint/ulong payloads. Missing is
+  // not absent, ID zero is valid, and ulong cannot round through Number.
+  const nullablePotion = (hasValue: unknown, value: unknown) =>
+    new FakeObject({ hasValue, value }, {}, 'System.Nullable')
+  const potionAction = (fields: Record<string, unknown>) => gameActionEvent(netAction('NetUsePotionAction', {
+    potionIndex: 0, enqueuedInCombat: true, ...fields
+  }))
+  const validTargets = [
+    { fields: { targetId: nullablePotion(false, 99), targetPlayerId: nullablePotion(false, 999) }, id: null, player: null },
+    { fields: { targetId: nullablePotion(true, 0), targetPlayerId: nullablePotion(true, 18446744073709551615n) }, id: 0, player: '18446744073709551615' },
+    { fields: { targetId: 7, targetPlayerId: null }, id: 7, player: null },
+    { fields: { targetId: null, targetPlayerId: '000123' }, id: null, player: '123' },
+    { fields: { targetId: nullablePotion(true, 0n), targetPlayerId: nullablePotion(true, 0) }, id: 0, player: '0' }
+  ]
+  for (const [i, fixture] of validTargets.entries()) {
+    const replay = readCombatReplay(contextWithReplay(makeReplay('potion-target-' + i,
+      new FakeList([potionAction(fixture.fields)]))))
+    assert.equal(replay.deltaComplete, true, replay.diag ?? undefined)
+    assert.equal(replay.events[0].targetId, fixture.id)
+    assert.equal(replay.events[0].targetPlayerId, fixture.player)
+    assert.equal(new CombatReplayAccumulator().apply(replay).state.complete, true)
+  }
+  const invalidTargets = [
+    { targetPlayerId: null }, { targetId: null },
+    { targetId: undefined, targetPlayerId: null },
+    { targetId: null, targetPlayerId: undefined },
+    { targetId: nullablePotion(true, null), targetPlayerId: null },
+    { targetId: nullablePotion(true, undefined), targetPlayerId: null },
+    { targetId: nullablePotion(true, nullablePotion(false, 0)), targetPlayerId: null },
+    { targetId: nullablePotion(1, 0), targetPlayerId: null },
+    { targetId: {}, targetPlayerId: null },
+    { targetId: -1, targetPlayerId: null },
+    { targetId: 4294967296, targetPlayerId: null },
+    { targetId: 1.5, targetPlayerId: null },
+    { targetId: '0', targetPlayerId: null },
+    { targetId: null, targetPlayerId: 9007199254740992 },
+    { targetId: null, targetPlayerId: '18446744073709551616' },
+    { targetId: null, targetPlayerId: 'not-an-id' },
+    { targetId: null, targetPlayerId: -1n },
+    { targetId: null, targetPlayerId: nullablePotion(true, null) },
+    { targetId: null, targetPlayerId: nullablePotion('false', 0) }
+  ]
+  for (const [i, fields] of invalidTargets.entries()) {
+    const events = new FakeList([hookEvent(0, 1)])
+    const context = contextWithReplay(makeReplay('potion-unreadable-target-' + i, events))
+    const accumulator = new CombatReplayAccumulator()
+    assert.equal(accumulator.apply(readCombatReplay(context)).state.complete, true)
+    events.append(potionAction(fields))
+    const blocked = readCombatReplay(context)
+    assert.equal(blocked.deltaComplete, false, 'bad target accepted at ' + i)
+    assert.match(blocked.diag ?? '', /target(Id|PlayerId)/)
+    assert.equal(blocked.events.length, 0)
+    assert.equal(accumulator.apply(blocked).state.events.length, 1)
+    events.replace(1, potionAction(validTargets[1].fields))
+    const retry = readCombatReplay(context)
+    assert.equal(retry.deltaComplete, true, retry.diag ?? undefined)
+    assert.equal(retry.eventsFrom, 1)
+    assert.equal(accumulator.apply(retry).state.events.length, 2)
+    assert.equal(readCombatReplay(context).events.length, 0)
+  }
+
   // v0.115 Attack Potion generates three distinct attacks, then chooses by
   // Index (type 6), NOT by CardModel or combat-card ID. The selected card is
   // only added to hand afterwards. Reproduce the reported absolute event 1,

@@ -183,7 +183,7 @@ console.log('Scry enemy-reader native get() contract and card-synergy persistenc
 // Exercise actual model -> pile reader -> headless completeness projection.
 const { build } = await import('esbuild');
 const bundled = await build({
-  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'", resolveDir: repo, loader: 'ts' },
+  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'", resolveDir: repo, loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
 });
 const cardTests = { exports: {} };
@@ -201,7 +201,7 @@ for (const file of ['ShadowLiveStateMatcher.cs', 'ShadowDecisionSnapshot.cs']) {
 }
 
 const { checkHostCardCosts } = await import('./host-card-cost-selfcheck.mjs');
-await checkHostCardCosts(costFixtures, regentFixtures);
+await checkHostCardCosts(costFixtures, regentFixtures, cardTests.exports.runCardReplayCountTests());
 const { checkHostIroncladRelics } = await import('./host-ironclad-relic-selfcheck.mjs');
 await checkHostIroncladRelics(ironcladRelicFixtures);
 
@@ -218,3 +218,7 @@ await checkHostOsty();
 const orbFixtures = cardTests.exports.runDefectOrbQueueTests();
 const { checkHostOrbQueue } = await import('./host-orb-queue-selfcheck.mjs');
 await checkHostOrbQueue(orbFixtures);
+
+const arrowFixtures = cardTests.exports.runFoolArrowSlotsTests();
+const { checkHostFoolArrows } = await import('./host-fool-arrows-selfcheck.mjs');
+await checkHostFoolArrows(arrowFixtures);
