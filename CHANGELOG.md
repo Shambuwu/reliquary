@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.109 — Combat Advisor revision identity (test candidate)
+
+- The main-process revision guard used to serialize and hash the full accumulated replay on each poll and async result check. Cache the exact immutable prefix digest and extend its hash state only for a proven append; reset/replacement or collected predecessor still hashes the entire payload. Weak references avoid retaining discarded replay history.
+- Reproduce an old equal-key case when replay-readiness or matched save content changed. Include readiness, checkpoint identity, save bytes and current live identity in the guard, so obsolete asynchronous results cannot reuse the same revision. Preserve all exact host comparisons and legality checks.
+- Synthetic key-only profile and deterministic cache/equality/rejection regressions: [revision-key profile](docs/headless-revision-profile.md). Actual live-game performance not yet measured; no change to simulation/SpireNet host or score calculation.
+
 ## 0.10.108 — trustworthy journal identity and offer evidence (test candidate)
 
 - Retain exact unsigned 64-bit player identities from the two run-history JSON paths. A normal JavaScript number rounded adjacent Steam IDs together, which could attribute a teammate's cards or floor stats to the wrong player. Contradictory known local identity, malformed/duplicate roster IDs and duplicate JSON identity/outcome properties rejected in independent review no longer fall back to a guess. Carry the separate schema 11 custom-game flag, preserving unknown rather than assuming standard.

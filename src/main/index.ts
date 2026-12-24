@@ -19,6 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { HeadlessRevisionKey } from './headless/HeadlessRevisionKey'
 import { classStateProofFailure } from './headless/ClassStateProof'
 import { mergeHeadlessAdvisorState } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
@@ -354,46 +355,11 @@ function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, '
 }
 
 
-function headlessRevisionHash(value: string): string {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < value.length; index++) {
-    hash ^= value.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
-}
+const headlessRevision = new HeadlessRevisionKey()
 
 /** Identifies the newest replay prefix and live combat state, including in-progress updates. */
 function currentHeadlessRevisionKey(): string | null {
-  const checkpoint = latestLiveCombatCheckpoint
-  const raw = latestRawCombatSnapshot
-  if (!checkpoint || !raw) return null
-
-  const replay = checkpoint.replay
-  const rawReplay = raw.combatReplay
-  const liveState = buildHeadlessLiveState(raw)
-  const signature = JSON.stringify({
-    replayToken: replay.replayToken,
-    replayVersion: replay.version,
-    replayCommit: replay.gitCommit,
-    replayModelIdHash: replay.modelIdHash,
-    replayEventCount: replay.eventCount,
-    replayEvents: replay.events,
-    replayHeader: {
-      nextActionId: replay.nextActionId,
-      nextChecksumId: replay.nextChecksumId,
-      nextHookId: replay.nextHookId,
-      choiceIds: replay.choiceIds,
-      rewardIds: replay.rewardIds
-    },
-    rawReplay: rawReplay ? {
-      replayToken: rawReplay.replayToken,
-      eventCount: rawReplay.eventCount,
-      deltaComplete: rawReplay.deltaComplete
-    } : null,
-    liveState: liveState.ok ? liveState.state : { invalid: liveState.reason }
-  })
-  return replay.replayToken + ':' + replay.eventCount + ':' + headlessRevisionHash(signature)
+  return headlessRevision.key(latestLiveCombatCheckpoint, latestRawCombatSnapshot)
 }
 
 function unavailableSpireNetState(): SpireNetRuntimeState {

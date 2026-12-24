@@ -219,6 +219,7 @@ npm run recommendation:selfcheck
 npm run path:selfcheck
 npm run telemetry:selfcheck
 npm run combat:selfcheck
+# Optional synthetic revision-key profile: npm run combat:selfcheck -- --profile-revision
 npm run scry:reader:selfcheck
 npm run spirenet:selfcheck
 npm run journal:selfcheck

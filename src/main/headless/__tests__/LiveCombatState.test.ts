@@ -24,7 +24,7 @@ function card(id: string, upgradeLevel = 0) {
   }
 }
 
-function snapshot(): RawSnapshot {
+export function snapshot(): RawSnapshot {
   const testPower = { id: 'TEST_POWER', amount: 2, skipNextDurationTick: true }
   return {
     nGame: { roomType: 'combat' } as unknown as RawSnapshot['nGame'],
