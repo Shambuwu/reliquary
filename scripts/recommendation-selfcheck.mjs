@@ -79,3 +79,5 @@ const sparseHtml = rendered.exports.renderSkip(sparseContextPanel);
 assert.ok(sparseHtml.includes('A: score 80'));
 assert.ok(sparseHtml.includes('2/3 sources: community, pairwise'));
 assert.ok(!sparseHtml.includes('community, pairwise, coach'));
+
+await import('./codex-resilience-selfcheck.mjs');
