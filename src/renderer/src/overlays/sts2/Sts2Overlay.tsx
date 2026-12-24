@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { ErrorBoundary } from '../../telemetry'
 import { useIpc, useSetting, useDiagnostics } from '../../hooks/useIpc'
 import { DeckTracker } from './DeckTracker'
@@ -9,6 +9,7 @@ import { ModeBadge } from './ModeBadge'
 import { WatchlistPanel } from './WatchlistPanel'
 import { CombatAdvisor } from './CombatAdvisor'
 import { activateOverlayInput, releaseOverlayInput } from './interactiveInput'
+import { sameHudBounds, type HudBounds } from './panelDocking'
 
 /**
  * Root of the transparent StS2 overlay window (#/overlay/sts2).
@@ -26,7 +27,10 @@ export function Sts2Overlay(): JSX.Element {
   const headlessAdvisor = useIpc('sts2.headlessAdvisor')
   const layout = useIpc('sts2.layoutState')
   const diagnostics = useDiagnostics()
-  const [deckTrackerBottom, setDeckTrackerBottom] = useState<number | null>(null)
+  const [deckTrackerBounds, setDeckTrackerBounds] = useState<HudBounds | null>(null)
+  const reportDeckTrackerBounds = useCallback((bounds: HudBounds | null): void => {
+    setDeckTrackerBounds(previous => sameHudBounds(previous, bounds) ? previous : bounds)
+  }, [])
   const [overlayRetryVersion, setOverlayRetryVersion] = useState(0)
   const retryOverlayPanels = (): void => setOverlayRetryVersion((value) => value + 1)
 
@@ -132,13 +136,14 @@ export function Sts2Overlay(): JSX.Element {
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
+              onBoundsChange={reportDeckTrackerBounds}
             />
           ) : (
             <DeckTracker
               pileState={pileState}
               cardData={cardData}
               isPeekButtonVisible={!!nGameState?.isPeekButtonVisible}
-              onBoundsChange={setDeckTrackerBottom}
+              onBoundsChange={reportDeckTrackerBounds}
             />
           )}
         </ErrorBoundary>
@@ -151,9 +156,9 @@ export function Sts2Overlay(): JSX.Element {
             pending={layout.watchlist.pending}
             smithing={layout.smithing}
             cardData={cardData}
-            topPx={
+            deckTrackerBounds={
               enableDeckTracker && isCombat && enemiesState?.isCombatInProgress && pileState && !isObscured
-                ? deckTrackerBottom
+                ? deckTrackerBounds
                 : null
             }
           />

@@ -1,5 +1,6 @@
 import { useFloatingPanel, type FloatingPanel, type FloatingPanelOptions } from "../../hooks/useFloatingPanel"
 import styled from 'styled-components'
+import { dockAroundHud, type HudBounds } from './panelDocking'
 
 /**
  * The shared vocabulary of a free-placed overlay panel: the mark that says
@@ -47,7 +48,7 @@ export function GripDots(): JSX.Element {
 
 
 
-export function useHudPanel(key: string, options: FloatingPanelOptions, compact?: [number, number], autoTop?: number, fitContent = false) {
+export function useHudPanel(key: string, options: FloatingPanelOptions, compact?: [number, number], obstacle?: HudBounds | null, fitContent = false) {
   const panel = useFloatingPanel(key, options)
   const p = panel.placement.free ? panel.placement : { ...panel.placement, ...options.defaults }
   const vw = window.innerWidth
@@ -58,13 +59,23 @@ export function useHudPanel(key: string, options: FloatingPanelOptions, compact?
   const bottom = p.ay === 'bottom'
   const dx = Math.max(0, Math.min(vw - width, vw * p.dx / 100))
   const limitH = fitContent && !p.resized && !compact ? 160 : height
-  const dy = Math.max(0, Math.min(vh - limitH, !p.free && autoTop != null ? autoTop : vh * p.dy / 100))
-  const visibleHeight = Math.min(height, vh - dy)
-  panel.syncVisual(width, visibleHeight, right ? vw - width - dx : dx, bottom ? vh - visibleHeight - dy : dy)
+  const dy = Math.max(0, Math.min(vh - limitH, vh * p.dy / 100))
+  const naturalHeight = Math.min(height, vh - dy)
+  const preferred = {
+    left: right ? vw - width - dx : dx,
+    top: bottom ? vh - naturalHeight - dy : dy,
+    width, height: naturalHeight
+  }
+  // Manual placements, including a user drag or resize, always win.
+  const box = p.free ? preferred : dockAroundHud(preferred, obstacle, vw, vh, compact?.[1] ?? options.minH ?? 120)
+  const visibleHeight = box.height
+  const visualX = right ? vw - width - box.left : box.left
+  const visualY = bottom ? vh - visibleHeight - box.top : box.top
+  panel.syncVisual(width, visibleHeight, box.left, box.top)
   const style: React.CSSProperties = {
     width, height: visibleHeight, boxSizing: 'border-box',
-    left: right ? 'auto' : dx, right: right ? dx : 'auto',
-    top: bottom ? 'auto' : dy, bottom: bottom ? dy : 'auto',
+    left: right ? 'auto' : visualX, right: right ? visualX : 'auto',
+    top: bottom ? 'auto' : visualY, bottom: bottom ? visualY : 'auto',
     ...(panel.dragging || panel.resizing ? { zIndex: 100 } : {})
   }
   const grip = {
