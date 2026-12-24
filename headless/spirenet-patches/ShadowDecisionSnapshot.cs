@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Orbs;
+using MegaCrit.Sts2.Core.Models.Orbs;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
 using SpireHost.Driver;
@@ -150,20 +152,7 @@ internal static class ShadowDecisionSnapshot
         {
             potions.Add(potion?.Id.Entry);
         }
-        JsonArray relics = new JsonArray();
-        foreach (RelicModel relic in player.Relics)
-        {
-            object? stackValue = relic.GetType().GetProperty("StackCount", BindingFlags.Instance | BindingFlags.Public)?.GetValue(relic);
-            int stackCount = stackValue is int count ? count : stackValue is IConvertible ? Convert.ToInt32(stackValue) : -1;
-            relics.Add(new JsonObject
-            {
-                ["id"] = relic.Id.Entry,
-                ["status"] = (int)relic.Status,
-                ["stack_count"] = stackCount,
-                ["is_wax"] = relic.IsWax,
-                ["is_melted"] = relic.IsMelted
-            });
-        }
+        JsonArray relics = Relics(player.Relics);
         JsonObject state = new JsonObject
         {
             ["round_number"] = combat.RoundNumber,
@@ -191,6 +180,10 @@ internal static class ShadowDecisionSnapshot
             ["potions"] = potions,
             ["relics"] = relics
         };
+        if (player.Character.Id.Entry is "NECROBINDER" or "THE_NECROBINDER")
+            state["player"]!["osty"] = OstyState(player.Osty);
+        if (player.Character.Id.Entry is "DEFECT" or "THE_DEFECT")
+            state["player"]!["orb_queue"] = CaptureOrbQueue(pcs.OrbQueue);
         // StateSignature adds hidden RNG and run internals. The serialized
         // live projection adds modifiers and lifecycle fields omitted by that hash.
         string stateSignature = StateSignature.Compute(ctx.Run, combat, ctx.CombatManager).ToString("X16") +
@@ -204,6 +197,80 @@ internal static class ShadowDecisionSnapshot
             ["actions"] = actions,
             ["state_signature"] = stateSignature,
             ["state"] = state
+        };
+    }
+
+    private static JsonArray Relics(System.Collections.Generic.IReadOnlyList<RelicModel> source)
+    {
+        JsonArray relics = new JsonArray();
+        foreach (RelicModel relic in source)
+        {
+            object? stackValue = relic.GetType().GetProperty("StackCount", BindingFlags.Instance | BindingFlags.Public)?.GetValue(relic);
+            int stackCount = stackValue is int count ? count : stackValue is IConvertible ? Convert.ToInt32(stackValue) : -1;
+            var item = new JsonObject
+            {
+                ["id"] = relic.Id.Entry,
+                ["status"] = (int)relic.Status,
+                ["stack_count"] = stackCount,
+                ["is_wax"] = relic.IsWax,
+                ["is_melted"] = relic.IsMelted
+            };
+            // Include the actual engine observation in decision-state identity.
+            // Missing native/host fields are not replaced with false.
+            var observed = ShadowLiveStateMatcher.ObserveIroncladRelicFlag(relic);
+            if (observed.Key != null && observed.Value.HasValue) item[observed.Key] = observed.Value.Value;
+            relics.Add(item);
+        }
+        return relics;
+    }
+
+    private static JsonObject OstyState(Creature? osty)
+    {
+        if (osty == null) return new JsonObject { ["present"] = false };
+        JsonArray powers = new JsonArray();
+        foreach (PowerModel power in osty.Powers)
+        {
+            powers.Add(new JsonObject
+            {
+                ["id"] = power.Id.Entry,
+                ["amount"] = power.Amount,
+                ["type"] = power.TypeForCurrentAmount.ToString(),
+                ["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick
+            });
+        }
+        return new JsonObject
+        {
+            ["present"] = true, ["current_hp"] = osty.CurrentHp,
+            ["max_hp"] = osty.MaxHp, ["block"] = osty.Block, ["powers"] = powers
+        };
+    }
+
+    private static JsonObject CaptureOrbQueue(OrbQueue queue)
+    {
+        JsonArray ids = new JsonArray();
+        JsonArray mutableValues = new JsonArray();
+        foreach (OrbModel orb in queue.Orbs)
+        {
+            ids.Add(orb.Id.Entry);
+            // Upstream StateSignature hashes capacity and IDs only. Preserve
+            // the actual source-defined host charge as well, without invoking
+            // a global Focus/hook-calculated Glass passive value. These decimal
+            // quantities are NOT compared to an invented Scry observation.
+            if (orb is DarkOrb dark)
+                mutableValues.Add(new JsonObject { ["dark_evoke_base"] = dark.EvokeVal });
+            else if (orb is GlassOrb glass)
+            {
+                var member = typeof(GlassOrb).GetField("_passiveVal", BindingFlags.Instance | BindingFlags.NonPublic);
+                decimal? raw = member?.GetValue(glass) is decimal value ? value : null;
+                mutableValues.Add(new JsonObject { ["glass_passive_base"] = raw });
+            }
+            else mutableValues.Add((JsonNode?)null);
+        }
+        return new JsonObject
+        {
+            ["capacity"] = queue.Capacity,
+            ["ids"] = ids,
+            ["mutable_values"] = mutableValues
         };
     }
 

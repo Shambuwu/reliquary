@@ -21,7 +21,9 @@ import {
   getValidOrNull,
   probeFields
 } from './scryObject'
+import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 import type { GodotContext } from './godot'
+import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
 
 // ── card models ────────────────────────────────────────────────────────────
 
@@ -216,6 +218,83 @@ export class CardPile extends ScryObject {
   }
 }
 
+/** OrbModel.Id and OrbQueue.Capacity are auto-properties in v0.115;
+ * the ordered occupied slots are physically stored in OrbQueue._orbs. */
+class LiveOrbModel extends AbstractModel {
+  override get Id(): ModelId {
+    try { return super.Id }
+    catch { return new ModelId(this.object('<Id>k__BackingField')) }
+  }
+}
+
+function missingOrbMember(error: unknown): boolean {
+  return /no such (?:member|property)|not found/i.test(String(error))
+}
+
+/** The pinned source declares both members as auto-properties. Some native
+ * wrappers surface only the generated field. Treat a truly absent shape as
+ * unavailable, but do not hide a memory-access failure as absent. */
+function readOrbAutoProperty(owner: ScryObject, key: string): unknown {
+  let firstFailure: unknown
+  try {
+    const value = owner.field(key, true)
+    if (value !== null) return value
+  } catch (error) {
+    if (!missingOrbMember(error)) firstFailure = error
+  }
+  try {
+    const value = owner.field('<' + key + '>k__BackingField', true)
+    if (value !== null) return value
+  } catch (error) {
+    if (!missingOrbMember(error)) throw error
+  }
+  if (firstFailure) throw firstFailure
+  return null
+}
+
+class LiveOrbQueue extends ScryObject {
+  private capacity(): unknown { return readOrbAutoProperty(this, 'Capacity') }
+
+  observe(): DefectOrbQueueObservation {
+    const unavailable = { status: 'unavailable', queue: null } as const
+    const incomplete = { status: 'incomplete', queue: null } as const
+    let capacity: unknown
+    let rawList: unknown
+    try { capacity = this.capacity() } catch { return incomplete }
+    if (capacity === null) return unavailable
+    // A readable but malformed value is not a valid zero/default.
+    if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 0 || capacity > 10) return incomplete
+    try { rawList = this.field('_orbs', true) }
+    catch (error) {
+      // No observed list may mean the native wrapper cannot expose this
+      // source-confirmed field. A torn read, however, must be retried.
+      return missingOrbMember(error) ? unavailable : incomplete
+    }
+    if (rawList === null) return unavailable
+    if (typeof rawList !== 'object') return incomplete
+    try {
+      const list = new List(rawList, LiveOrbModel)
+      const version = list.version
+      const count = list.number('_size')
+      if (!Number.isSafeInteger(version) || count === null || !Number.isInteger(count) ||
+          count < 0 || count > capacity || list.length !== count) return incomplete
+      const ids: string[] = []
+      const items = count > 0 ? list.items : null
+      for (let i = 0; i < count; i++) {
+        const orb = items?.at(i)
+        if (!orb) return incomplete
+        ids.push(orb.Id.Entry)
+      }
+      // A capacity-only change need not update List._version. Fence both,
+      // and reject a count that moved even if its version appears unchanged.
+      if (list.version !== version || list.number('_size') !== count || this.capacity() !== capacity) return incomplete
+      // The unpacked reader must stay self-contained; main independently validates its IPC payload.
+      if (ids.some(id => typeof id !== 'string' || id.length === 0 || id.trim() !== id)) return incomplete
+      return { status: 'observed', queue: { capacity, ids } }
+    } catch { return incomplete }
+  }
+}
+
 export class PlayerCombatState extends ScryObject {
   get Hand(): CardPile {
     return new CardPile(this.object('Hand'))
@@ -234,6 +313,14 @@ export class PlayerCombatState extends ScryObject {
   }
   get Stars(): number {
     return this.number('_stars') as number
+  }
+  observeDefectOrbQueue(): DefectOrbQueueObservation {
+    let queue: unknown
+    try { queue = readOrbAutoProperty(this, 'OrbQueue') }
+    catch { return { status: 'incomplete', queue: null } }
+    if (queue === null) return { status: 'unavailable', queue: null }
+    if (typeof queue !== 'object') return { status: 'incomplete', queue: null }
+    return new LiveOrbQueue(queue).observe()
   }
   /**
    * Current energy is held in the game's private backing field. The public
@@ -259,7 +346,27 @@ export class CombatPowerModel extends AbstractModel {
   }
 }
 
+// Native reader is a self-contained, separately unpacked bundle. Keep runtime
+// mapping here rather than sharing a value import with the main process.
+const IRONCLAD_RELIC_FIELDS: readonly { id: string; key: IroncladRelicKey; field: string }[] = [
+  { id: 'DEMON_TONGUE', key: 'demon_tongue_triggered_this_turn', field: '_triggeredThisTurn' },
+  { id: 'RUINED_HELMET', key: 'ruined_helmet_used_this_combat', field: '_usedThisCombat' },
+  { id: 'RED_SKULL', key: 'red_skull_strength_applied', field: '_strengthApplied' }
+]
+
 export class RelicModel extends AbstractModel {
+  /** Read only the pinned concrete relic's exact private bool field. A torn
+   * read or unknown native type omits the optional observation. */
+  observeIroncladState(id: string): IroncladRelicObservation | undefined {
+    const spec = IRONCLAD_RELIC_FIELDS.find(item => item.id === id)
+    if (!spec) return undefined
+    try {
+      const first = this.boolean(spec.field, true)
+      if (first === null || first !== this.boolean(spec.field, true)) return undefined
+      return { [spec.key]: first }
+    } catch { return undefined }
+  }
+
   /**
    * RelicModel stores the status enum in its private _status field. The
    * v0.115 native Scry wrapper does not expose the inherited Status property,
@@ -357,6 +464,10 @@ export class MonsterModel extends AbstractModel {
 }
 
 export class Creature extends ScryObject {
+  get PetOwner(): Player | null {
+    const value = this.object('_petOwner', true)
+    return value ? new Player(value) : null
+  }
   get Monster(): MonsterModel | null {
     const value = this.object('Monster', true)
     return value ? new MonsterModel(value) : null
@@ -1605,7 +1716,7 @@ export function findLocalPlayer(context: GodotContext, run: NRun): Player | null
     if (localNetId !== null && player.NetId === localNetId) return player
   }
   // The only member in a one-player run is unambiguous. Never guess in multiplayer.
-  return playerCount === 1 ? onlyPlayer : null
+  return players.length === 1 && playerCount === 1 ? onlyPlayer : null
 }
 
 /** Everything one walk of `RunState._players` can answer. */

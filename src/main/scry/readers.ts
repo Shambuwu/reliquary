@@ -11,11 +11,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
+import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
+import type { IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
 // Per-reader-process cursor for incremental reads from the game's live MCR list.
 let lastCombatReplayToken: string | null = null
 let lastCombatReplayEventCount = 0
 let lastCombatInventoryDiagnostic: string | null = null
+let ostyPetsAccessorObserved = false
 
 function resetCombatReplayCursor(): void {
   lastCombatReplayToken = null
@@ -92,6 +95,7 @@ import { List, ScryObject } from './scryObject'
 import {
   CombatManager,
   CombatReplayEventModel,
+  Creature,
   readReplayNetCardIndex,
   NCombatRoom,
   NEventRoom,
@@ -110,6 +114,8 @@ import {
   findLocalPlayer,
   readPlayers,
   type CardModel,
+  type Player,
+  type PlayerCombatState,
   type IOverlayScreen
 } from './models'
 
@@ -287,6 +293,7 @@ export interface RawPileState {
     stackCount: number | null
     isWax: boolean | null
     isMelted: boolean | null
+    ironcladState?: IroncladRelicObservation
   }> | null
   relicInstancesComplete: boolean
   potionSlots: Array<{ id: string | null; readable: boolean }> | null
@@ -402,7 +409,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
   let deck: RawCard[] = []
   let relics: string[] | null = null
   let relicsComplete = false
-  let relicInstances: Array<{ id: string; status: number | null; stackCount: number | null; isWax: boolean | null; isMelted: boolean | null }> | null = null
+  let relicInstances: RawPileState['relicInstances'] = null
   let relicInstancesComplete = false
   let potionSlots: Array<{ id: string | null; readable: boolean }> | null = null
   let potionSlotsComplete = false
@@ -464,7 +471,8 @@ export function readPileState(context: GodotContext): RawPileState | null {
             relicInstancesComplete = false
             relicsFailure ??= 'Relics[' + relicIndex + '].IsMelted: ' + readErrorMessage(error)
           }
-          relicInstances.push({ id, status, stackCount, isWax, isMelted })
+          const ironcladState = relic.observeIroncladState(id)
+          relicInstances.push({ id, status, stackCount, isWax, isMelted, ...(ironcladState ? { ironcladState } : {}) })
         }
         if (relicList.version !== relicVersion) {
           relicsComplete = false
@@ -644,6 +652,10 @@ export interface RawCombatPower {
   skipNextDurationTick: boolean | null
 }
 
+export type RawOstyState =
+  | { status: 'unknown' | 'absent' | 'unobserved' }
+  | { status: 'present'; currentHp: number; maxHp: number; block: number; powers: RawCombatPower[] }
+
 export interface RawEnemiesState {
   enemiesComplete: boolean
   enemies: Array<{
@@ -670,6 +682,9 @@ export interface RawEnemiesState {
     energy: number | null
     maxEnergy: number | null
     stars: number | null
+    /** Defect-only observation, distinguishing unavailable shape from partial read. */
+    orbQueue?: DefectOrbQueueObservation
+    osty?: RawOstyState
     currentHp: number | null
     maxHp: number | null
     block: number | null
@@ -1278,6 +1293,52 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
     }
   }
 
+  // v0.115 Flaaax/STS2-source @ 838dbced3bf16b02201c549e485af8ba032b5f57:
+  // PlayerCombatState._pets is the actual backing list behind Player.Osty.
+  // Never pick the first Osty from combat allies: co-op can have several.
+  const readOsty = (localPlayer: Player, combatState: PlayerCombatState | null): RawOstyState => {
+    try {
+      if (!combatState) return { status: 'unknown' }
+      // Only a missing native member is a compatibility fallback. Once the
+      // member has materialized in this reader process, even a later missing
+      // member is a fault, not permission to stop verifying an observed field.
+      let nativePets: unknown
+      try {
+        nativePets = combatState.unsafe('_pets')
+        ostyPetsAccessorObserved = true
+      } catch (error) {
+        const missingMember = /^reading member '_pets' on [^:]+: No such property(?:[: ]+_pets)?\.?$/i.test(readErrorMessage(error))
+        return { status: !ostyPetsAccessorObserved && missingMember ? 'unobserved' : 'unknown' }
+      }
+      if (!nativePets || typeof nativePets !== 'object') return { status: 'unknown' }
+      const list = new List(nativePets, Creature)
+      const version = list.version
+      const count = list.number('_size')
+      if (!Number.isSafeInteger(version) || count === null || !Number.isSafeInteger(count) || count < 0 || count > 128)
+        return { status: 'unknown' }
+      const ownerAddress = stableInstanceAddress(localPlayer.baseAddress)
+      const items = count > 0 ? list.items : null
+      let result: RawOstyState = { status: 'absent' }
+      for (let i = 0; i < count; i++) {
+        const pet = items?.at(i)
+        if (!pet) return { status: 'unknown' }
+        const identity = pet.Monster?.Id.Entry
+        if (!identity) return { status: 'unknown' }
+        if (identity !== 'OSTY') continue
+        if (result.status === 'present' || stableInstanceAddress(pet.PetOwner?.baseAddress) !== ownerAddress)
+          return { status: 'unknown' }
+        const currentHp = pet._currentHp, maxHp = pet._maxHp, block = pet._block
+        if (![currentHp, maxHp, block].every(value => Number.isSafeInteger(value) && value >= 0) || currentHp > maxHp)
+          return { status: 'unknown' }
+        const powers = readPowers(pet, 'Osty')
+        if (!powers.complete || !powers.powers) return { status: 'unknown' }
+        result = { status: 'present', currentHp, maxHp, block, powers: powers.powers }
+      }
+      if (list.version !== version || list.number('_size') !== count) return { status: 'unknown' }
+      return result
+    } catch { return { status: 'unknown' } }
+  }
+
   const enemies: RawEnemiesState['enemies'] = []
   let enemiesComplete = true
   const enemyNodes = room.getEnemyNCreatures()
@@ -1396,12 +1457,15 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       const creature = localPlayer.Creature
       const combatState = localPlayer.PlayerCombatState
       const powers = readPowers(creature, 'Player')
+      const character = readString(() => localPlayer.getCharacterId())
       player = {
         energy: combatState
           ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
           : null,
         maxEnergy: readNumber(() => localPlayer.MaxEnergy),
         stars: combatState ? readNumber(() => combatState.Stars) : null,
+        ...(['DEFECT', 'THE_DEFECT', 'ROBOT'].includes(character?.trim().toUpperCase() ?? '') ? { orbQueue: combatState?.observeDefectOrbQueue() ?? { status: 'unavailable' as const, queue: null } } : {}),
+        ...(['NECROBINDER', 'THE_NECROBINDER'].includes(character ?? '') ? { osty: readOsty(localPlayer, combatState) } : {}),
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),
         block: readNumber(() => creature._block),

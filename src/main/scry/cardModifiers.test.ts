@@ -45,10 +45,10 @@ function card(enchantment: NativeObject | null = null, affliction: NativeObject 
     _energyCost: new NativeObject({ _base: 1, Canonical: 1, CostsX: false, _localModifiers: new NativeList([]) })
   }, 'Defend', 'card-1')
 }
-function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD'): GodotContext {
+function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD', relics = new NativeList([])): GodotContext {
   const pile = (cards = new NativeList([])) => new NativeObject({ _cards: cards })
   const player = new NativeObject({
-    NetId: 1, Character: new NativeObject({Id:id(character)}), Deck: pile(), _relics: new NativeList([]), _potionSlots: new NativeList([]),
+    NetId: 1, Character: new NativeObject({Id:id(character)}), Deck: pile(), _relics: relics, _potionSlots: new NativeList([]),
     PlayerCombatState: new NativeObject(Object.fromEntries(
       ['DrawPile', 'Hand', 'DiscardPile', 'ExhaustPile', 'PlayPile'].map(name => [name, pile(name === pileName ? draw : undefined)])))
   })
@@ -62,9 +62,9 @@ function context(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD'
     return new NativeObject({ NetId: 1 })
   } } as unknown as GodotContext
 }
-function snapshot(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD'): RawSnapshot {
+function snapshot(draw: NativeList, pileName = 'DrawPile', character = 'IRONCLAD', relics = new NativeList([])): RawSnapshot {
   return {
-    nGame: { roomType: 'combat' }, pile: readPileState(context(draw, pileName, character)),
+    nGame: { roomType: 'combat' }, pile: readPileState(context(draw, pileName, character, relics)),
     enemies: {
       enemiesComplete: true, enemies: [], roundNumber: 1, isCombatInProgress: true, currentSide: 1,
       player: { energy: 3, maxEnergy: 3, stars: 0, currentHp: 50, maxHp: 60, block: 0, powers: [], powersComplete: true }
@@ -266,5 +266,69 @@ export function runRegentCardStateTests() {
   assert.ok(two.ok)
   assert.deepEqual(two.state.piles.hand.map(c=>c.local_star_cost),[0,2])
   console.log('Regent local star and Forge parity: 4 exact projection fixtures, ordered duplicates, real zero/no-star, unknown/torn, mutable Blade updates and non-Regent isolation passed.')
+  return fixtures
+}
+
+
+// Native get() -> real inventory reader -> real headless JSON; fields from
+// Flaaax/STS2-source @ 838dbced3bf16b02201c549e485af8ba032b5f57.
+export function runIroncladRelicStateTests() {
+  const cases = [
+    {id:'DEMON_TONGUE',field:'_triggeredThisTurn',key:'demon_tongue_triggered_this_turn'},
+    {id:'RUINED_HELMET',field:'_usedThisCombat',key:'ruined_helmet_used_this_combat'},
+    {id:'RED_SKULL',field:'_strengthApplied',key:'red_skull_strength_applied'}
+  ] as const
+  const allKeys = cases.map(c=>c.key)
+  const fixtures: unknown[] = []
+  function relic(idEntry: string, extra: Record<string, unknown> = {}) {
+    return new NativeObject({Id:id(idEntry), _status:0, StackCount:-1, _isWax:false, _isMelted:false, ...extra}, idEntry)
+  }
+  function project(relics: NativeObject[]) {
+    const input=snapshot(new NativeList([]),'DrawPile','IRONCLAD',new NativeList(relics))
+    assert.equal(input.pile?.relicInstancesComplete,true,'optional flags never weaken required inventory reads')
+    const result=buildHeadlessLiveState(input)
+    assert.ok(result.ok)
+    return JSON.parse(JSON.stringify(result.state)).relics as Array<Record<string, unknown>>
+  }
+  for(const c of cases) {
+    for(const value of [false,true] as const) {
+      const expected=project([relic(c.id,{[c.field]:value})])
+      assert.equal(expected[0]![c.key],value,c.id+' exact boolean, including false')
+      for(const key of allKeys.filter(k=>k!==c.key))assert.ok(!(key in expected[0]!),c.id+' no unrelated field')
+      fixtures.push({...c,value,expected})
+    }
+    for(const value of [undefined,null,0,1,'false','true',{}]) {
+      const expected=project([relic(c.id,value===undefined?{}:{[c.field]:value})])
+      assert.ok(!(c.key in expected[0]!),c.id+' unknown/unreadable must be omitted, not assumed false')
+    }
+    const mutable=relic(c.id,{[c.field]:false})
+    assert.equal(project([mutable])[0]![c.key],false)
+    mutable.fields[c.field]=true
+    assert.equal(project([mutable])[0]![c.key],true,c.id+' re-read live value on later poll')
+    class TornRelic extends NativeObject {
+      private reads=0
+      override get(key:string):unknown {
+        if(key===c.field)return this.reads++===0
+        return super.get(key)
+      }
+    }
+    const torn=new TornRelic(relic(c.id).fields,c.id)
+    assert.ok(!(c.key in project([torn])[0]!),c.id+' torn flag never becomes observed')
+    const unrelated=project([relic('BURNING_BLOOD',{[c.field]:true})])
+    assert.ok(!(c.key in unrelated[0]!),c.id+' model identity guard')
+    // Strict projection shape: malformed explicit boolean/foreign identity
+    // must not sneak into an exact observation even if raw data was damaged.
+    const malformed=snapshot(new NativeList([]),'DrawPile','IRONCLAD',new NativeList([relic(c.id)]))
+    ;(malformed.pile!.relicInstances![0] as any).ironcladState={[c.key]:1}
+    assert.equal(buildHeadlessLiveState(malformed).ok,false,c.id+' rejects nonboolean')
+    const foreign=snapshot(new NativeList([]),'DrawPile','IRONCLAD',new NativeList([relic('BURNING_BLOOD')]))
+    ;(foreign.pile!.relicInstances![0] as any).ironcladState={[c.key]:false}
+    assert.equal(buildHeadlessLiveState(foreign).ok,false,c.id+' rejects foreign identity even for false')
+  }
+  // One inventory frame containing all three exact relics: order remains stable.
+  const ordered=project(cases.map((c,i)=>relic(c.id,{[c.field]:i!==1})))
+  assert.deepEqual(ordered.map(r=>r.id),cases.map(c=>c.id))
+  cases.forEach((c,i)=>assert.equal(ordered[i]![c.key],i!==1))
+  console.log('Ironclad relic parity: 6 exact booleans, unknown/malformed/torn reads, identity guard and ordered live inventory passed.')
   return fixtures
 }

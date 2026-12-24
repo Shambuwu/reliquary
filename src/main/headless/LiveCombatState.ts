@@ -1,5 +1,7 @@
 import type { RawSnapshot } from '../scry/readerProtocol'
+import { isDefectCharacter, observedDefectOrbQueue, type DefectOrbQueue } from '../../shared/defectOrbQueue'
 import type { RawCard, RawCombatPower, RawEnemiesState } from '../scry/readers'
+import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
 export interface HeadlessLiveState {
   round_number: number
@@ -8,6 +10,9 @@ export interface HeadlessLiveState {
     energy: number
     max_energy: number
     stars: number
+    /** Compare whenever completely observed. Native shape is not yet live-proven. */
+    orb_queue?: DefectOrbQueue
+    osty?: { observed: false } | { present: false } | { present: true; current_hp: number; max_hp: number; block: number; powers: Array<{ id: string; amount: number; skip_next_duration_tick: boolean | null }> }
     current_hp: number
     max_hp: number
     block: number
@@ -28,15 +33,25 @@ export interface HeadlessLiveState {
     play: HeadlessCard[]
     exhaust: HeadlessCard[]
   }
-  relics: Array<{
-    id: string
-    status: number
-    stack_count: number
-    is_wax: boolean
-    is_melted: boolean
-  }>
+  relics: HeadlessRelic[]
   potion_slots: Array<string | null>
 }
+
+// Keep validation local: the separately unpacked reader must not depend on
+// runtime chunks shared with main. The observation type is shared.
+const IRONCLAD_RELIC_IDENTITIES: readonly { id: string; key: IroncladRelicKey }[] = [
+  { id: 'DEMON_TONGUE', key: 'demon_tongue_triggered_this_turn' },
+  { id: 'RUINED_HELMET', key: 'ruined_helmet_used_this_combat' },
+  { id: 'RED_SKULL', key: 'red_skull_strength_applied' }
+]
+
+type HeadlessRelic = {
+  id: string
+  status: number
+  stack_count: number
+  is_wax: boolean
+  is_melted: boolean
+} & IroncladRelicObservation
 
 export interface HeadlessCard {
   id: string
@@ -193,8 +208,30 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
     return { ok: false, reason: 'Player or combat phase state is incomplete.' }
   }
 
+  const defect = isDefectCharacter(raw.nGame.characterId)
+  const orbRead = defect ? player.orbQueue : undefined
+  const orbQueue = orbRead?.status === 'observed' ? observedDefectOrbQueue(orbRead.queue) : null
+  if (defect && orbRead && orbRead.status !== 'unavailable' && !orbQueue) {
+    return { ok: false, reason: 'Defect orb queue was partially read or malformed; waiting for a complete observation.' }
+  }
+
   const playerPowers = completePowers(player.powers, player.powersComplete, 'Player')
   if (!playerPowers.ok) return playerPowers
+
+  let osty: HeadlessLiveState['player']['osty']
+  if (['NECROBINDER', 'THE_NECROBINDER'].includes(raw.nGame.characterId ?? '')) {
+    if (!player.osty || player.osty.status === 'unknown')
+      return { ok: false, reason: 'Local Necrobinder Osty state is not completely readable.' }
+    if (player.osty.status === 'unobserved') osty = { observed: false }
+    else if (player.osty.status === 'present') {
+      const pet = player.osty
+      if (![pet.currentHp, pet.maxHp, pet.block].every(value => Number.isSafeInteger(value) && value >= 0) || pet.currentHp > pet.maxHp)
+        return { ok: false, reason: 'Local Necrobinder Osty HP or block is invalid.' }
+      const powers = completePowers(pet.powers, true, 'Osty')
+      if (!powers.ok) return powers
+      osty = { present: true, current_hp: pet.currentHp, max_hp: pet.maxHp, block: pet.block, powers: powers.powers }
+    } else osty = { present: false }
+  }
 
   const enemies: HeadlessLiveState['enemies'] = []
   for (let i = 0; i < combat.enemies.length; i++) {
@@ -232,13 +269,26 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
     return { ok: false, reason: 'A card pile contains an incomplete card or modifier read.' }
   }
 
-  const relics: HeadlessLiveState['relics'] = piles.relicInstances.map(relic => ({
-    id: relic.id,
-    status: relic.status!,
-    stack_count: relic.stackCount!,
-    is_wax: relic.isWax!,
-    is_melted: relic.isMelted!
-  }))
+  const relics: HeadlessLiveState['relics'] = []
+  for (const relic of piles.relicInstances) {
+    const item: HeadlessRelic = {
+      id: relic.id,
+      status: relic.status!,
+      stack_count: relic.stackCount!,
+      is_wax: relic.isWax!,
+      is_melted: relic.isMelted!
+    }
+    for (const [key, value] of Object.entries(relic.ironcladState ?? {})) {
+      const spec = IRONCLAD_RELIC_IDENTITIES.find(field => field.key === key)
+      // Explicit malformed observations must fail closed rather than let
+      // unrelated relics or coerced booleans enter the exact comparison.
+      if (!spec || spec.id !== relic.id || typeof value !== 'boolean') {
+        return { ok: false, reason: 'Invalid observed Ironclad relic state for ' + relic.id + '.' }
+      }
+      item[spec.key] = value
+    }
+    relics.push(item)
+  }
   const potionSlots = piles.potionSlots.map(potion => potion.id)
 
   return {
@@ -250,6 +300,8 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
         energy: player.energy,
         max_energy: player.maxEnergy,
         stars: player.stars,
+        ...(orbQueue ? { orb_queue: orbQueue } : {}),
+        ...(osty ? { osty } : {}),
         current_hp: player.currentHp,
         max_hp: player.maxHp,
         block: player.block,
