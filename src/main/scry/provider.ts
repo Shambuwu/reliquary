@@ -211,6 +211,7 @@ export class Sts2ScryProvider {
   // poll may authorize run-conditioned draft advice. Piles can warm the
   // fallback cache but never establish authoritative ownership.
   private runScoreEpoch = 0
+  private lastCodexIdentity: string | null = null
   private deckSnapshot: string[] = []
   /** Whether we have ever captured an authoritative owned deck this run.
    * Keep it for display/fallback; never use this latch as evidence of freshness. */
@@ -283,13 +284,11 @@ export class Sts2ScryProvider {
           telemetry.issue('codex_prime_failed', 'warn', {}, err)
         })
     this.reader.start()
-    // Self-heal a failed/incomplete prime (offline at launch, API rebuilding):
-    // retry periodically until the snapshot is ready.
+    // Self-heal failed/incomplete primes and check ready snapshots periodically.
     this.reprimeTimer = setInterval(() => {
-      const state = this.codex.status().state
-      if (state === 'error' || state === 'priming' || state === 'stale') {
-        void this.codex.prime().catch(() => {})
-      }
+      // The client throttles cheap ready-state checks; failed/stale refreshes
+      // still use this three-minute recovery cadence.
+      void this.codex.prime().catch(() => {})
     }, 3 * 60_000)
   }
 
@@ -831,6 +830,7 @@ export class Sts2ScryProvider {
   }
 
   private currentWatchlist(): NonNullable<Sts2LayoutState['watchlist']> {
+    this.syncCodexIdentity()
     if (!this.recommendationContextFresh) return { items: [], pending: false }
     const key = this.watchlistKey()
     const matchingCache = this.watchlistCacheHash === key
@@ -925,6 +925,7 @@ export class Sts2ScryProvider {
    * unknown ids into plausible names, so we gate every id on the vocabulary).
    */
   private toLayoutState(raw: RawVisibleItems, fresh = true): Sts2LayoutState {
+    this.syncCodexIdentity()
     // Only additive card offers receive run-conditioned scores.
     const offerIds = raw.items
       .filter((i) => i.kind === 'card' && i.id)
@@ -955,7 +956,7 @@ export class Sts2ScryProvider {
       this.deckSnapshotComplete &&
       !!offerKey &&
       this.offerKeyStreak >= OFFER_STABLE_POLLS
-        ? `${this.runScoreEpoch}|${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
+        ? `${this.runScoreEpoch}|${this.codex.cacheIdentity()}|${this.character}|${this.deckHash}|${this.relicHash}|${[...skipOfferIds].sort().join(',')}`
         : ''
     if (skipKey && advice) this.requestSkipRecommendation(skipKey, skipOfferIds, advice ?? null)
     const skipRecommendation = skipKey && advice && this.skipRecommendationResultFor === skipKey &&
@@ -1092,6 +1093,7 @@ export class Sts2ScryProvider {
   ): void {
     if (!this.recommendationContextFresh || !this.deckSnapshotComplete || !this.character || this.skipRecommendationInFlight === key) return
 
+    const identity = this.codex.cacheIdentity()
     const hasEvidence = runAdvice !== null
     const hasResult = this.skipRecommendationResultFor === key && this.skipRecommendationCache !== null
     const resultAlreadyUsesEvidence = this.skipRecommendationResultFor === key &&
@@ -1114,7 +1116,7 @@ export class Sts2ScryProvider {
     const deck = [...this.deckSnapshot]
     const relics = [...this.relicSnapshot]
     void this.codex.skipRecommendation(character, deck, relics, offered, runAdvice).then((result) => {
-      if (this.skipRecommendationInFlight !== key) return
+      if (this.skipRecommendationInFlight !== key || identity !== this.codex.cacheIdentity()) return
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = result
@@ -1136,7 +1138,7 @@ export class Sts2ScryProvider {
         )
       }
     }).catch((err) => {
-      if (this.skipRecommendationInFlight !== key) return
+      if (this.skipRecommendationInFlight !== key || identity !== this.codex.cacheIdentity()) return
       this.skipRecommendationInFlight = ''
       this.skipRecommendationResultFor = key
       this.skipRecommendationCache = null
@@ -1151,10 +1153,12 @@ export class Sts2ScryProvider {
   private requestSmithingMetrics(character: string): void {
     const key = character.trim().toUpperCase()
     if (!key || this.smithingReadyFor === key || this.smithingRequestedFor === key || Date.now() < this.smithingRetryAt) return
+    const epoch = this.runScoreEpoch
+    const identity = this.codex.cacheIdentity()
     this.smithingRequestedFor = key
     this.smithingPending = true
     void this.codex.loadSmithingMetrics(key).then((loaded) => {
-      if (this.smithingRequestedFor !== key) return
+      if (this.smithingRequestedFor !== key || epoch !== this.runScoreEpoch || identity !== this.codex.cacheIdentity()) return
       this.smithingRequestedFor = ''
       this.smithingPending = false
       if (loaded) {
@@ -1165,7 +1169,7 @@ export class Sts2ScryProvider {
       }
       this.lastLayout = ''
     }).catch((err) => {
-      if (this.smithingRequestedFor !== key) return
+      if (this.smithingRequestedFor !== key || epoch !== this.runScoreEpoch || identity !== this.codex.cacheIdentity()) return
       this.smithingRequestedFor = ''
       this.smithingPending = false
       this.smithingRetryAt = Date.now() + 60_000
@@ -1186,6 +1190,7 @@ export class Sts2ScryProvider {
    * arrival we clear the layout cache so the next poll re-emits enriched panels.
    */
   private ensureAdvise(source: string, offerIds: string[]): string {
+    this.syncCodexIdentity()
     // Deck-conditioned advice only for genuinely ADDITIVE surfaces — reward,
     // choose-a-card, and shop card stock — so the "for your deck" grade means
     // "adding this". Grid screens (removal / transform / upgrade) and ancient
@@ -1217,10 +1222,9 @@ export class Sts2ScryProvider {
       this.resetOfferStability()
       return ''
     }
-    // Key includes the API snapshot version so advice computed under an old
-    // aggregate is invalidated when the API rebuilds.
-    const apiVersion = this.codex.status().apiVersion ?? 0
-    const key = `${this.runScoreEpoch}|${apiVersion}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
+    // The local aggregate generation invalidates advice after a replacement.
+    const identity = this.codex.cacheIdentity()
+    const key = `${this.runScoreEpoch}|${identity}|${this.character}|${this.deckHash}|${this.relicHash}|${[...offerIds].sort().join(',')}`
 
     // Debounce: require the same offer set on OFFER_STABLE_POLLS consecutive reads
     // before spending an API call (memory can flicker mid-transition).
@@ -1248,7 +1252,7 @@ export class Sts2ScryProvider {
     void this.codex
       .adviseForRun(this.character, [...this.deckSnapshot], [...this.relicSnapshot], offerIds)
       .then((res) => {
-        if (epoch !== this.runScoreEpoch) return
+        if (epoch !== this.runScoreEpoch || identity !== this.codex.cacheIdentity()) return
         this.adviceInFlight.delete(key)
         if (res) {
           this.adviceBackoff.delete(key)
@@ -1271,7 +1275,7 @@ export class Sts2ScryProvider {
         }
       })
       .catch((err) => {
-        if (epoch !== this.runScoreEpoch) return
+        if (epoch !== this.runScoreEpoch || identity !== this.codex.cacheIdentity()) return
         this.adviceInFlight.delete(key)
         this.adviceBackoff.set(key, Date.now() + 15_000)
         console.warn('[codex-provider] advise handler failed', err)
@@ -1334,6 +1338,7 @@ export class Sts2ScryProvider {
    * Combat piles can warm the display before an owned deck is available, but
    * can't authorize run-conditioned recommendations. Genuine empty is valid. */
   private captureDeckSnapshot(raw: RawPileState): void {
+    this.syncCodexIdentity()
     // Prefer the player's actual deck: it is readable outside combat, which is
     // precisely when card offers appear. The combat piles remain a fallback for
     // builds or states where the deck itself cannot be read, since a
@@ -1468,15 +1473,23 @@ export class Sts2ScryProvider {
   }
 
   private watchlistKey(candidateIds = this.watchlistCandidateIds()): string {
-    return `${this.runScoreEpoch}|${this.codex.status().apiVersion ?? 0}|${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
+    return `${this.runScoreEpoch}|${this.codex.cacheIdentity()}|${this.character}|${this.deckHash}|${this.relicHash}|${candidateIds.join(',')}`
   }
 
-  /**
-   * Clear all run-scoped state so a new run/character can't be conditioned on the
-   * previous one. Called on character change and on process loss.
-   */
+  /** Invalidate dependent evidence without losing the real owned deck. */
+  private syncCodexIdentity(): void {
+    const identity = this.codex.cacheIdentity()
+    if (this.lastCodexIdentity === identity) return
+    const hadIdentity = this.lastCodexIdentity !== null
+    this.lastCodexIdentity = identity
+    if (hadIdentity) {
+      this.resetRecommendationEvidence()
+      this.lastLayout = ''
+    }
+  }
+
+  /** Reset run-scoped state on character change and process loss. */
   private resetRunState(): void {
-    this.runScoreEpoch++
     this.deckSnapshot = []
     this.deckSnapshotComplete = false
     this.recommendationContextFresh = false
@@ -1485,6 +1498,13 @@ export class Sts2ScryProvider {
     this.relicHash = ''
     this.deckHash = ''
     this.lastLoggedDeckHash = ''
+    this.resetRecommendationEvidence()
+    this.cycledCardAddrs.clear()
+    this.dbg('run/character change — deck + advice state reset')
+  }
+
+  private resetRecommendationEvidence(): void {
+    this.runScoreEpoch++
     this.watchlistCache = []
     this.watchlistCacheHash = ''
     this.watchlistRequestedHash = ''
@@ -1506,8 +1526,6 @@ export class Sts2ScryProvider {
     this.adviceNoData.clear()
     this.lastOfferKey = ''
     this.offerKeyStreak = 0
-    this.cycledCardAddrs.clear()
-    this.dbg('run/character change — deck + advice state reset')
   }
 
   // ── card metadata (CDN + Codex + memory) ──

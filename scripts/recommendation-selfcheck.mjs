@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests, runWatchlistRetryTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests, runSkipGuidanceTests, runFreshReaderRecommendationTests, runWatchlistRetryTests, runAggregateRefreshTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -22,6 +22,7 @@ const sparseContextPanel = await mod.exports.runContextCoverageTests();
 const skipFixtures = await mod.exports.runSkipGuidanceTests();
 await mod.exports.runFreshReaderRecommendationTests();
 const watchlistFixtures = await mod.exports.runWatchlistRetryTests();
+await mod.exports.runAggregateRefreshTests();
 
 // Render the production badge component with provider-shaped evidence; no DOM geometry claims.
 const ui = await build({

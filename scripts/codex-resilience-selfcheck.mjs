@@ -14,7 +14,7 @@ function deferred() {
   const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
   return { promise, resolve, reject };
 }
-const fixture = { files: new Map(), writes: [], issues: [], requests: [], blockNextWrite: false };
+const fixture = { now: null, files: new Map(), writes: [], issues: [], requests: [], blockNextWrite: false };
 Object.assign(fixture, {
   async readFile(path) { if (!fixture.files.has(path)) throw Error('missing'); return fixture.files.get(path); },
   async writeFile(path, contents) {
@@ -52,7 +52,7 @@ const result = await build({
   }}]
 });
 const mod = { exports: {} };
-runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, fixture, URLSearchParams, Buffer, URL, setTimeout, clearTimeout });
+runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, fixture, URLSearchParams, Buffer, URL, setTimeout, clearTimeout, Date: class FixtureDate extends Date { static now() { return fixture.now ?? Date.now() } } });
 const { CompendiumService, CodexHttp, codexHttp } = mod.exports;
 const originalGet = codexHttp.get;
 function compendium() {
@@ -142,6 +142,133 @@ async function runCompendiumTests() {
   codexHttp.get = originalGet;
 }
 
+async function runModernMetricsTests() {
+  fixture.files.clear(); fixture.writes.length = 0; fixture.now = 1760000000000;
+  let status = { building: false, built_at: null, data_through: '2026-12-24 00:20:27.553000', total_runs: 3452920 };
+  let score = 65;
+  const requests = [], pushes = [];
+  let pending = null, failStatus = false, noRows = false;
+  const query = {kind:'cards',bracket:'all',character:null};
+  const table = () => ({entity_type:'cards',bracket:'all',character:null,rows:noRows?[]:[{id:'A',score}]});
+  codexHttp.get = path => {
+    requests.push(path);
+    if (path === '/api/runs/snapshot-status') return failStatus ? Promise.reject(Error('offline status')) : Promise.resolve({...status});
+    if (path === '/api/cards') return Promise.resolve(card('catalog'));
+    if (pending && path.includes('character=SILENT')) return pending.promise;
+    if (pending && path.toLowerCase().includes('character=silent')) return pending.promise;
+    return Promise.resolve(table());
+  };
+  const n = path => requests.filter(p=>p===path).length;
+  const metricRequests=()=>requests.filter(p=>p.includes('/metrics/')).length;
+  const service = new CompendiumService(x=>pushes.push(x));
+  try {
+    assert.equal((await service.metrics(query)).data.rows[0].score,65);
+    await tick();
+    status={...status,total_runs:3453500};
+    score=70;
+    fixture.now+=5*60_000;
+    // The next actual read serves the held table, then asynchronously
+    // refreshes after a changed signal, even though its age is only 5 min.
+    assert.equal((await service.metrics(query)).data.rows[0].score,65);
+    await tick(); await tick();
+    assert.equal((await service.metrics(query)).data.rows[0].score,70,'modern aggregate changed before 30min metric expiry');
+    assert.equal(pushes.at(-1)?.value.data.rows[0].score,70);
+    assert.equal(pushes.at(-1)?.value.apiVersion,null);
+    assert.equal(n('/api/runs/snapshot-status'),2,'status checked once on cold and once on revalidation');
+    const before=metricRequests();
+    fixture.now+=5*60_000;
+    await service.metrics(query); await tick();
+    assert.equal(metricRequests(),before,'unchanged signal does not redownload a young table');
+    // A lake cursor is not a game-patch revision. Catalog uses its age/legacy
+    // numeric version, avoiding unnecessary downloads when new runs arrive.
+    await service.catalog('cards');
+    const catalogs=n('/api/cards');
+    status={...status,total_runs:3453600};
+    fixture.now+=5*60_000;
+    await service.catalog('cards'); await tick();
+    assert.equal(n('/api/cards'),catalogs);
+    // Disk cache retains the observed marker; a second service knows that the
+    // earlier persisted data cannot be labeled current after a new cursor.
+    const reloaded=new CompendiumService(x=>pushes.push(x));
+    score=83;
+    assert.equal((await reloaded.metrics(query)).data.rows[0].score,70);
+    await tick(); await tick();
+    assert.equal((await reloaded.metrics(query)).data.rows[0].score,83);
+    // Upstream warming means empty shells, not evidence that the cohort
+    // genuinely has no results. Keep the prior cached data and avoid fetch.
+    status={...status,building:true};
+    fixture.now+=5*60_000;
+    const m=metricRequests();
+    await reloaded.metrics(query); await tick();
+    const held=await reloaded.metrics(query);
+    assert.equal(held.data.rows[0].score,83);
+    assert.equal(held.stale,true);
+    assert.equal(metricRequests(),m,'no metrics requests while rebuilding');
+    assert.ok((await reloaded.metrics({...query,kind:'relics'})).error,'cold warming cohort must not become a cache entry');
+    assert.equal(metricRequests(),m);
+    // When the status endpoint fails, don't hammer it on every cold key;
+    // nonempty actual data can be served without inventing a version.
+    fixture.now+=5*60_000;
+    failStatus=true;
+    const count=n('/api/runs/snapshot-status');
+    const unknown=await reloaded.metrics({...query,kind:'relics'});
+    assert.equal(unknown.data.rows[0].score,83);
+    assert.equal(unknown.apiVersion,null);
+    assert.equal(unknown.stale,true,'a failed check cannot erase the last observed rebuild');
+    assert.equal((await reloaded.metrics(query)).stale,true,'held metrics remain stale after a failed status refresh');
+    noRows=true;
+    assert.ok((await reloaded.metrics({...query,kind:'potions'})).error,'unknown status + empty shell must not be cached');
+    assert.equal(n('/api/runs/snapshot-status'),count+1,'failed status shared across cohorts');
+    noRows=false;failStatus=false;
+    // Observed revision changes during an outstanding metric fetch; the old
+    // response must not be persisted or published as current after another
+    // key has seen the new signal.
+    fixture.now+=5*60_000;
+    status={...status,building:false,total_runs:3453700};
+    pending=deferred();
+    const old=reloaded.metrics({...query,character:'silent'});
+    await tick();
+    assert.ok(requests.some(p=>p.toLowerCase().includes('character=silent')));
+    fixture.now+=5*60_000;
+    status={...status,total_runs:3453800};
+    await reloaded.metrics({...query,character:'regent'});
+    pending.resolve({...table(),rows:[{id:'A',score:11}]});
+    assert.ok((await old).error,'superseded aggregate signal cannot label old result current');
+    pending=null;
+    const latest=await reloaded.metrics({...query,character:'silent'});
+    assert.equal(latest.data.rows[0].score,83);
+    await tick();
+  } finally { fixture.now=null; codexHttp.get=originalGet; }
+}
+
+async function runActiveCodexQueryTests() {
+  const uiFixture={ options:null, current:null, reply:null };
+  const bundle=await build({
+    stdin:{contents:"export {useMetrics, installCodexFixtures} from './src/renderer/src/codex/data'",resolveDir:process.cwd(),loader:'ts'},
+    tsconfig:'tsconfig.web.json',bundle:true,write:false,platform:'node',format:'cjs',target:'node20',logLevel:'warning',
+    plugins:[{name:'query-fixture',setup(b){
+      b.onResolve({filter:/^(react|@tanstack\/react-query|\.\.\/queryClient)$/},args=>({path:args.path,namespace:'qfixture'}));
+      b.onLoad({filter:/.*/,namespace:'qfixture'},({path})=>({loader:'js',contents:path==='react'?
+        'export const useCallback=f=>f,useMemo=f=>f()' : path==='@tanstack/react-query'?
+        'export const keepPreviousData=undefined; export function useQuery(options){uiFixture.options=options;return {data:null,isFetching:false,isPending:true,error:null}}' :
+        'export const queryClient={getQueryData(){return uiFixture.current},getQueryCache(){return {find(){return true}}},setQueryData(){},invalidateQueries(){}}'}));
+    }}]
+  });
+  const result={exports:{}};
+  runInNewContext(bundle.outputFiles[0].text,{module:result,exports:result.exports,require,console,process,uiFixture,window:{spectra:{onCodexPush(){},codexMetrics(){return uiFixture.reply}}}});
+  result.exports.useMetrics('cards','all',null);
+  const options=uiFixture.options;
+  assert.equal(options.staleTime,5*60_000,'active view must age rather than staying current forever');
+  assert.equal(options.refetchInterval,5*60_000);
+  assert.equal(options.refetchIntervalInBackground,false);
+  assert.equal(options.refetchOnMount,true);
+  uiFixture.current={data:{rows:[{id:'A',score:90}]},fetchedAt:200,stale:false,apiVersion:null};
+  uiFixture.reply=Promise.resolve({data:{rows:[{id:'A',score:65}]},fetchedAt:100,stale:true,apiVersion:null});
+  assert.equal((await options.queryFn()).data.rows[0].score,90,'old IPC answer cannot overwrite a newer push');
+  result.exports.installCodexFixtures(()=>null); result.exports.useMetrics('cards','all',null);
+  assert.equal(uiFixture.options.refetchInterval,false,'fixture screens have no polling');
+}
+
 function observed(promise) {
   const record = {};
   promise.then(value => { record.value = value; }, error => { record.error = error; });
@@ -227,7 +354,7 @@ async function runHttpTests() {
 }
 
 let failed = false;
-for (const [label, run] of [['Compendium refresh ownership and disk ordering', runCompendiumTests], ['Codex HTTP interrupted stream and cooldown', runHttpTests]]) {
+for (const [label, run] of [['Compendium refresh ownership and disk ordering', runCompendiumTests], ['Compendium modern metrics refresh', runModernMetricsTests], ['Active Codex query refresh and push ordering', runActiveCodexQueryTests], ['Codex HTTP interrupted stream and cooldown', runHttpTests]]) {
   try { await run(); console.log(`  ok   ${label}`); }
   catch (error) { failed = true; console.error(`FAIL ${label}:`, error); }
 }

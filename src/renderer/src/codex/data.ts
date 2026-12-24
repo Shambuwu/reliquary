@@ -139,8 +139,8 @@ export function installCodexFixtures(source: FixtureSource): void {
 let pushWired = false
 
 /**
- * The push-invalidation path: main revalidates the compendium on its own
- * schedule (and on `codexRefresh` nudges) and broadcasts every landing on
+ * The push-invalidation path: main revalidates on active renderer reads
+ * (and on `codexRefresh` nudges) and broadcasts every landing on
  * `IPC.CodexPush`. Wired lazily on the first real fetch so a window that never
  * opens the codex never subscribes, and only for keys some view has actually
  * asked for — caching a push nobody wants would grow the cache with tables no
@@ -223,7 +223,19 @@ function useCodexQuery<T>(
   const canned = fixtures?.(cacheKey) as CodexPayload<T> | null | undefined
   return useQuery<CodexData<T>, Error>({
     queryKey,
-    queryFn: () => fetchPayload(cacheKey, invoke),
+    queryFn: async () => {
+      const payload = await fetchPayload(cacheKey, invoke)
+      // A background main-process push may have landed while IPC was in
+      // flight. An older returned cache copy must not undo the newer push.
+      const current = queryClient.getQueryData<CodexData<T>>(queryKey)
+      return current && current.fetchedAt > payload.fetchedAt ? current : payload
+    },
+    // The main process revalidates on reads, not on a background per-table
+    // timer. Keep only actively observed, visible queries moving.
+    staleTime: 5 * 60_000,
+    refetchOnMount: !fixtures,
+    refetchInterval: fixtures ? false : 5 * 60_000,
+    refetchIntervalInBackground: false,
     initialData: canned && canned.error === undefined ? canned : undefined,
     placeholderData: keepPreviousData
   })

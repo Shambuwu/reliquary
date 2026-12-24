@@ -141,9 +141,10 @@ every score shown.
   read on a ~150 ms poll loop and diffed so the UI only updates on real change.
 - **Card metadata** (names, types, costs, art) is fetched from the Untapped CDN.
 - **Advice & stats** come from the Spire Codex API (`/api/cards`,
-  `/api/runs/metrics/cards`, `POST /api/draft-advice`), primed once per data version and cached.
-  The Codex tab reads the same API's full catalogs and per-cohort metrics for cards, relics,
-  and potions, cached on disk and revalidated in the background.
+  `/api/runs/metrics/cards`, `POST /api/draft-advice`). Aggregate data refreshes on bounded
+  status checks and a local age ceiling; replaced data invalidates dependent advice.
+  The Codex tab caches catalogs and per-cohort metrics for cards, relics, and potions on disk
+  and revalidates active views without hidden-view polling. See [freshness details](docs/codex-aggregate-refresh.md).
 - Two windows share one React bundle via hash routing: a transparent, click-through,
   always-on-top **overlay** pinned to the game window, and a normal **dashboard**.
 

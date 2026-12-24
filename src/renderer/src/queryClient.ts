@@ -12,12 +12,10 @@ import { QueryClient } from '@tanstack/react-query'
  * Defaults are tuned for what the renderer actually queries — the spire-codex
  * compendium, served by the main process from its own disk cache:
  *
- *   - `staleTime: Infinity` / `refetchOnMount: false`: the compendium snapshot
- *     changes rarely (weeks between API versions). Nothing refetches on
- *     remount or navigation; a cached catalog answers instantly forever.
- *     Freshness arrives the other way round — main revalidates on its own
- *     schedule and *pushes*, which lands in the cache via
- *     `setQueryData`/`invalidateQueries` in `codex/data.ts`.
+ *   - Conservative global defaults (`staleTime: Infinity`,
+ *     `refetchOnMount: false`); the Codex hook overrides these with a bounded
+ *     active-view check because main revalidates on reads. Main pushes fresh
+ *     data into the cache via `codex/data.ts`.
  *   - `gcTime: 24h`: keep unmounted tables (other brackets, other kinds)
  *     around so flipping back to them is instant for the life of the session.
  *   - No focus/reconnect refetching: this is a desktop app whose windows gain

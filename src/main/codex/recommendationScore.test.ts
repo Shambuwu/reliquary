@@ -503,3 +503,121 @@ export async function runWatchlistRetryTests() {
     return {partial:partial.items, noNearby:noNearby.items}
   } finally { Date.now=originalNow }
 }
+
+export async function runAggregateRefreshTests(): Promise<void> {
+  const oldNow = Date.now
+  let now = 1760000000000
+  Date.now = () => now
+  try {
+    const c: any = new CodexClient()
+    c.loadCache = () => null
+    c.saveCache = () => {}
+    let status: any = { building: false, built_at: null, data_through: '2026-12-24 00:20:27.553000', total_runs: 3452920 }
+    let score = 65
+    let broken = false
+    let transition = false
+    const requests: string[] = []
+    c.get = async (path: string) => {
+      requests.push(path)
+      if (path.endsWith('snapshot-status')) return { ...status }
+      if (/^\/api\/(cards|relics|potions)$/.test(path)) return [{id:'A', name:'A'}]
+      if (/\/metrics\/(cards|relics|potions)\?/.test(path)) {
+        if (transition) status = {...status, total_runs:status.total_runs+1}
+        return { rows: broken ? [] : [{id:'A',score,tier:'B',win_rate:40}], baseline_win_rate:30 }
+      }
+      if (path.includes('/scores/cards')) return { SKIP:{pick_rate:30,offered:100} }
+      return { rows: [] }
+    }
+    // Reproduce the original stale-stat bug even when prime is explicitly
+    // called: a changed live cursor previously hit the 12-hour version-0 cache.
+    await c.prime()
+    now+=30*60_000
+    score=70
+    status={...status,total_runs:3453000}
+    await c.prime()
+    assert.equal(c.snap.metrics.cards.A.score,70,'changed lake aggregate cursor/count must not reuse old v0 scores')
+    score=65
+    status={...status,total_runs:3453100}
+    now+=30*60_000
+    await c.prime()
+    assert.equal(c.status().state, 'ready')
+    assert.equal(c.status().apiVersion,null,'unversioned status is not a fabricated numeric version')
+    assert.equal(c.snap.metrics.cards.A.score,65)
+    const firstIdentity=c.cacheIdentity()
+    const firstRequests=requests.length
+    await c.prime()
+    assert.equal(requests.length,firstRequests,'ready checks throttled even when reconnecting')
+    now+=30*60_000
+    await c.prime()
+    assert.equal(requests.length,firstRequests+1,'unchanged status only checks the cheap endpoint')
+    assert.equal(c.cacheIdentity(),firstIdentity)
+    const p=provider(c)
+    let settleAdvice: (x:any)=>void=()=>{}
+    c.adviseForRun=()=>new Promise(resolve=>{settleAdvice=resolve})
+    p.ensureAdvise('merchant',['A']);p.ensureAdvise('merchant',['A'])
+    const oldKey=p.ensureAdvise('merchant',['A'])
+    p.watchlistCache=[{id:'A',score:93}]
+    p.watchlistCacheHash=p.watchlistKey([])
+    let settleSmith: (x:any)=>void=()=>{}
+    const originalGet=c.get
+    c.get=(path:string)=>path.includes('character=')?new Promise(resolve=>{settleSmith=resolve}):originalGet(path)
+    const oldSmith=c.loadSmithingMetrics('IRONCLAD')
+    score=83
+    status={...status,data_through:'2026-12-24 01:20:27.553000',total_runs:3453500}
+    now+=30*60_000
+    await c.prime()
+    assert.equal(c.snap.metrics.cards.A.score,83,'observed changed cursor triggers actual refresh')
+    assert.notEqual(c.cacheIdentity(),firstIdentity,'unversioned replacement advances local generation')
+    settleAdvice({A:{pair:boosted,coach:null,target:null}})
+    settleSmith({rows:[{id:'A',elo:999,picks:99}]})
+    assert.equal(await oldSmith,false,'old-generation Smith callback rejected')
+    await Promise.resolve(); await Promise.resolve()
+    assert.equal(p.adviceCache.has(oldKey),false,'old-generation advice rejected before next poll')
+    const newLayout=p.toLayoutState(raw('merchant',['A']))
+    assert.equal(p.offerKeyStreak,1,'fresh refresh requires new same-surface debounce')
+    assert.equal(newLayout.watchlist.items.length,0,'old-generation watchlist hidden')
+    assert.equal(p.deckSnapshotComplete,true,'aggregate refresh preserves authoritative deck')
+    assert.equal(c.hasCharacterSmithingMetrics('IRONCLAD'),false)
+    c.get=(path:string)=>path.includes('character=')?Promise.resolve({rows:[{id:'A',elo:100,picks:20}]}):originalGet(path)
+    assert.equal(await c.loadSmithingMetrics('IRONCLAD'),true)
+    assert.equal(c.smithingByCharacter.get('IRONCLAD').A.elo,100)
+    const currentIdentity=c.cacheIdentity()
+    // A changed status is a hint, not a transaction token; fail closed on
+    // observed mid-fetch changes and preserve useful prior tables.
+    status={...status,total_runs:3453600}
+    now+=30*60_000
+    broken=true
+    await c.prime()
+    assert.equal(c.status().state,'stale')
+    assert.equal(c.cacheIdentity(),currentIdentity)
+    assert.equal(c.snap.metrics.cards.A.score,83)
+    broken=false;transition=true
+    await c.prime()
+    assert.equal(c.status().state,'stale')
+    assert.equal(c.cacheIdentity(),currentIdentity)
+    transition=false
+    await c.prime()
+    assert.equal(c.status().state,'ready')
+    assert.notEqual(c.cacheIdentity(),currentIdentity)
+    const recovered=c.cacheIdentity()
+    now+=12*60*60_000
+    await c.prime()
+    assert.notEqual(c.cacheIdentity(),recovered,'unversioned age ceiling refresh even with unchanged cursor')
+    status={building:true}
+    now+=30*60_000
+    const count=requests.length
+    await c.prime()
+    assert.equal(c.status().state,'stale')
+    assert.equal(requests.length,count+1,'rebuilding never requests tables')
+    status={bad:true}
+    await c.prime()
+    assert.equal(c.status().state,'stale','malformed status cannot replace known cache')
+    // Restore from a known cache when completely offline after launch.
+    const offline:any=new CodexClient()
+    offline.loadCache=()=>c.snap;offline.get=async()=>{throw Error('offline')}
+    await offline.prime()
+    assert.equal(offline.status().state,'stale')
+    assert.equal(offline.snap.metrics.cards.A.score,83)
+    console.log('Codex aggregate refresh: actual lake status, bounded ready checks, generation fences, partial/rebuilding/mid-fetch rejection and offline cache passed.')
+  } finally { Date.now=oldNow }
+}

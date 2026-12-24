@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.107 — Codex freshness and active compendium (test candidate)
+
+- A changed modern Spire Codex aggregate could match the old version-0 cache, and the ready provider stopped checking status. Refresh at bounded intervals based on the observed source cursor/count, with an age ceiling and strict incomplete/rebuilding/change checks. An actual local snapshot replacement invalidates dependent card, Skip, watchlist and Smith evidence; old callbacks cannot repopulate it.
+- Revalidate active Compendium metrics on a shared bounded signal; retain usable cache through rebuilding or failed status, preserve numerical legacy versions, and do not confuse new run submissions with a new card catalog. Active renderer views age and check periodically without hidden-view polling; old IPC replies cannot undo a fresher push.
+- Preserve the existing score formula. [Research notes and regression coverage](docs/codex-aggregate-refresh.md). No new host changes; live game/map verification remains separate. Follow-on candidate to the exact 0.10.106 integration, not a main merge or published release.
+
 ## 0.10.106 — Astra review fix and opt-in map observations (test candidate)
 
 - Independent Astra review reproduced a screen-change debounce defect: merchant polls with matching card IDs could settle a new reward early. Separate stability per screen while retaining the context-keyed score cache, and withhold cached contextual advice until three fresh polls; community-only ratings remain available during recovery. Added regression tests also cover stale cached context after incomplete reads.

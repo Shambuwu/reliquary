@@ -2,6 +2,7 @@
 
 import { recommendationScore, scoreCoverage, type RecommendationEvidence } from '@shared/recommendationScore'
 import { codexHttp } from './http'
+import { snapshotSignal } from './snapshotSignal'
 import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -37,15 +38,15 @@ import type { RawItem } from '../scry/readers'
  * relic/potion tables would never be fetched. Bump this whenever `Snapshot`
  * changes so old caches are discarded rather than trusted.
  */
-const SNAPSHOT_SCHEMA = 4
+const SNAPSHOT_SCHEMA = 5
 
 /**
- * How long an unversioned snapshot stands before the next prime re-fetches it.
- * Prime runs at launch and on each game connect. The expanded card, shop,
- * event, campfire, upgrade and Skip tables are refreshed at most twice a day
- * when the API does not publish a version.
+ * Maximum age of an unversioned snapshot when its observable signal is
+ * unchanged. A changed cursor/count can trigger an earlier bounded refresh.
  */
 const UNVERSIONED_MAX_AGE_MS = 12 * 60 * 60 * 1000
+/** An inexpensive status check while ready, rather than a full table download. */
+const READY_STATUS_INTERVAL_MS = 30 * 60 * 1000
 
 /** The three entity families the runs API scores. Also the URL segment. */
 type MetricKind = 'cards' | 'relics' | 'potions'
@@ -111,7 +112,8 @@ interface SectionMetrics {
 
 interface Snapshot {
   schema: number
-  apiVersion: number
+  apiVersion: number | null
+  sourceSignal?: string | null
   builtAt: number
   /** Local epoch ms this snapshot was primed. The freshness clock when the API is unversioned. */
   primedAt?: number
@@ -211,6 +213,8 @@ export class CodexClient {
   private state: CodexStatus['state'] = 'idle'
   private error: string | null = null
   private priming = false
+  private lastStatusCheck: number | null = null
+  private snapshotGeneration = 0
   private idsSeen = new Set<string>()
   private idsResolved = new Set<string>()
   /** Character-specific Smith Elo tables, fetched only when a Smith screen is opened. */
@@ -237,25 +241,28 @@ export class CodexClient {
     }
   }
 
-  /** Prime the snapshot, gated on the API's aggregate version. Idempotent. */
+  /** Local generation, not a fictional upstream version, for run-scoped evidence. */
+  cacheIdentity(): string {
+    return `${this.snapshotGeneration}:${this.snap?.apiVersion ?? 'unversioned'}`
+  }
+
+  /** Prime or refresh; a ready reader checks status at most twice an hour. */
   async prime(): Promise<void> {
     if (this.priming) return
+    const elapsed = this.lastStatusCheck === null ? Infinity : Date.now() - this.lastStatusCheck
+    if (this.state === 'ready' && elapsed >= 0 && elapsed < READY_STATUS_INTERVAL_MS) return
     this.priming = true
     try {
-      const ss = await this.get('/api/runs/snapshot-status')
-      // The API stopped publishing `version` (Nov 2026; the status now carries
-      // only building/built_at/data_through/total_runs). Defaulting it to 0
-      // made the first v0 prime match forever, so the advisor would never pick
-      // up another card. Unversioned caches are judged by age instead.
-      const versioned = typeof ss?.version === 'number'
-      const wantVersion: number = versioned ? ss.version : 0
-      const building: boolean = !!ss?.building
-
       if (!this.snap) this.snap = this.loadCache()
-      const fresh =
-        !!this.snap &&
-        this.snap.apiVersion === wantVersion &&
-        (versioned || Date.now() - (this.snap.primedAt ?? 0) < UNVERSIONED_MAX_AGE_MS)
+      const ss = await this.get('/api/runs/snapshot-status')
+      const status = snapshotSignal(ss)
+      this.lastStatusCheck = Date.now()
+      const { version: wantVersion, building, signal } = status
+
+      const age = Date.now() - (this.snap?.primedAt ?? 0)
+      const fresh = !!this.snap && this.snap.apiVersion === wantVersion &&
+        this.snap.sourceSignal === signal && age >= 0 &&
+        (wantVersion !== null || age < UNVERSIONED_MAX_AGE_MS)
       if (this.snap && fresh) {
         this.state = building ? 'stale' : 'ready'
         this.error = null
@@ -288,6 +295,23 @@ export class CodexClient {
         ]),
         this.get('/api/runs/scores/cards?include_skip=true').catch(() => null)
       ])
+
+      // Never replace a useful cache with the empty shells returned during a
+      // server transition or a partial response. The APIs are not transactional.
+      if (catalogs.some(value => !Array.isArray(asArray(value)) || asArray(value).length === 0) ||
+          tables.some(value => !Array.isArray(value?.rows) || value.rows.length === 0)) {
+        throw new Error('Incomplete Codex aggregate refresh')
+      }
+      const sectionNames = ['shops', 'events', 'campfires', 'upgrades'] as const
+      if (this.snap && (sectionTables.some((value, i) =>
+          Object.keys(this.snap!.sections[sectionNames[i]] ?? {}).length > 0 && !Array.isArray(value?.rows)) ||
+          (this.snap.skip !== null && cardScores === null))) {
+        throw new Error('Partial Codex aggregate refresh')
+      }
+      const after = snapshotSignal(await this.get('/api/runs/snapshot-status'))
+      if (after.building || after.version !== wantVersion || after.signal !== signal) {
+        throw new Error('Codex aggregate changed during refresh')
+      }
 
       const names: Record<string, string> = {}
       const ids = {} as Record<MetricKind, string[]>
@@ -334,6 +358,10 @@ export class CodexClient {
         metrics[kind] = table
       })
 
+      if (METRIC_KINDS.some(kind => ids[kind].length === 0 || Object.keys(metrics[kind]).length === 0)) {
+        throw new Error('Empty parsed Codex aggregate refresh')
+      }
+
       const indexRows = (value: any, keyOf: (row: any) => string): Record<string, ChoiceMetricRow> => {
         const out: Record<string, ChoiceMetricRow> = {}
         for (const row of value?.rows ?? []) {
@@ -354,6 +382,7 @@ export class CodexClient {
       const snap: Snapshot = {
         schema: SNAPSHOT_SCHEMA,
         apiVersion: wantVersion,
+        sourceSignal: signal,
         builtAt: ss?.built_at ?? 0,
         primedAt: Date.now(),
         baselineWinRate: tables[0]?.baseline_win_rate ?? 0,
@@ -368,6 +397,10 @@ export class CodexClient {
         scoreStd: scoreM.std
       }
       this.snap = snap
+      this.snapshotGeneration++
+      this.smithingByCharacter.clear()
+      this.smithingInFlight.clear()
+      this.smithingRetryAt.clear()
       this.saveCache(snap)
       this.state = 'ready'
       this.error = null
@@ -409,10 +442,13 @@ export class CodexClient {
     const retryAt = this.smithingRetryAt.get(key) ?? 0
     if (Date.now() < retryAt) return Promise.resolve(false)
 
+    const generation = this.snapshotGeneration
     const request = this.get(
       `/api/runs/metrics/upgrades?bracket=all&character=${encodeURIComponent(key)}`
     )
       .then((res) => {
+        if (generation !== this.snapshotGeneration) return false
+        if (!Array.isArray(res?.rows)) throw new Error('Invalid Smith metrics')
         const rows: Record<string, ChoiceMetricRow> = {}
         for (const raw of res?.rows ?? []) {
           if (!raw?.id) continue
@@ -434,13 +470,14 @@ export class CodexClient {
         return true
       })
       .catch((err) => {
+        if (generation !== this.snapshotGeneration) return false
         this.smithingRetryAt.set(key, Date.now() + 60_000)
         telemetry.issue('codex_smithing_metrics_failed', 'warn', { character: key }, err)
         this.log(`Smith metrics failed for ${key}: ${err instanceof Error ? err.message : String(err)}`)
         return false
       })
       .finally(() => {
-        this.smithingInFlight.delete(key)
+        if (this.smithingInFlight.get(key) === request) this.smithingInFlight.delete(key)
       })
     this.smithingInFlight.set(key, request)
     return request
@@ -1259,7 +1296,7 @@ export class CodexClient {
       // apiVersion, which would satisfy the freshness check and pin the app to
       // a shape that no longer has the tables it now reads.
       if (
-        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== SNAPSHOT_SCHEMA) ||
+        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== 4 && raw?.schema !== SNAPSHOT_SCHEMA) ||
         !Array.isArray(raw.ids?.cards) ||
         !raw.metrics?.cards
       ) {
@@ -1282,7 +1319,11 @@ export class CodexClient {
       }
       raw.sections ??= { shops: {}, events: {}, campfires: {}, upgrades: {} }
       raw.skip ??= null
-      if (migrated) raw.primedAt = 0
+      if (migrated) {
+        raw.primedAt = 0
+        raw.sourceSignal = undefined
+        if (raw.apiVersion === 0) raw.apiVersion = null
+      }
       raw.schema = SNAPSHOT_SCHEMA
       return raw as Snapshot
     } catch {
