@@ -24,6 +24,7 @@ import {
 import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 import type { GodotContext } from './godot'
 import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
+import type { FoolArrowSlot, FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
 
 // ── card models ────────────────────────────────────────────────────────────
 
@@ -119,7 +120,22 @@ function observedInt(read: () => number | null, min: number): number | null {
   } catch { return null }
 }
 
+export interface CardReplayObservation {
+  baseReplayCount: number | null
+  extraReplayThisTurn: number | null
+}
+
 export class CardModel extends AbstractModel {
+  /** Pinned v0.115 CardModel's own mutable counters (not enchantment or global replay hooks). */
+  observeReplayCounts(): CardReplayObservation {
+    const base = observedInt(() => this.number('_baseReplayCount'), 0)
+    const extra = observedInt(() => this.number('_extraReplayThisTurn'), 0)
+    return {
+      baseReplayCount: base !== null && base === observedInt(() => this.number('_baseReplayCount'), 0) ? base : null,
+      extraReplayThisTurn: extra !== null && extra === observedInt(() => this.number('_extraReplayThisTurn'), 0) ? extra : null
+    }
+  }
+
   /**
    * v0.115 CardModel.CurrentStarCost uses the most recent TemporaryCardCost
    * (local only), preserving a negative no-star sentinel when set to zero.
@@ -321,6 +337,45 @@ export class PlayerCombatState extends ScryObject {
     if (queue === null) return { status: 'unavailable', queue: null }
     if (typeof queue !== 'object') return { status: 'incomplete', queue: null }
     return new LiveOrbQueue(queue).observe()
+  }
+  /** PlayerCombatState._arrows is the actual ordered List<ArrowSlot>.
+   * ArrowSlot._status enum is Retrieved=0, Away=1. It can change without
+   * changing List._version, so sample each slot twice inside the list fence.
+   */
+  observeFoolArrowSlots(): FoolArrowSlotsObservation {
+    const unavailable = { status: 'unavailable', slots: null } as const
+    const incomplete = { status: 'incomplete', slots: null } as const
+    let raw: unknown
+    try { raw = this.field('_arrows', true) }
+    catch (error) {
+      return /no such (?:member|property|field)|not found/i.test(String(error)) ? unavailable : incomplete
+    }
+    if (raw === null) return unavailable
+    if (typeof raw !== 'object') return incomplete
+    try {
+      const list = new ScryObject(raw)
+      const version = list.number('_version')
+      const count = list.number('_size')
+      if (version === null || !Number.isSafeInteger(version) || count === null ||
+          !Number.isSafeInteger(count) || count < 0 || count > 4096) return incomplete
+      const items = count > 0 ? list.array<unknown>('_items') : null
+      if (count > 0 && (!items || !Number.isSafeInteger(items.length) || items.length < count)) return incomplete
+      const readSlot = (i: number): FoolArrowSlot | null => {
+        const slot = items?.at(i)
+        if (!slot || typeof slot !== 'object') return null
+        const value = replayInteger(new ScryObject(slot).field('_status', true))
+        return value === 0 ? 'retrieved' : value === 1 ? 'away' : null
+      }
+      const slots: FoolArrowSlot[] = []
+      for (let i = 0; i < count; i++) {
+        const slot = readSlot(i)
+        if (slot === null) return incomplete
+        slots.push(slot)
+      }
+      for (let i = 0; i < count; i++) if (readSlot(i) !== slots[i]) return incomplete
+      if (list.number('_version') !== version || list.number('_size') !== count) return incomplete
+      return { status: 'observed', slots }
+    } catch { return incomplete }
   }
   /**
    * Current energy is held in the game's private backing field. The public

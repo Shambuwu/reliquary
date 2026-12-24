@@ -12,6 +12,7 @@
 
 import type { GodotContext } from './godot'
 import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
+import type { FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
 import type { IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
 // Per-reader-process cursor for incremental reads from the game's live MCR list.
@@ -190,6 +191,8 @@ export interface RawCard {
   defaultCost: number | null
   /** Optional direct Regent observations, separate from required pile completeness. */
   regentState?: import('./models').RegentCardObservation
+  /** Optional per-instance replay counters, not an estimated play count. */
+  replayState?: import('./models').CardReplayObservation
   isPermanent: boolean
   baseAddress: any
   /**
@@ -240,7 +243,7 @@ function stableInstanceAddress(value: any): string {
   return address
 }
 
-export function toCardData(card: CardModel | null | undefined, observeRegent = false): RawCard | null {
+export function toCardData(card: CardModel | null | undefined, observeRegent = false, observeReplay = false): RawCard | null {
   if (!card) return null
   try {
     const energyCost = card._energyCost
@@ -262,6 +265,7 @@ export function toCardData(card: CardModel | null | undefined, observeRegent = f
       cost: energyCost?.getCurrentCost() ?? null,
       defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
       ...(observeRegent ? { regentState: card.observeRegentState(id) } : {}),
+      ...(observeReplay ? { replayState: card.observeReplayCounts() } : {}),
       isPermanent: card._deckVersion !== null,
       baseAddress: card.baseAddress
     }
@@ -385,7 +389,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       const result: RawCard[] = []
       for (let index = 0; index < count; index++) {
         try {
-          const card = toCardData(items.at(index), observeRegent)
+          const card = toCardData(items.at(index), observeRegent, true)
           if (card) result.push(card)
         } catch {
           // Keep the readable prefix/slots. Composition will be marked incomplete.
@@ -684,6 +688,7 @@ export interface RawEnemiesState {
     stars: number | null
     /** Defect-only observation, distinguishing unavailable shape from partial read. */
     orbQueue?: DefectOrbQueueObservation
+    arrows?: FoolArrowSlotsObservation
     osty?: RawOstyState
     currentHp: number | null
     maxHp: number | null
@@ -800,6 +805,48 @@ function replayIdField(owner: ScryObject, name: string): ReplayFieldRead<string>
   }
 }
 
+/**
+ * NetUsePotionAction represents combat target and player target independently
+ * as CLR Nullable<uint>/Nullable<ulong>. A native get() may expose either the
+ * unboxed primitive/null or the explicit hasValue/value members. Unlike the
+ * generic field helpers, do not collapse undefined/missing into a valid
+ * absent target, or treat a present wrapper with unreadable payload as null.
+ */
+function replayNullableTarget<T>(owner: ScryObject, name: string,
+  decode: (value: unknown) => T | null): ReplayFieldRead<T> {
+  try {
+    let value: unknown = owner.unsafe(name);
+    if (value === null) return { ok: true, value: null };
+    if (value !== null && typeof value === "object") {
+      const wrapped = new ScryObject(value);
+      const hasValue = wrapped.unsafe("hasValue");
+      if (hasValue === false) return { ok: true, value: null };
+      if (hasValue !== true) return { ok: false, value: null };
+      value = wrapped.unsafe("value");
+    }
+    const decoded = decode(value);
+    return decoded === null ? { ok: false, value: null } : { ok: true, value: decoded };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function replayPotionTargetId(value: unknown): number | null {
+  const numeric = typeof value === "bigint" ? Number(value) : value;
+  return typeof numeric === "number" && Number.isSafeInteger(numeric) &&
+    numeric >= 0 && numeric <= 0xffffffff ? numeric : null;
+}
+
+function replayPotionPlayerId(value: unknown): string | null {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return null;
+  if (typeof value === "string" && !/^\d+$/.test(value)) return null;
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") return null;
+  try {
+    const id = BigInt(value);
+    return id >= 0n && id <= 0xffffffffffffffffn ? id.toString() : null;
+  } catch { return null; }
+}
+
 function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<ScryObject> {
   try {
     const value = owner.field(name, true);
@@ -898,18 +945,23 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
 
         if (actionType === "NetUsePotionAction") {
           const potionIndex = replayNumberField(action, "potionIndex");
-          const targetId = replayNumberField(action, "targetId");
-          const targetPlayerId = replayIdField(action, "targetPlayerId");
+          const targetId = replayNullableTarget(action, "targetId", replayPotionTargetId);
+          const targetPlayerId = replayNullableTarget(action, "targetPlayerId", replayPotionPlayerId);
           const enqueuedInCombat = replayBooleanField(action, "enqueuedInCombat");
+          const missing: string[] = [];
+          if (!potionIndex.ok || potionIndex.value === null ||
+              replayPotionTargetId(potionIndex.value) === null) missing.push("potionIndex");
+          if (!targetId.ok) missing.push("targetId");
+          if (!targetPlayerId.ok) missing.push("targetPlayerId");
+          if (!enqueuedInCombat.ok || typeof enqueuedInCombat.value !== "boolean") missing.push("enqueuedInCombat");
           return {
             ...common,
             potionIndex: potionIndex.value,
             targetId: targetId.value,
             targetPlayerId: targetPlayerId.value,
             enqueuedInCombat: enqueuedInCombat.value,
-            complete: potionIndex.ok && Number.isInteger(potionIndex.value) &&
-              targetId.ok && targetPlayerId.ok && enqueuedInCombat.ok &&
-              typeof enqueuedInCombat.value === "boolean"
+            diagnostic: missing.length > 0 ? "NetUsePotionAction unreadable fields: " + missing.join(", ") : null,
+            complete: missing.length === 0
           };
         }
 
@@ -1465,6 +1517,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
         maxEnergy: readNumber(() => localPlayer.MaxEnergy),
         stars: combatState ? readNumber(() => combatState.Stars) : null,
         ...(['DEFECT', 'THE_DEFECT', 'ROBOT'].includes(character?.trim().toUpperCase() ?? '') ? { orbQueue: combatState?.observeDefectOrbQueue() ?? { status: 'unavailable' as const, queue: null } } : {}),
+        ...(['FOOL', 'THE_FOOL'].includes(character?.trim().toUpperCase() ?? '') ? { arrows: combatState?.observeFoolArrowSlots() ?? { status: 'unavailable' as const, slots: null } } : {}),
         ...(['NECROBINDER', 'THE_NECROBINDER'].includes(character ?? '') ? { osty: readOsty(localPlayer, combatState) } : {}),
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),

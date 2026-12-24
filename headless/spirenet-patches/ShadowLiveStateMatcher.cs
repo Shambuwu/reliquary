@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Orbs;
+using MegaCrit.Sts2.Core.Entities.FoolArrows;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
 using SpireHost.Driver;
@@ -20,6 +21,39 @@ namespace SpireHost.Search;
 /// </summary>
 internal static class ShadowLiveStateMatcher
 {
+    private static void CompareFoolArrowSlots(JsonNode? node, IReadOnlyList<ArrowSlot> actual, List<string> mismatches, ref int compared)
+    {
+        const string label = "player.arrow_slots";
+        if (node is not JsonArray expected || expected.Count > 4096)
+        {
+            mismatches.Add(label + " missing or invalid");
+            return;
+        }
+        if (expected.Count != actual.Count)
+            mismatches.Add(label + ".count: expected " + expected.Count + ", host " + actual.Count);
+        else compared++;
+        for (int i = 0; i < expected.Count; i++)
+        {
+            string item = label + "[" + i + "]";
+            if (expected[i] is not JsonValue statusNode || !statusNode.TryGetValue(out string? status) ||
+                (status != "retrieved" && status != "away"))
+            {
+                mismatches.Add(item + " missing or invalid");
+                continue;
+            }
+            if (i >= actual.Count) continue;
+            string? actualStatus = actual[i].Status switch
+            {
+                ArrowStatus.Retrieved => "retrieved",
+                ArrowStatus.Away => "away",
+                _ => null
+            };
+            if (status != actualStatus)
+                mismatches.Add(item + ": expected " + status + ", host " + (actualStatus ?? "unknown"));
+            else compared++;
+        }
+    }
+
     public static (bool Matched, string Detail, int ComparedFields) Compare(RunContext ctx, JsonObject expected)
     {
         List<string> mismatches = new List<string>();
@@ -43,6 +77,8 @@ internal static class ShadowLiveStateMatcher
 
         bool isDefect = player.Character.Id.Entry is "DEFECT" or "THE_DEFECT";
         bool orbQueueCompared = false;
+        bool isFool = player.Character.Id.Entry is "FOOL" or "THE_FOOL";
+        bool arrowSlotsCompared = false;
         if (expected["player"] is not JsonObject expectedPlayer)
         {
             mismatches.Add("player object missing");
@@ -62,6 +98,11 @@ internal static class ShadowLiveStateMatcher
             {
                 CompareOrbQueue(expectedPlayer["orb_queue"], pcs.OrbQueue, mismatches, ref compared);
                 orbQueueCompared = true;
+            }
+            if (isFool && expectedPlayer.ContainsKey("arrow_slots"))
+            {
+                CompareFoolArrowSlots(expectedPlayer["arrow_slots"], pcs.Arrows, mismatches, ref compared);
+                arrowSlotsCompared = true;
             }
             if (player.Character.Id.Entry is "NECROBINDER" or "THE_NECROBINDER")
             {
@@ -128,7 +169,10 @@ internal static class ShadowLiveStateMatcher
             (isDefect ? (orbQueueCompared
                 ? " Defect orb capacity and ordered identities matched; mutable orb charges were not independently observed."
                 : " Defect orb queue unavailable for independent comparison; replayed state only.") : "") +
-            (ostyUnobserved ? " Local Osty state was not independently observed; its state is inferred from replay." : ""),
+            (ostyUnobserved ? " Local Osty state was not independently observed; its state is inferred from replay." : "") +
+            (isFool ? (arrowSlotsCompared
+                ? " Fool ordered arrow slots matched; melody history, impale counters and associations are inferred from replay."
+                : " Fool arrow slots unavailable for independent comparison; replayed state only.") : ""),
             compared);
     }
 
@@ -264,6 +308,11 @@ internal static class ShadowLiveStateMatcher
             // Apply the same normalization before comparing the reconstructed host state.
             CheckInt(item, "current_cost", Math.Max(0, (int)card.EnergyCost.GetWithModifiers(CostModifiers.Local)), prefix + ".current_cost", mismatches, ref compared);
             CheckInt(item, "default_cost", card.EnergyCost.Canonical, prefix + ".default_cost", mismatches, ref compared);
+            // Per-card counters exclude enchantment/global hooks. Check ordered instances, not aggregated IDs.
+            if (item.ContainsKey("base_replay_count"))
+                CheckInt(item, "base_replay_count", card.BaseReplayCount, prefix + ".base_replay_count", mismatches, ref compared);
+            if (item.ContainsKey("extra_replay_this_turn"))
+                CheckInt(item, "extra_replay_this_turn", card.ExtraReplayThisTurn, prefix + ".extra_replay_this_turn", mismatches, ref compared);
             // Additional Regent observations are compared when present, not
             // replaced with zero when the native lazy/unreadable field is absent.
             if (item.ContainsKey("base_star_cost"))

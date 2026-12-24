@@ -6,6 +6,7 @@ import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, S
 import { getCardArtUrl } from './theme'
 import { isRegentCharacter, observedStarBalance } from '@shared/starBalance'
 import { isDefectCharacter } from '@shared/defectOrbQueue'
+import { isFoolCharacter } from '@shared/foolArrowSlots'
 import { useHudPanel, PanelCorner } from './PanelChrome'
 import { planCombat } from './combatPlanner'
 import {
@@ -193,6 +194,16 @@ export function CombatAdvisor({
               <Warning>{player?.orbQueue?.status === 'incomplete'
                 ? 'Orb queue read incomplete · waiting for a stable snapshot'
                 : 'Orb queue not independently observed · replay only'}</Warning>
+            </Warnings>
+          )}
+
+          {!isStub && isFoolCharacter(characterId) && (
+            <Warnings>
+              <Warning>{player?.arrows?.status === 'observed'
+                ? 'Arrow slots observed · melodies and impale counters still replay only'
+                : player?.arrows?.status === 'incomplete'
+                  ? 'Arrow slots incomplete · waiting for a stable snapshot'
+                  : 'Arrow slots not independently observed · replay only'}</Warning>
             </Warnings>
           )}
 

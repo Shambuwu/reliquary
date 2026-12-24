@@ -70,6 +70,8 @@ try {
     "src/main/headless/__tests__/RecommendationRefreshGate.test.ts"
   ).replace(/\\/g, "/");
 
+  const classStateProofTest = join(repo, "src/main/headless/__tests__/ClassStateProof.test.ts").replace(/\\/g, "/");
+
   await writeFile(
     entry,
     [
@@ -82,6 +84,7 @@ try {
       'export { runHeadlessStateTests } from ' + JSON.stringify(headlessStateTest),
       'export { runHeadlessPlannerTests } from ' + JSON.stringify(headlessPlannerTest),
       'export { runRecommendationRefreshGateTests } from ' + JSON.stringify(recommendationGateTest),
+      'export { runClassStateProofTests } from ' + JSON.stringify(classStateProofTest),
       ""
     ].join("\n"),
     "utf8"
@@ -108,7 +111,8 @@ try {
     ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
     ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests],
     ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests],
-    ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests]
+    ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests],
+    ["SpireNet root class state proof", tests.runClassStateProofTests]
   ];
 
   let passed = 0;
