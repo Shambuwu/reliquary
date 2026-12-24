@@ -20,6 +20,14 @@ internal static class Program
             string? line=Console.ReadLine();
             if(line is null||line.Length>4096)throw new SnapshotFailure("request");
             var request=JsonNode.Parse(line)?.AsObject()??throw new SnapshotFailure("request");
+            // The reader can be terminated while a synchronous CLR read is busy.
+            // Never leave its PSS sidecar running after the owner exits.
+            if(request["ownerPid"] is JsonValue ownerValue){
+                int ownerPid=ownerValue.GetValue<int>();
+                if(ownerPid<=0||ownerPid==Environment.ProcessId)throw new SnapshotFailure("owner");
+                var owner=Process.GetProcessById(ownerPid);
+                _=Task.Run(async()=>{try{await owner.WaitForExitAsync();}finally{Environment.Exit(0);}});
+            }
             int pid=request["pid"]?.GetValue<int>()??0;
             string directory=request["gameDir"]?.GetValue<string>()??"";
             string token=request["replayToken"]?.GetValue<string>()??"";
@@ -41,9 +49,12 @@ internal static class Program
             ulong replayAddress=Address(token);
             var sw=Stopwatch.StartNew();
             JsonObject result;
+            var phases=new JsonObject();
             using (DataTarget target=DataTarget.CreateSnapshotAndAttach(pid))
             {
+            phases["snapshot-return"]=sw.Elapsed.TotalMilliseconds;
             var runtime=target.ClrVersions.Single().CreateRuntime();
+            phases["clr-ready"]=sw.Elapsed.TotalMilliseconds;
             var module=runtime.EnumerateModules().Single(m=>m.Name!=null&&
                 Path.GetFileName(m.Name).Equals("sts2.dll",StringComparison.OrdinalIgnoreCase));
             var domain=runtime.AppDomains.Single();
@@ -57,7 +68,10 @@ internal static class Program
             if(!Slot.Member(local,"hasValue").Bool())throw new SnapshotFailure("local-id");
             string localId=Slot.Member(local,"value").ULong().ToString(CultureInfo.InvariantCulture);
             result=GameSnapshot.Read(manager,localId,replayAddress,token,eventCount,time,includeCheckpoint,expectedCheckpoint);
+            phases["graph-complete"]=sw.Elapsed.TotalMilliseconds;
             } // Release the OS snapshot before JSON encoding or pipe delivery.
+            phases["snapshot-dispose"]=sw.Elapsed.TotalMilliseconds;
+            result["timings"]=phases;
             result["status"]="observed";
             result["captureMs"]=sw.ElapsedMilliseconds;
             string json=result.ToJsonString();

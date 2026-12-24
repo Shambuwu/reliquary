@@ -430,6 +430,7 @@ export class Sts2ScryProvider {
             () =>
               this.cb.onRaw?.(
                 {
+                  trialTimings:msg.trialTimings,
                   nGame: msg.nGame,
                   pile: msg.pile,
                   enemies: msg.enemies,

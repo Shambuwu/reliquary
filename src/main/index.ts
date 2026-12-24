@@ -1,4 +1,5 @@
-import { app, ipcMain, globalShortcut, Menu, shell, type BrowserWindow } from 'electron'
+import { CoopTrial, type TrialMode } from './diagnostics/CoopTrial'
+import { app, ipcMain, globalShortcut, Menu, shell, dialog, type BrowserWindow } from 'electron'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
@@ -361,7 +362,12 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 }
 
 
+const coopTrial=new CoopTrial()
 function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
+  if(coopTrial.locked)update={status:'idle',detail:coopTrial.mode
+    ? 'Co-op test running · Ctrl+Shift+F10 stops immediately.'
+    : 'Co-op tests stopped · restart Reliquary for normal use.',liveStateMatch:null,
+    multiplayerComparison:null}
   const next = mergeHeadlessAdvisorState(headlessAdvisorState, update)
   if (next === headlessAdvisorState) return
   headlessAdvisorState = next
@@ -720,7 +726,84 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
 
 let blockedReplay: { token: string; event: string; since: number } | undefined
 
+
+let trialTimer:NodeJS.Timeout|undefined,trialSampler:NodeJS.Timeout|undefined
+let trialPrompt=false,trialFinishing=false
+async function finishTrial(reason:'stop'|'timeout'|'freeze'){
+  if(!coopTrial.mode||trialFinishing)return
+  trialFinishing=true
+  const report=coopTrial.stop(reason,performance.now())
+  clearTimeout(trialTimer);clearInterval(trialSampler)
+  scryProvider?.setCoopSnapshotEnabled(false)
+  stopAdvisorComputation()
+  // Stop the reader itself so even a synchronous native traversal is cancelled.
+  try{
+    await scryProvider?.stop()
+    await Promise.all([multiplayerDisposal,soloAdvisorDisposal])
+    // A stopped root has invalidated its generation, so its finally handler
+    // cannot clear busy. Reset the retained ReaderHost flag before the next test.
+    scryProvider?.setCoopComputeBusy(false)
+    const path=join(app.getPath('userData'),'coop-trial.json')
+    await writeFile(path,JSON.stringify(report,null,2))
+  }catch{await dialog.showMessageBox({type:'error',message:'The local test report could not be saved.'})}
+  finally{trialFinishing=false}
+}
+async function showTrial(){
+  if(trialPrompt||trialFinishing)return
+  trialPrompt=true
+  try{
+    if(coopTrial.mode){await finishTrial('stop');return}
+    const {response}=await dialog.showMessageBox({type:'info',title:'Co-op freeze test',
+      message:'Choose one 20-second test. No card advice is shown.',
+      detail:'At the first freeze press Ctrl+Shift+F10 to stop. Ctrl+Shift+F9 stops and opens these controls. Settings stay unchanged. Restart Reliquary after testing to resume normal use.',
+      buttons:['Cancel','Baseline — CA off','Capture only','One root replay','Open local report']})
+    if(response===4){shell.showItemInFolder(join(app.getPath('userData'),'coop-trial.json'));return}
+    if(response<1||response>3)return
+    coopTrial.locked=true
+    stopAdvisorComputation();scryProvider?.setCoopSnapshotEnabled(false)
+    await scryProvider?.stop()
+    await Promise.all([multiplayerDisposal,soloAdvisorDisposal])
+    scryProvider?.setCoopComputeBusy(false)
+    latestRawCombatSnapshot=null;latestLiveCombatCheckpoint=null
+    const mode:TrialMode=(['baseline','capture','root'] as const)[response-1]!
+    coopTrial.begin(mode,performance.now())
+    publishHeadlessAdvisor({status:'idle'})
+    scryProvider?.setCoopSnapshotEnabled(mode!=='baseline')
+    scryProvider?.start()
+    let last=performance.now(),cpu=process.cpuUsage()
+    trialSampler=setInterval(()=>{
+      const now=performance.now(),next=process.cpuUsage()
+      coopTrial.record('loop-delay',Math.max(0,now-last-250),now)
+      coopTrial.record('rss',process.memoryUsage().rss,now)
+      coopTrial.record('cpu',(next.user+next.system-cpu.user-cpu.system)/1000,now)
+      last=now;cpu=next
+    },250)
+    trialTimer=setTimeout(()=>void finishTrial('timeout'),20000)
+  }finally{trialPrompt=false}
+}
+function trialPoll(){
+  if(coopTrial.mode!=='root'||multiplayerDisposal||soloAdvisorDisposal)return
+  const raw=latestRawCombatSnapshot,cp=latestLiveCombatCheckpoint
+  if(!raw||!cp||cp.replay.modelIdHash===null)return
+  const prepared=prepareMultiplayerHostCheckpoint(raw,cp,cp.replay.modelIdHash)
+  if(!prepared||!coopTrial.claimRoot())return
+  const generation=coopTrial.generation
+  multiplayerHostPool=createSpireNetHostPool(true)
+  if(!multiplayerHostPool)return
+  scryProvider?.setCoopComputeBusy(true)
+  const started=performance.now()
+  coopTrial.record('host-start',0,started)
+  void evaluateMultiplayer(prepared,req=>multiplayerHostPool!.run(req),
+    ()=>coopTrial.generation===generation,()=>{},-1).finally(()=>{
+      if(coopTrial.generation===generation){
+        coopTrial.record('host-end',performance.now()-started,performance.now())
+        scryProvider?.setCoopComputeBusy(false)
+      }
+    }).catch(()=>{})
+}
+
 function tryVerifyLatestCombat(pollSeq?: number): void {
+  if(coopTrial.locked){trialPoll();return}
   if (shuttingDown || changingHost || settingsStore?.get().enableCombatAdvisor!==true) return
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
@@ -1439,6 +1522,7 @@ function wireScry(): void {
       latestLiveCombatCheckpoint = replayCheckpoint
       latestRawCombatSnapshot = replayCheckpoint?.verifiedCoopReplay
         ? {...raw,combatReplay:replayCheckpoint.verifiedCoopReplay} : raw
+      if(raw.trialTimings)for(const [phase,value] of Object.entries(raw.trialTimings))coopTrial.record(phase,value,performance.now())
       recorder?.observe(raw, ctx)
       tryVerifyLatestCombat(ctx.seq)
     },
@@ -1637,7 +1721,7 @@ function wireIpc(): void {
     if (patch?.enableTelemetry === false) telemetry.setOptOut(true)
     const next = settingsStore.patch(patch)
     if(patch.enableCombatAdvisor!==undefined){
-      scryProvider?.setCoopSnapshotEnabled(next.enableCombatAdvisor)
+      scryProvider?.setCoopSnapshotEnabled(!coopTrial.locked&&next.enableCombatAdvisor)
       if(!next.enableCombatAdvisor)stopAdvisorComputation()
       else tryVerifyLatestCombat()
     }
@@ -1923,6 +2007,8 @@ if (hasLock)
 
   // No default Electron application menu on a frameless companion app.
   Menu.setApplicationMenu(null)
+  globalShortcut.register('CommandOrControl+Shift+F9',()=>void showTrial())
+  globalShortcut.register('CommandOrControl+Shift+F10',()=>void finishTrial('freeze'))
   // Capture main-process console output for the in-app Logs tab, then stream new
   // lines to every window. History is replayed per-window on RequestState.
   installLogCapture()

@@ -358,3 +358,29 @@ Read the game-created local campfire buttons rather than computed options getter
 ### Exact co-op snapshot beta (0.10.126)
 
 The Windows companion can fall back to a read-only, lossless PSS snapshot when the older reader cannot supply exact multiplayer IDs or MCR events. It uses the managed .NET runtime installed by SpireNet; the setup includes the framework-dependent bridge. Only the local player's deterministic, verified immediate card effects are compared. The reader derives Ancient choice history keys from the captured title and stops repeated snapshots on immutable failures, with a global cooldown. Event-history variables follow the pinned game's JSON converter, retaining supported exact values and omitting only demonstrated unsupported types. A private immutable snapshot is projected once, and transient failures can recover on a newer stable observation after cooldown. Co-op uses a single lower-priority replay worker and at most two sequential local card comparisons; the illustrated options are not a full-turn sequence. CA off stops the calculation workers. If co-op disconnects or freezes occur, disable Combat Advisor and close Reliquary to isolate the issue. Actual co-op gameplay and performance are still beta; see [lossless snapshot boundary](docs/multiplayer-lossless-snapshot.md).
+
+### 0.10.127 — private co-op freeze test
+
+This build adds an optional local test. It does not claim to fix game freezes.
+
+1. Start Reliquary and join co-op combat. Press **Ctrl+Shift+F9**.
+2. Choose **Baseline**, then **Capture only**, then **One root replay**, one at a time.
+   Each test stops after 20 seconds. Remain at the same settled combat decision
+   where practical. Do not continue to another test after a freeze.
+3. At the first freeze, press **Ctrl+Shift+F10**. F9 also stops a running test.
+4. F9 → **Open local report** opens the location of `coop-trial.json`.
+   Copy this short file manually if you choose to share it. Each test replaces
+   the previous report, so copy it before starting another test.
+5. Restart Reliquary after testing to resume your unchanged settings.
+
+Tests suppress advice, and stop Reliquary's reader and simulator at completion.
+A root test runs at most one replay and no candidate branches. Capture-only
+starts no simulator. The report contains relative timing samples and a mode
+label. CPU and RSS describe Electron's main process only. Snapshot phase
+durations are cumulative within the sidecar, and reach the report on a later
+reader poll. Missing phases mean that stage was not observed, not zero cost.
+Game FPS, hard faults and game-process CPU are not measured. For optional
+visual corroboration, enable Windows Game Bar's FPS widget before the test and
+note the approximate time of a visible freeze. There is no automatic frame
+correlation, upload or telemetry for this report. If Reliquary itself becomes
+unresponsive, close it through Windows Task Manager.

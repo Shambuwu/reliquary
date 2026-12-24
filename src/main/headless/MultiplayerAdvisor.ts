@@ -43,7 +43,7 @@ export async function evaluateMultiplayer(
   const distinct:Candidate[]=[],remaining:Candidate[]=[]
   const seen=new Set<number>()
   for(const row of rows){if(seen.has(row.hand_index))remaining.push(row);else{seen.add(row.hand_index);distinct.push(row)}}
-  const selected=[...distinct,...remaining].slice(0,2)
+  const selected=branchBudgetMs<0?[]:[...distinct,...remaining].slice(0,2)
   const outcomes:Sts2MultiplayerCardComparison[]=[]
   let checked=0
   const projection=(pending:boolean):Sts2MultiplayerComparison=>{

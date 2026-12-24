@@ -167,6 +167,7 @@ function startPolling(): void {
 }
 
 function poll(): void {
+  const pollStart=performance.now()
   const context = conn.getContext()
   if (!context) return
 
@@ -294,7 +295,7 @@ function poll(): void {
   if (multiplayerContext && !matchedContext) multiplayerReadStage='changed'
   if (replay.status === 'inactive' || replay.replayReset) guestCheckpointGate.reset()
   const guestToken = matchedContext?.saveOwner === 'guest' ? matchedContext.replayToken : null
-  const guestCheckpoint = matchedContext && guestCheckpointGate.shouldRead(guestToken, Date.now())
+  const guestCheckpoint = matchedContext && guestCheckpointGate.shouldRead(guestToken, Date.now(), !coopComputeBusy)
     ? readGuestNativeCheckpoint(context, replay, matchedContext) : null
   if (guestCheckpoint) guestCheckpointGate.accept(guestCheckpoint.replayToken)
   // If the original bridge cannot read an exact co-op ID/checkpoint/event,
@@ -312,6 +313,7 @@ function poll(): void {
     ? {...recovered!.replay,eventsFrom:recovered!.replay.eventCount,events:[],replayReset:false}
     : recovered?.replay??null
   send({ type:'snapshot',...snapshot,readFailures,
+    trialTimings:{poll:performance.now()-pollStart,...snapshotBridge.takeTimings()},
     multiplayerContext:recovered?.proof??matchedContext,
     guestCheckpoint:recovered?(repeated?null:recovered.checkpoint):guestCheckpoint,
     multiplayerReadStage:recovered?null:(snapshotCandidate && snapshotBridge.stage ? snapshotBridge.stage : multiplayerReadStage),

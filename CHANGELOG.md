@@ -1,3 +1,10 @@
+## 0.10.127
+
+- Add opt-in, 20-second local co-op baseline, snapshot-only and root-only trials. Suppress advice during tests and preserve user settings.
+- Export a bounded numeric local report through the test controls.
+- Preserve guest checkpoint cooldown across transient reads and defer native graph work while the simulator is busy.
+- Performance remains unverified in the live game.
+
 # Development changelog
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).

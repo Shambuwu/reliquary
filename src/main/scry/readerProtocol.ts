@@ -27,6 +27,7 @@ export type RawReadField = 'nGame' | 'pile' | 'enemies' | 'items'
 
 /** The raw reads that make up one poll, as a unit the cache can hold. */
 export interface RawSnapshot {
+  trialTimings?: Record<string,number>
   nGame: RawNGameState | null
   pile: RawPileState | null
   enemies: RawEnemiesState | null

@@ -293,15 +293,15 @@ export class GuestCheckpointGate {
   private token:string|null=null
   private next=0
   private completed=false
-  shouldRead(token:string|null,now:number):boolean{
-    if(!token){this.token=null;this.completed=false;this.next=0;return false}
-    if(this.token!==token){this.token=token;this.completed=false;this.next=0}
+  shouldRead(token:string|null,now:number,allowRead=true):boolean{
+    if(!token||!allowRead)return false
+    if(this.token!==token){this.token=token;this.completed=false}
     if(this.completed||now<this.next)return false
     this.next=now+3000
     return true
   }
   accept(token:string){if(this.token===token)this.completed=true}
-  reset(){this.token=null;this.completed=false;this.next=0}
+  reset(){this.token=null;this.completed=false}
 }
 
 /** Acquire only the MCR's authored checkpoint object, never the mutable live

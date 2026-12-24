@@ -185,6 +185,8 @@ export class SnapshotCaptureBudget {
  * newer actions require a fresh exact prefix and matched live roster state.
  * No game data gets logged, no arbitrary process PID outside the game task. */
 export class SnapshotBridge {
+  private timings:Record<string,number>={}
+  takeTimings(){const result=this.timings;this.timings={};return result}
   private child:ChildProcessWithoutNullStreams|null=null
   private saved:SavedCapture|null=null
   private candidate:Candidate|null=null
@@ -223,6 +225,7 @@ export class SnapshotBridge {
     const bridge=process.env['RELIQUARY_COOP_BRIDGE_PATH']
     if(process.platform!=='win32'||!dotnet||!bridge||!existsSync(dotnet)||!existsSync(bridge)){this.stage='snapshot-unavailable';return null}
     this.stage='snapshot-capture';this.detail=null
+    this.timings["snapshot-start"]=0
     this.budget.started(now)
     const generation=this.generation
     const cached=this.saved?.headerKey===headerKey(raw)?this.saved:null
@@ -247,6 +250,12 @@ export class SnapshotBridge {
         if(oversized||code!==0){this.saved=null;this.stage='snapshot-rejected';this.detail=oversized?'capture-timeout-or-size':'bridge-exit';this.budget.settled(session,stable,Date.now(),this.detail);return}
         try{
           const reply:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          if(object(reply)&&object(reply.timings)){
+            for(const key of ['snapshot-return','clr-ready','graph-complete','snapshot-dispose']){
+              const value=reply.timings[key]
+              if(typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<60000)this.timings[key]=value
+            }
+          }
           const decoded=decodeSnapshotReply(raw,reply,cached)
           if(!decoded){
             this.saved=null;this.stage='snapshot-rejected'
@@ -261,7 +270,7 @@ export class SnapshotBridge {
       })
       child.stdin.end(JSON.stringify({pid,gameDir,replayToken:raw.replayToken,eventCount:raw.eventCount,
         runStartTime:raw.runStartTime,version:raw.version,commit:raw.gitCommit,
-        includeCheckpoint:cached===null,checkpointAddress:cached?.address??null})+'\n')
+        ownerPid:process.pid,includeCheckpoint:cached===null,checkpointAddress:cached?.address??null})+'\n')
     }catch{this.child=null;this.saved=null;this.stage='snapshot-rejected';this.detail='bridge-start';this.budget.settled(session,stable,Date.now(),this.detail)}
     return null
   }
