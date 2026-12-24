@@ -342,3 +342,5 @@ await import('./multiplayer-advisor-selfcheck.mjs');
 
 const { researchLosslessSnapshot } = await import('./lossless-snapshot-research.mjs')
 await researchLosslessSnapshot()
+const { checkWindowsSnapshotIntegration } = await import('./coop-snapshot-integration-selfcheck.mjs')
+await checkWindowsSnapshotIntegration()

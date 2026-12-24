@@ -252,6 +252,7 @@ export function projectNativeCheckpoint(root:unknown):{status:'observed';json:st
 }
 
 export interface GuestNativeCheckpoint {
+  origin?: 'snapshot-checkpoint'
   replayToken:string
   startTime:number
   eventCount:number

@@ -625,7 +625,10 @@ function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, p
     // Safe stage labels only. No raw player IDs, addresses, save data,
     // error strings or teammate information are exposed in the overlay.
     const stage = cp?.multiplayerReadStage
-    const detail = stage === 'local-identity' ? 'Co-op: waiting for an exact local player ID.' :
+    const detail = stage === 'snapshot-capture' ? 'Co-op: reading an exact combat snapshot…' :
+      stage === 'snapshot-unavailable' ? 'Co-op: the lossless Windows reader is unavailable.' :
+      stage === 'snapshot-rejected' ? 'Co-op snapshot incomplete: ' + (cp?.multiplayerSnapshotDetail ?? 'retrying') :
+      stage === 'local-identity' ? 'Co-op: waiting for an exact local player ID.' :
       stage === 'roster-identity' ? 'Co-op: one or more exact team player IDs could not be read.' :
       stage === 'checksums' ? 'Co-op: waiting for the recorded combat checksums.' :
       stage === 'team-metrics' ? 'Co-op: waiting for complete live HP, energy and block readings.' :
@@ -1397,7 +1400,8 @@ function wireScry(): void {
       // onCombatReplay value here: its async save callback can advance between
       // raw polls and create a replay/live-state pair from different moments.
       latestLiveCombatCheckpoint = replayCheckpoint
-      latestRawCombatSnapshot = raw
+      latestRawCombatSnapshot = replayCheckpoint?.verifiedCoopReplay
+        ? {...raw,combatReplay:replayCheckpoint.verifiedCoopReplay} : raw
       recorder?.observe(raw, ctx)
       tryVerifyLatestCombat(ctx.seq)
     },
@@ -1437,6 +1441,7 @@ function wireScry(): void {
       pushDiagnostics()
     }
   }, app.getPath('appData'))
+  scryProvider.setCoopSnapshotEnabled(settingsStore?.get().enableCombatAdvisor===true)
   scryProvider.start()
 }
 
@@ -1594,6 +1599,7 @@ function wireIpc(): void {
     // can produce a log event), and apply the persisted setting before capture.
     if (patch?.enableTelemetry === false) telemetry.setOptOut(true)
     const next = settingsStore.patch(patch)
+    if(patch.enableCombatAdvisor!==undefined)scryProvider?.setCoopSnapshotEnabled(next.enableCombatAdvisor)
     telemetry.setOptOut(!next.enableTelemetry)
     telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
     emitSnapshot({ key: 'sts2.settings', value: next })

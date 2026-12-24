@@ -198,7 +198,7 @@ function normalizePile(cards: RawCard[]): HeadlessCard[] | null {
  * its restored actual-engine state before any branch can be considered.
  */
 export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
-  if (raw.readFailures && Object.keys(raw.readFailures).length > 0) {
+  if (raw.readFailures?.nGame || raw.readFailures?.pile || raw.readFailures?.enemies) {
     return { ok: false, reason: 'One or more core Scry readers failed in this poll.' }
   }
   if (raw.nGame?.roomType !== 'combat') {

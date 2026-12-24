@@ -9,8 +9,11 @@ import { twoSeatCheckpoint } from './twoSeatCheckpoint'
 export function prepareMultiplayerHostCheckpoint(raw: RawSnapshot, checkpoint: RawCombatReplayTap, hostModelHash: number) {
   const { replay, save, multiplayerContext: proof } = checkpoint
   const seats=proof?.savedRoster.length??0
-  if (!proof || !((proof.saveOwner === 'host' && save?.origin !== 'native-checkpoint') ||
-      (proof.saveOwner === 'guest' && save?.origin === 'native-checkpoint')) || seats<2||seats>4||raw.nGame?.playerCount!==seats ||
+  const correctOrigin=save?.origin==='snapshot-checkpoint'
+    ? proof?.source==='snapshot' && (proof.saveOwner==='host'||proof.saveOwner==='guest')
+    : (proof?.saveOwner==='host' && save?.origin!=='native-checkpoint') ||
+      (proof?.saveOwner==='guest' && save?.origin==='native-checkpoint')
+  if (!proof || !correctOrigin || seats<2||seats>4||raw.nGame?.playerCount!==seats ||
       proof.replayToken !== replay.replayToken || proof.eventCount !== replay.eventCount ||
       raw.combatReplay?.replayToken !== replay.replayToken || raw.combatReplay.eventCount !== replay.eventCount ||
       !raw.combatReplay.deltaComplete ||

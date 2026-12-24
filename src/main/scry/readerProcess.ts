@@ -18,7 +18,7 @@
 import { ScryConnection } from './connection'
 import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
-import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext, type MultiplayerReadStage } from './seatProbe'
+import { readSeatProbe, SeatProbeGate, readMultiplayerCheckpointContext, readCoopObjectContext, type MultiplayerReadStage } from './seatProbe'
 import { GuestCheckpointGate, readGuestNativeCheckpoint } from './nativeCheckpoint'
 import { MapProbeGate, mapProbeAvailability, readMapProbe, readMapProbeBuild, supportsMapProbe, type MapProbeBuild } from './mapProbe'
 import {
@@ -31,8 +31,11 @@ import {
   readNGameState,
   readPileState,
   readVisibleItems,
-  type MapScreenFlagObservation
+  type MapScreenFlagObservation, type RawCombatReplay
 } from './readers'
+import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { SnapshotBridge } from './snapshotBridge'
 import { PollRecovery } from './pollRecovery'
 import type { ReaderToHost, HostToReader, RawReadField } from './readerProtocol'
 
@@ -43,6 +46,10 @@ const conn = new ScryConnection()
 const mapProbe = new MapProbeGate()
 const seatProbe = new SeatProbeGate()
 const guestCheckpointGate = new GuestCheckpointGate()
+const snapshotBridge = new SnapshotBridge()
+let gameDirectory: string | null = null
+let lastCoopSnapshot: RawCombatReplay | null = null
+let snapshotEnabled=process.env['RELIQUARY_COOP_SNAPSHOT_ENABLED']==='1'
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 const recovery = new PollRecovery()
@@ -82,6 +89,13 @@ function detect(): void {
       lastPid = null
       return
     }
+    gameDirectory=proc.exePath?dirname(proc.exePath):null
+    if(!gameDirectory && process.env['RELIQUARY_COOP_GAME_CONFIG']){
+      try {
+        const path=JSON.parse(readFileSync(process.env['RELIQUARY_COOP_GAME_CONFIG']!,'utf8')).gameDir
+        if(typeof path==='string'&&path.trim())gameDirectory=path
+      }catch{ /* no verified path, snapshot sidecar refuses to attach */ }
+    }
     send({
       type: 'process',
       detected: true,
@@ -117,6 +131,9 @@ function safe<T>(fn: () => T, fallback: T): T {
 }
 
 function processGone(): void {
+  snapshotBridge.reset()
+  lastCoopSnapshot=null
+  gameDirectory=null
   conn.disconnect()
   mapProbeBuild = null
   mapProbe.shouldSample(false, false, Date.now())
@@ -228,9 +245,14 @@ function poll(): void {
   }
   const replay = snapshot.combatReplay
   let multiplayerReadStage: MultiplayerReadStage | null = null
-  const multiplayerContext = replay.status === 'recording' &&
-    snapshot.nGame?.playerCount!=null && snapshot.nGame.playerCount>=2 && snapshot.nGame.playerCount<=4 && snapshot.enemies?.isCombatInProgress === true
-    ? readMultiplayerCheckpointContext(context, replay, stage => { multiplayerReadStage=stage }) : null
+  const mpCandidate = replay.status === 'recording' && snapshot.nGame?.playerCount!=null &&
+    snapshot.nGame.playerCount>=2 && snapshot.nGame.playerCount<=4 && snapshot.enemies?.isCombatInProgress === true
+  const multiplayerContext = mpCandidate ? readMultiplayerCheckpointContext(context, replay, stage => { multiplayerReadStage=stage }) : null
+  // The fallback capture's live-side fence is based on actual player objects,
+  // not native JS numbers. Only needed where full exact proof is unavailable.
+  const snapshotCandidate = snapshotEnabled && mpCandidate && snapshot.enemies?.currentSide===1
+  const objectContext = snapshotCandidate && (!multiplayerContext || !replay.deltaComplete || multiplayerContext.saveOwner==='guest')
+    ? readCoopObjectContext(context,replay) : null
   const replayFenceAfter = safe(() => readCombatReplayFence(context), null)
   const replayFenceStable =
     replayFenceBefore?.token === replayFenceAfter?.token &&
@@ -263,13 +285,37 @@ function poll(): void {
     ? multiplayerContext : null
   // A full MCR checkpoint graph may take longer than a normal poll. Only
   // guests need this path; retry no more often than every three seconds.
+  const localObject = objectContext?.live.find(row=>row.address===objectContext.localAddress)
+  const coopObjects = replayFenceStable && localObject && local &&
+    localObject.currentHp===local.currentHp && localObject.maxHp===local.maxHp &&
+    localObject.block===local.block && localObject.energy===local.energy &&
+    localObject.maxEnergy===local.maxEnergy && localObject.stars===local.stars ? objectContext : null
   if (multiplayerContext && !matchedContext) multiplayerReadStage='changed'
   if (replay.status === 'inactive' || replay.replayReset) guestCheckpointGate.reset()
   const guestToken = matchedContext?.saveOwner === 'guest' ? matchedContext.replayToken : null
   const guestCheckpoint = matchedContext && guestCheckpointGate.shouldRead(guestToken, Date.now())
     ? readGuestNativeCheckpoint(context, replay, matchedContext) : null
   if (guestCheckpoint) guestCheckpointGate.accept(guestCheckpoint.replayToken)
-  send({ type: 'snapshot', ...snapshot, readFailures, multiplayerContext: matchedContext, guestCheckpoint, multiplayerReadStage })
+  // If the original bridge cannot read an exact co-op ID/checkpoint/event,
+  // asynchronously acquire a Windows PSS snapshot. It must match every
+  // independently sampled live object and metric on a subsequent poll.
+  // Never publish the lossless events in RawSnapshot or the renderer.
+  const pid=conn.connectedPid
+  const recovered=snapshotCandidate && coopObjects && pid && gameDirectory &&
+      (!matchedContext || !replay.deltaComplete || matchedContext.saveOwner==='guest')
+    ? snapshotBridge.observe(replay,coopObjects,pid,gameDirectory) : null
+  if(!snapshotCandidate&&!mpCandidate || !snapshotEnabled) snapshotBridge.reset()
+  const repeated=recovered && recovered.replay===lastCoopSnapshot
+  lastCoopSnapshot=recovered?.replay??null
+  const verifiedCoopReplay=repeated
+    ? {...recovered!.replay,eventsFrom:recovered!.replay.eventCount,events:[],replayReset:false}
+    : recovered?.replay??null
+  send({ type:'snapshot',...snapshot,readFailures,
+    multiplayerContext:recovered?.proof??matchedContext,
+    guestCheckpoint:recovered?(repeated?null:recovered.checkpoint):guestCheckpoint,
+    multiplayerReadStage:recovered?null:(snapshotCandidate && snapshotBridge.stage ? snapshotBridge.stage : multiplayerReadStage),
+    multiplayerSnapshotDetail:snapshotCandidate?snapshotBridge.detail:null,
+    verifiedCoopReplay })
   // Debug-only, read-only capture. Never a core read failure or a source for
   // actionable advice; no probe at all on the normal retail poll path.
   if (seatProbe.shouldSample(process.env['SPECTRA_SEAT_PROBE'] === '1',
@@ -325,11 +371,15 @@ process.parentPort?.on('message', (e) => {
       detect()
       detectTimer = setInterval(detect, DETECT_MS)
       send({ type: 'ready', pid: process.pid })
+    } else if(msg?.type==='coopSnapshotEnabled') {
+      snapshotEnabled=msg.enabled===true
+      if(!snapshotEnabled){snapshotBridge.reset();lastCoopSnapshot=null}
     } else if (msg?.type === 'stop') {
       running = false
       if (detectTimer) clearInterval(detectTimer)
       if (pollTimer) clearTimeout(pollTimer)
       detectTimer = pollTimer = null
+      snapshotBridge.reset()
       conn.disconnect()
     }
   } catch (err) {

@@ -85,6 +85,12 @@ export async function runCurrentRunSaveReaderTests(): Promise<void> {
     assert.equal(prepareMultiplayerHostCheckpoint(raw,guest,42)?.plan.localSeat,1);
     const mislabeled=structuredClone(ctx);mislabeled.save!.origin='native-checkpoint';
     assert.equal(prepareMultiplayerHostCheckpoint(raw,mislabeled,42),null);
+    const snapshotGuest=structuredClone(guest);snapshotGuest.save!.origin='snapshot-checkpoint';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotGuest,42),null,'typed snapshot must have explicit private provenance');
+    snapshotGuest.multiplayerContext!.source='snapshot';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotGuest,42)?.plan.localSeat,1);
+    const snapshotHost=structuredClone(snapshotGuest);snapshotHost.multiplayerContext!.saveOwner='host';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotHost,42)?.plan.localSeat,1);
     const stale = structuredClone(ctx); stale.multiplayerContext!.metrics[1].energy++;
     assert.equal(prepareMultiplayerHostCheckpoint(raw,stale,42),null);
     const mismatch = structuredClone(raw); mismatch.combatReplay!.eventCount=1;

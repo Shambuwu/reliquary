@@ -52,7 +52,7 @@ function makePlayer(id:bigint,hp:number):Native{
   p.values.Rng=new Native({Seed:9007199254740993n,Rngs:dict([[0,rng(3)],[1,rng(5)]],1)})
   return p
 }
-function fullFixture(){
+export function fullFixture(){
   const run=fixtureObject('SerializableRun')
   run.values.SchemaVersion=17
   run.values.StartTime=77n

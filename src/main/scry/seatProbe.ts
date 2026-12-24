@@ -18,7 +18,8 @@ export type SeatObservation =
   | { status: 'multiplayer'; localSeat: number; liveOrder: number[]; events: SeatEvent[]; truncated: boolean }
 
 export type MultiplayerReadStage = 'replay-header' | 'local-identity' | 'roster-identity' |
-  'team-metrics' | 'checksums' | 'network-role' | 'reading' | 'changed'
+  'team-metrics' | 'checksums' | 'network-role' | 'reading' | 'changed' |
+  'snapshot-capture' | 'snapshot-unavailable' | 'snapshot-rejected'
 class MalformedSeatProof extends Error {
   constructor(readonly stage: MultiplayerReadStage = 'reading') { super('Co-op evidence incomplete') }
 }
@@ -154,6 +155,7 @@ function sampleSeatContext(context: GodotContext, delta: ReplaySeatFence, includ
  * recorder, console or telemetry. Raw UInt64 strings are used exclusively to
  * bind the real saved roster and local actor; metrics are in saved seat order. */
 export interface MultiplayerCheckpointContext {
+  source?: 'snapshot'
   localId: string
   saveOwner: 'host' | 'guest' | 'unknown'
   savedRoster: string[]
@@ -262,4 +264,69 @@ export class SeatProbeGate {
     this.next = now + 750
     return true
   }
+}
+
+/** Private independent roster observation for a lossless diagnostic snapshot.
+ * Uses the actual live Player object identities and game-selected local
+ * top-bar player, not rounded numeric NetIds. Never export to raw/journal
+ * or renderer. A later PSS snapshot must match every pointer and metric.
+ */
+export interface CoopObjectContext {
+  replayToken: string
+  eventCount: number
+  localAddress: string
+  live: Array<{ address: string; currentHp: number; maxHp: number; block: number;
+    energy: number; maxEnergy: number; stars: number }>
+}
+
+export function exactObjectAddress(value: unknown): string | null {
+  try {
+    if(typeof value==='number' && (!Number.isSafeInteger(value)||value<=0))return null
+    if(typeof value!=='string'&&typeof value!=='number'&&typeof value!=='bigint')return null
+    if(typeof value==='string'&&!/^(?:0x[0-9a-f]{1,16}|[0-9]{1,20}|[0-9a-f]{1,16})$/i.test(value))return null
+    // An unprefixed hexadecimal address containing A-F is unambiguous.
+    // Digit-only strings are decimal; never guess an alternate value.
+    const normalized=typeof value==='string'&&!/^0x/i.test(value)&&/[a-f]/i.test(value)?'0x'+value:value
+    const n=BigInt(normalized)
+    return n>0n&&n<=0xffffffffffffffffn?n.toString():null
+  }catch{return null}
+}
+
+export function readCoopObjectContext(context: GodotContext, delta: ReplaySeatFence): CoopObjectContext | null {
+  if(delta.version!=='v0.115.0'||delta.gitCommit!=='5b7e59a8'||!delta.headerComplete||
+     !delta.replayToken||delta.checkpointPlayerCount===null||delta.checkpointPlayerCount<2||delta.checkpointPlayerCount>4) return null
+  const sample=()=>{
+    const scene=NGame.getInstance(context).getCurrentScene()
+    if(scene?.className!==NRun.ClassName)throw new MalformedSeatProof()
+    const run=scene as NRun, state=run._state, local=findLocalPlayer(context,run)
+    if(!state||!local)throw new MalformedSeatProof('local-identity')
+    const localAddress=exactObjectAddress(local.baseAddress),list=state._players
+    if(!localAddress||list.length!==delta.checkpointPlayerCount||!Number.isInteger(list.version))
+      throw new MalformedSeatProof('local-identity')
+    const version=list.version,live:CoopObjectContext['live']=[]
+    for(const player of list){
+      if(!player)throw new MalformedSeatProof()
+      const a=exactObjectAddress(player.baseAddress),creature=player.Creature,pcs=player.PlayerCombatState
+      if(!a||live.some(row=>row.address===a)||!pcs)throw new MalformedSeatProof('team-metrics')
+      const row={address:a,currentHp:creature._currentHp,maxHp:creature._maxHp,block:creature._block,
+        energy:pcs._energy,maxEnergy:player.MaxEnergy,stars:pcs.Stars}
+      if(![row.currentHp,row.maxHp,row.block,row.energy,row.maxEnergy,row.stars].every(n=>Number.isInteger(n)&&n>=0&&n<=0x7fffffff)||
+         row.currentHp>row.maxHp)throw new MalformedSeatProof('team-metrics')
+      live.push(row)
+    }
+    if(!live.some(row=>row.address===localAddress)||live.length!==list.length||
+       list.version!==version||list.field('_size')!==list.length)throw new MalformedSeatProof('changed')
+    const manager=RunManager.getInstance(context),replay=manager?.CombatReplayWriter?.Replay
+    if(!manager||!replay||String(replay.baseAddress)!==delta.replayToken||
+       replay.Events.length!==delta.eventCount||manager._startTime!==delta.runStartTime||
+       replay.Version!==delta.version||replay.GitCommit!==delta.gitCommit)throw new MalformedSeatProof('changed')
+    return {replayToken:delta.replayToken!,eventCount:delta.eventCount,localAddress,live,
+      fence:[exactObjectAddress(state.baseAddress),exactObjectAddress(list.baseAddress),version]}
+  }
+  try{
+    const first=sample(),second=sample()
+    if(first.fence.some(v=>v===null)||JSON.stringify(first)!==JSON.stringify(second))return null
+    const {fence:_,...proof}=first
+    return proof
+  }catch{return null}
 }

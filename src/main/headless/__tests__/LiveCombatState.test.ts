@@ -153,6 +153,10 @@ export function runHeadlessStateTests(): void {
   const rejectedReader = buildHeadlessLiveState(failed)
   assert(!rejectedReader.ok && rejectedReader.reason.includes('readers failed'), 'Core reader failure must be rejected.')
 
+  const optionalFailed=snapshot()
+  optionalFailed.readFailures={items:true}
+  assert(buildHeadlessLiveState(optionalFailed).ok,'An optional offer read failure cannot invalidate independent combat state.')
+
   const unknownEnemy = snapshot()
   unknownEnemy.enemies!.enemies[0]!.nextMoveId = null
   const rejectedMove = buildHeadlessLiveState(unknownEnemy)

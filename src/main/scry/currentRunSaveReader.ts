@@ -25,7 +25,7 @@ export interface LiveRunSaveResult {
   mtimeMs: number | null
   diag: string | null
   /** Disk checkpoint or gameplay projection of the native MCR. */
-  origin?: 'disk' | 'native-checkpoint'
+  origin?: 'disk' | 'native-checkpoint' | 'snapshot-checkpoint'
 }
 
 interface Candidate {

@@ -111,6 +111,8 @@ export interface RawCombatReplayTap {
   /** Private headless input, intentionally excluded from the journal RawSnapshot. */
   multiplayerContext?: MultiplayerCheckpointContext | null
   multiplayerReadStage?: MultiplayerReadStage | null
+  verifiedCoopReplay?: import('./readers').RawCombatReplay | null
+  multiplayerSnapshotDetail?: string | null
 }
 
 /**
@@ -280,6 +282,8 @@ export class Sts2ScryProvider {
     this.currentRunSaveReader = appDataDir ? new CurrentRunSaveReader(appDataDir) : null
   }
 
+  setCoopSnapshotEnabled(enabled: boolean): void { this.reader.setCoopSnapshotEnabled(enabled) }
+
   start(): void {
     this.running = true
     // Settings are owned/emitted by the main-process SettingsStore, not here.
@@ -394,7 +398,8 @@ export class Sts2ScryProvider {
 
       case 'snapshot':
         this.errorStreak = 0
-        if (msg.combatReplay) this.publishCombatReplay(msg.combatReplay, msg.multiplayerContext ?? null, msg.guestCheckpoint ?? null)
+        const privateDelta = msg.verifiedCoopReplay ?? msg.combatReplay
+        if (privateDelta) this.publishCombatReplay(privateDelta, msg.multiplayerContext ?? null, msg.guestCheckpoint ?? null)
         // Pair the accumulated replay and matched save with this exact raw
         // reader message. The separate onCombatReplay callback can also fire
         // asynchronously when the save-file read completes, so its mutable
@@ -405,7 +410,9 @@ export class Sts2ScryProvider {
           : { replay: replayState, save: this.currentRunSave,
             multiplayerContext: msg.multiplayerContext?.eventCount === replayState.eventCount &&
               msg.multiplayerContext.replayToken === replayState.replayToken ? msg.multiplayerContext : null,
-            multiplayerReadStage: msg.multiplayerReadStage ?? null }
+            multiplayerReadStage: msg.multiplayerReadStage ?? null,
+            verifiedCoopReplay: msg.verifiedCoopReplay ?? null,
+            multiplayerSnapshotDetail: msg.multiplayerSnapshotDetail ?? null }
         // Before the poll* calls, exactly as the audit's A1 fix specifies: the
         // recorder sees the reads as read, not as the renderer's projection of
         // them, and it sees every poll rather than every change. Guarded so a
@@ -562,7 +569,7 @@ export class Sts2ScryProvider {
         this.currentRunSaveReadInFlightToken = null
         this.currentRunSaveNextAttemptAt = 0
       }
-      if (mp?.saveOwner === 'guest' && native && native.replayToken === delta.replayToken &&
+      if (mp && (mp.saveOwner === 'guest' || (mp.saveOwner==='host' && native?.origin==='snapshot-checkpoint' && mp.source==='snapshot')) && native && native.replayToken === delta.replayToken &&
           native.eventCount === delta.eventCount && native.startTime === delta.checkpointStartTime &&
           native.json.length <= 16 * 1024 * 1024 && delta.modelIdHash !== null) {
         try {
@@ -570,7 +577,7 @@ export class Sts2ScryProvider {
           this.currentRunSave = {
             status:'matched',startTime:plan.start,actIndex:plan.act,playerCount:plan.roster.length,
             hasPreFinishedRoom:false,saveJson:plan.json,sizeBytes:Buffer.byteLength(plan.json),
-            mtimeMs:null,diag:null,origin:'native-checkpoint'
+            mtimeMs:null,diag:null,origin:native.origin??'native-checkpoint'
           }
         } catch { /* reject projection, no local file substitution or logging */ }
       }
@@ -578,7 +585,12 @@ export class Sts2ScryProvider {
     }
     if (update.changed || !this.replayStatePublished) {
       this.replayStatePublished = true
-      this.cb.emit({ key: 'sts2.combatReplay', value: update.state })
+      // The local-only co-op evaluator consumes the exact prefix via the
+      // private tap. Renderer has no need for teammates' raw NetIds or the
+      // game's pointer token. Keep the public counts/header/status only.
+      const published = (update.state.checkpointPlayerCount??0)>1
+        ? {...update.state,events:[],replayToken:null} : update.state
+      this.cb.emit({ key: 'sts2.combatReplay', value: published })
     }
     this.cb.onCombatReplay?.(update.state, this.currentRunSave)
   }

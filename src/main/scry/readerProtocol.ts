@@ -21,7 +21,7 @@ import type {
  * disagreeing about shape.
  */
 
-export type HostToReader = { type: 'start' } | { type: 'stop' }
+export type HostToReader = { type: 'start' } | { type: 'stop' } | { type: 'coopSnapshotEnabled'; enabled: boolean }
 
 export type RawReadField = 'nGame' | 'pile' | 'enemies' | 'items'
 
@@ -65,7 +65,7 @@ export type ReaderToHost =
   | { type: 'connect'; ok: boolean; pid: number; error: string | null }
   | { type: 'processGone' }
   | { type: 'gameVersion'; version: string | null }
-  | ({ type: 'snapshot'; multiplayerContext?: MultiplayerCheckpointContext | null; guestCheckpoint?: GuestNativeCheckpoint | null; multiplayerReadStage?: MultiplayerReadStage | null } & RawSnapshot)
+  | ({ type: 'snapshot'; multiplayerContext?: MultiplayerCheckpointContext | null; guestCheckpoint?: GuestNativeCheckpoint | null; multiplayerReadStage?: MultiplayerReadStage | null; verifiedCoopReplay?: RawCombatReplay | null; multiplayerSnapshotDetail?: string | null } & RawSnapshot)
   | {
       type: 'readFailed'
       message: string

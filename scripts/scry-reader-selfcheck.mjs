@@ -173,15 +173,16 @@ console.log('Scry enemy-reader native get() contract and card-synergy persistenc
 // Exercise actual model -> pile reader -> headless completeness projection.
 const { build } = await import('esbuild');
 const bundled = await build({
-  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'; export { runMapProbeTests } from './src/main/scry/mapProbe.test.ts'; export { runSeatProbeTests } from './src/main/scry/seatProbe.test.ts'; export { runRestSiteTests } from './src/main/scry/restSite.test.ts'", resolveDir: repo, loader: 'ts' },
+  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'; export { runMapProbeTests } from './src/main/scry/mapProbe.test.ts'; export { runSeatProbeTests } from './src/main/scry/seatProbe.test.ts'; export { runRestSiteTests } from './src/main/scry/restSite.test.ts'; export { runSnapshotBridgeTests } from './src/main/scry/snapshotBridge.test.ts'", resolveDir: repo, loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
 });
 const cardTests = { exports: {} };
-runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process });
+runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process, Buffer });
 cardTests.exports.runCardModifierTests();
 cardTests.exports.runMapProbeTests();
 cardTests.exports.runSeatProbeTests();
 cardTests.exports.runRestSiteTests();
+cardTests.exports.runSnapshotBridgeTests();
 
 const costFixtures = cardTests.exports.runCardCostTests();
 const regentFixtures = cardTests.exports.runRegentCardStateTests();

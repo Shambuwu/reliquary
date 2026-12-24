@@ -1,6 +1,6 @@
 {
   "name": "reliquary",
-  "version": "0.10.121",
+  "version": "0.10.122",
   "description": "Reliquary ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â a transparent, click-through Slay the Spire 2 companion overlay: deck tracker, draft advice, and attack forecasts.",
   "productName": "Reliquary",
   "main": "./out/main/index.js",
@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "prebuild": "node scripts/build-coop-bridge.mjs --if-sdk",
+    "coop:bridge:build": "node scripts/build-coop-bridge.mjs",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "icon": "node scripts/gen-icon.mjs",
@@ -26,8 +28,8 @@
     "headless:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-headless-host.ps1",
     "scry:replay:selfcheck": "node scripts/scry-replay-selfcheck.mjs",
     "scry:reader:selfcheck": "node scripts/scry-reader-selfcheck.mjs && npm run scry:replay:selfcheck",
-    "dist": "electron-vite build && electron-builder",
-    "dist:dir": "electron-vite build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:dir": "npm run build && electron-builder --dir",
     "headless:patch:selfcheck": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/spirenet-patch-selfcheck.ps1",
     "spirenet:selfcheck": "node scripts/spirenet-selfcheck.mjs"
   },
