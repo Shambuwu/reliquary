@@ -1,4 +1,23 @@
 import type { Sts2HeadlessAdvisorState } from '@shared/types'
+import type { RawSnapshot } from '../scry/readerProtocol'
+
+/** Only a fresh RunState roster establishes multiplayer here. A solo-looking
+ * or missing roster still needs the full checkpoint verifier. */
+export function multiplayerAdvisorUpdate(raw: RawSnapshot | null) {
+  const count = raw?.nGame?.playerCount
+  if (raw?.readFailures?.nGame || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 1) return null
+  return {
+    status: 'unavailable' as const,
+    diagnosticKind: 'multiplayer' as const,
+    detail: 'Multiplayer combat advice is unsupported. The live run reports ' + count + ' players.',
+    liveStateMatch: null,
+    comparedFields: 0,
+    replayEvents: raw?.combatReplay?.eventCount ?? 0,
+    gameVersion: raw?.combatReplay?.version ?? null,
+    gameCommit: raw?.combatReplay?.gitCommit ?? null,
+    rngValidation: null
+  }
+}
 
 /** Describe only an explicit host status or our independent root proof's
  * known missing-field / different-field result. Never diagnose a retry as

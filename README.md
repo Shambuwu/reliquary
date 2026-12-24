@@ -70,6 +70,8 @@ rebuilt from scratch on Electron + React.
   displays SpireNet policy suggestions and bounded action previews. Each preview identifies
   its stopping reason or hidden steps; planned End Turn does not simulate the enemy phase.
   A rejected or incomplete state deliberately withholds advice rather than guessing.
+  Multiplayer Combat Advisor is not yet enabled; local ownership and replay seat evidence are
+  being validated. See [the opt-in local seat probe](docs/multiplayer-seat-probe.md).
 - **Living Spire home** — the companion window opens on a living title scene: four relic gems
   orbit the spire's crown carrying Game / Overlay / Advisor / Live-data health, and one line
   under the title names what is happening (and what to do next, when something is needed).

@@ -18,6 +18,7 @@
 import { ScryConnection } from './connection'
 import { loadScryModule } from './native'
 import { isTransientRead } from './scryObject'
+import { readSeatProbe, SeatProbeGate } from './seatProbe'
 import { MapProbeGate, mapProbeAvailability, readMapProbe, readMapProbeBuild, supportsMapProbe, type MapProbeBuild } from './mapProbe'
 import {
   readEnemiesState,
@@ -42,6 +43,7 @@ const REDETECT_AFTER_ERRORS = 40
 
 const conn = new ScryConnection()
 const mapProbe = new MapProbeGate()
+const seatProbe = new SeatProbeGate()
 let detectTimer: NodeJS.Timeout | null = null
 let pollTimer: NodeJS.Timeout | null = null
 let errorStreak = 0
@@ -247,6 +249,12 @@ function poll(): void {
   send({ type: 'snapshot', ...snapshot, readFailures })
   // Debug-only, read-only capture. Never a core read failure or a source for
   // actionable advice; no probe at all on the normal retail poll path.
+  if (seatProbe.shouldSample(process.env['SPECTRA_SEAT_PROBE'] === '1',
+    replayFenceStable && replay.status === 'recording' &&
+      ((replay.checkpointPlayerCount ?? 0) > 1 || (snapshot.nGame?.playerCount ?? 0) > 1),
+    replay.replayToken, Date.now())) {
+    send({ type: 'seatProbe', observation: readSeatProbe(context, replay) })
+  }
   const currentMapOpen = mapProbeAvailability(!!readFailures.nGame, observedMapFlags)
   if (mapProbe.shouldSample(mapProbeEnabled, currentMapOpen, Date.now())) {
     // At attach, release info can still be loading. A later opt-in bounded

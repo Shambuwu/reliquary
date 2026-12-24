@@ -1,0 +1,150 @@
+import type { GodotContext } from './godot'
+import { LocalContext, NGame, NRun, RunManager } from './models'
+import { List, ScryObject } from './scryObject'
+import { replayEvent, type RawCombatReplay } from './readers'
+import { exactNetId, readPlayerNetId } from './playerNetId'
+import { supportsMapProbe } from './mapProbe'
+
+const MAX_SEATS = 4
+const MAX_EVENTS = 16
+const KINDS = ['game-action', 'hook-action', 'resume-action', 'player-choice', 'unknown'] as const
+const ACTIONS = ['NetPlayCardAction', 'NetUsePotionAction', 'NetDiscardPotionGameAction',
+  'NetEndPlayerTurnAction', 'NetUndoEndPlayerTurnAction', 'NetReadyToBeginEnemyTurnAction'] as const
+export type Seat = number | 'unknown'
+export type SeatEvent = { index: number; kind: typeof KINDS[number]; owner: Seat; target: Seat | null;
+  choiceTarget: Seat | null; action: typeof ACTIONS[number] | null; choiceType: number | null }
+export type SeatObservation =
+  | { status: 'unavailable' | 'malformed' }
+  | { status: 'multiplayer'; localSeat: number; liveOrder: number[]; events: SeatEvent[]; truncated: boolean }
+
+class MalformedSeatProof extends Error {}
+
+function roster(list: List<ScryObject>) {
+  const { length, version } = list
+  if (!Number.isInteger(length) || length < 1 || length > MAX_SEATS ||
+      !Number.isInteger(version) || typeof list.items.length !== 'number' || list.items.length < length) {
+    throw new MalformedSeatProof()
+  }
+  const ids: string[] = []
+  for (let i = 0; i < length; i++) {
+    const player = list.at(i)
+    if (!player) throw new MalformedSeatProof()
+    const id = readPlayerNetId(key => player.unsafe(key))
+    if (typeof id !== 'string' || ids.includes(id)) throw new MalformedSeatProof()
+    ids.push(id)
+  }
+  if (list.version !== version || list.field('_size') !== length) throw new MalformedSeatProof()
+  return { address: address(list), version, ids }
+}
+
+function address(object: ScryObject): string {
+  const value = object.baseAddress
+  if ((typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') || !value) {
+    throw new MalformedSeatProof()
+  }
+  return String(value)
+}
+
+/** Read only the pinned schema, entirely inside the reader. The one return
+ * type contains no identifiers, addresses, model names, paths or raw payloads. */
+export function readSeatProbe(context: GodotContext, delta: Pick<RawCombatReplay,
+  'version' | 'gitCommit' | 'headerComplete' | 'replayToken' |
+  'runStartTime' | 'checkpointStartTime' | 'eventCount' | 'checkpointPlayerCount'>): SeatObservation {
+  if (!delta.version || !delta.gitCommit || !supportsMapProbe({version:delta.version,commit:delta.gitCommit}) ||
+      !delta.headerComplete || !delta.replayToken ||
+      delta.runStartTime === null || delta.runStartTime !== delta.checkpointStartTime) return {status:'unavailable'}
+  try {
+    const sample = () => {
+      const scene = NGame.getInstance(context).getCurrentScene()
+      if (scene?.className !== NRun.ClassName) return null
+      const state = (scene as NRun)._state
+      const manager = RunManager.getInstance(context)
+      const replay = manager?.CombatReplayWriter?.Replay
+      const checkpoint = replay?.Checkpoint
+      if (!state || !manager || !replay || !checkpoint) return null
+      if (manager._startTime !== delta.runStartTime ||
+          checkpoint.number('StartTime', true) !== delta.checkpointStartTime ||
+          replay.Version !== delta.version || replay.GitCommit !== delta.gitCommit) {
+        throw new MalformedSeatProof()
+      }
+      const local = LocalContext.NetId(context)
+      if (local === null) return null
+      if (local === undefined) throw new MalformedSeatProof()
+      const eventList = replay.Events
+      const eventVersion = eventList.version
+      if (!Number.isInteger(eventVersion) || !Number.isSafeInteger(eventList.length) || eventList.length < 0) {
+        throw new MalformedSeatProof()
+      }
+      return {
+        eventList, local,
+        fence: [address(state),address(replay),address(checkpoint),address(eventList),eventList.length,eventVersion],
+        live: roster(new List(state.object('_players'), ScryObject)),
+        saved: roster(new List(checkpoint.object('Players'), ScryObject))
+      }
+    }
+    const first = sample()
+    if (!first) return {status:'unavailable'}
+    const {local, live, saved, eventList} = first
+    if (first.fence[1] !== delta.replayToken || eventList.length !== delta.eventCount ||
+        saved.ids.length !== delta.checkpointPlayerCount || live.ids.length !== saved.ids.length ||
+        saved.ids.length < 2 || !saved.ids.includes(local) || live.ids.some(id => !saved.ids.includes(id))) {
+      return {status:'malformed'}
+    }
+    const seat = (id: string | null): Seat => {
+      const ordinal = id === null ? -1 : saved.ids.indexOf(id)
+      return ordinal < 0 ? 'unknown' : ordinal
+    }
+    const events: SeatEvent[] = []
+    const firstIndex = Math.max(0, eventList.length - MAX_EVENTS)
+    for (let index = firstIndex; index < eventList.length; index++) {
+      const nativeEvent = eventList.at(index)
+      if (!nativeEvent) throw new MalformedSeatProof()
+      const event = replayEvent(nativeEvent, index)
+      // Require a fresh lossless scalar for this choice arm. The shared
+      // decoder's diagnostic string can originate from a rounded Number.
+      const choice = event.choiceType === 5 ? nativeEvent.readChoiceResult().choice : null
+      let choiceId: string | null = null
+      if (choice?.ChoiceType === 5) {
+        try { choiceId = exactNetId(choice.field('playerId', true)) ?? null } catch { /* unavailable target */ }
+      }
+      const target = event.targetPlayerId !== null ? seat(event.targetPlayerId)
+        : event.targetId !== null || (event.kind === 'game-action' && !event.complete) ? 'unknown' : null
+      const choiceTarget = event.choiceType === 5 ? seat(choiceId === event.choicePlayerId ? choiceId : null)
+        : event.kind === 'player-choice' && event.choiceType === null ? 'unknown' : null
+      events.push({
+        index:event.index, kind:KINDS.find(kind => kind === event.kind) ?? 'unknown',
+        owner:seat(event.playerId),
+        target, choiceTarget,
+        action:ACTIONS.find(action => action === event.actionType) ?? null,
+        choiceType:Number.isInteger(event.choiceType) && event.choiceType! >= 1 && event.choiceType! <= 6 ? event.choiceType : null
+      })
+    }
+    const second = sample()
+    if (!second || JSON.stringify([local,first.fence,live,saved]) !==
+      JSON.stringify([second.local,second.fence,second.live,second.saved])) return {status:'malformed'}
+    return {status:'multiplayer',localSeat:saved.ids.indexOf(local),liveOrder:live.ids.map(id => saved.ids.indexOf(id)),
+      events,truncated:firstIndex > 0}
+  } catch (error) {
+    return {status:error instanceof MalformedSeatProof ? 'malformed' : 'unavailable'}
+  }
+}
+
+export class SeatProbeGate {
+  private token: string | null = null
+  private samples = 0
+  private total = 0
+  private next = 0
+
+  shouldSample(enabled: boolean, candidate: boolean, token: string | null, now: number): boolean {
+    if (!enabled || !candidate || !token || now < this.next || this.total >= 32) return false
+    if (this.token !== token) {
+      this.token = token
+      this.samples = 0
+    }
+    if (this.samples >= 8) return false
+    this.samples++
+    this.total++
+    this.next = now + 750
+    return true
+  }
+}

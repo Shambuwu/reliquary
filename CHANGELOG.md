@@ -2,6 +2,14 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.116 — multiplayer identity foundation and choice diagnostics (test candidate)
+
+- Resolve the local player through an exact unsigned 64-bit identity, including distinct IDs that would round to the same JavaScript number. Require a unique match in a stable, complete roster; never choose a contradictory or ambiguous seat. The one-player fallback remains limited to explicit absence of the local identity.
+- When the fresh native roster reports more than one player, show **Multiplayer unsupported** and clear old recommendations before trying the single-seat host. Multiplayer combat advice is not enabled yet. The future advisor will only recommend actions for the locally identified player; remote human decisions stop previews.
+- Add a default-off, bounded, privacy-safe local seat probe for the exact v0.115 profile. It compares live and checkpoint roster order and logs only anonymized seat ordinals and bounded observed event metadata; no raw IDs, addresses, save data or telemetry. [Opt-in live validation](docs/multiplayer-seat-probe.md) still requires consenting two-player host and guest runs.
+- Distinguish the recurring Survivor/Skill Potion `choiceType=null` replay decoder failure by a fixed diagnostic label on the outer choice struct, nullable value or type field. Fixtures reproduce the reported failure and preserve the strict pause/recovery behavior. This is diagnostic only: a live screenshot of the new exact error is needed to establish its root cause. No guessed choice type.
+- Public CI remains source-check/build only. The installer, if privately built, is not a public release; no new host patch or repair beyond 0.10.115.
+
 ## 0.10.115 — local energy-cost lifetime decision identity (test candidate)
 
 - Record exact host base energy cost and the engine's ordered local modifiers, including signed amounts, algorithm type, expiration flags (combat, turn, play, or turn/play), and reduce-only flag. Distinguish same-cost states whose discount may expire differently after a play or turn.

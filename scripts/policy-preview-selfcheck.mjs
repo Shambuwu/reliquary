@@ -8,6 +8,7 @@ const bundle = await build({
   stdin: {contents: `import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {CombatAdvisor, RecommendedSequence} from './src/renderer/src/overlays/sts2/CombatAdvisor';
+export {multiplayerAdvisorUpdate} from './src/main/headless/AdvisorPublication';
 export {distinctOpenings, planTurn, policyStepAtSnapshot, withTurnPreview} from './src/main/headless/PolicyTurn';
 export const render = props => renderToStaticMarkup(React.createElement(RecommendedSequence, {...props, cardData: null}));
 export const renderAdvisor = props => renderToStaticMarkup(React.createElement(CombatAdvisor, {
@@ -53,6 +54,14 @@ const frame = depth => ({ok:true, status:'decision', live_state_match:true, bran
     state:{round_number:1,current_side:'Player',player:{energy:3}}}})
 const step = a => ({kind:a.verb==='EndTurn'?'end-turn':'play-card',label:a.verb,verb:a.verb,sourceIndex:0})
 const base = {label:'PlayCard',verb:'PlayCard',cardId:null,targetId:null,score:.6,probability:.6,sequence:[]}
+const multiplayerHtml = renderAdvisor({
+  characterId:'SILENT',enemiesState:{enemies:[],player:{energy:3,currentHp:40,maxHp:60}},
+  headlessState:{recommendation:null,alternatives:[],
+    ...mod.exports.multiplayerAdvisorUpdate({nGame:{playerCount:2}})}
+})
+assert.match(multiplayerHtml, /<summary>Multiplayer unsupported<\/summary>/)
+assert.match(multiplayerHtml, /The live run reports 2 players/)
+assert.doesNotMatch(multiplayerHtml, /Waiting for a single-player save|recommended action sequence|Repair SpireNet/)
 async function fairyPreview({before=['FAIRY_IN_A_BOTTLE'], after=[null], matched=true, status='decision', verb='PlayCard', hp=6, round=1, side='Player', depth=1}={}) {
   const root = frame(0)
   const first = {...action(0),verb}

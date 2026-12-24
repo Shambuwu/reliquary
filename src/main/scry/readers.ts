@@ -850,7 +850,7 @@ function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<Scr
   }
 }
 
-function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
+export function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
   const base: RawCombatReplayEvent = {
     index,
     kind: "unknown",
@@ -1656,11 +1656,7 @@ export function readNGameState(context: GodotContext, observeMapFlags?: (flags: 
     false
   )
 
-  // One walk of the player list answers three questions at once: who we are,
-  // how many of us there are, and who the others are. Unguarded, exactly as the
-  // bare findLocalPlayer call it replaces — a throw here must keep costing the
-  // whole nGame read (and raising the reader's error streak) rather than
-  // degrading into a state that looks identical to standing on the main menu.
+  // Count remains available when the reader cannot establish local ownership.
   const players = readPlayers(context, run)
   const localPlayer = players?.local ?? null
   const mapFlags = readMapScreenFlags(globalUi)

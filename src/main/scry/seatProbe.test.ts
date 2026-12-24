@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import type { GodotContext } from './godot'
+import { findLocalPlayer, NRun, readPlayers } from './models'
+import { readNGameState, type RawCombatReplay } from './readers'
+import { readSeatProbe, SeatProbeGate } from './seatProbe'
+import { routeSeatProbe } from './seatProbeLog'
+
+let address = 0
+class Native {
+  private readonly address = 'fixture-pointer-' + ++address
+  constructor(public fields: Record<string, unknown>, private name = 'Fixture') {}
+  get(key: string) { return this.fields[key] }
+  getClassName() { return this.name }
+  getBaseAddress() { return this.address }
+}
+
+function list(values: (Native | null)[]) {
+  return new Native({_size: values.length, _version: 1, _items: {
+    length: values.length, at: (index: number) => values[index]
+  }})
+}
+
+function fixture() {
+  const host = 76561198000000001n
+  const guest = 76561198000000000n
+  const local = new Native({NetId: guest})
+  const player = (NetId: unknown, Entry: string) => new Native({
+    NetId, Character: new Native({Id: new Native({Entry})})
+  })
+  const live = [player(String(host), 'DEFECT'), player(guest, 'SILENT')]
+  const liveRoster = list(live)
+  const checkpoint = new Native({StartTime: 1, Players: list([
+    new Native({'<NetId>k__BackingField': guest}), new Native({NetId: String(host)})
+  ])})
+  const entries = [
+    new Native({eventType: 1, playerId: host, action: new Native({
+      potionIndex: 0, targetId: null, targetPlayerId: guest, enqueuedInCombat: true
+    }, 'NetUsePotionAction')}),
+    new Native({eventType: 4, playerId: guest, choiceId: 0,
+      playerChoiceResult: new Native({type: 5, playerId: host})}),
+    new Native({eventType: 2, playerId: 9n, hookId: 0, gameActionType: 0})
+  ]
+  const eventList = list(entries)
+  const replay = new Native({serializableRun: checkpoint, events: eventList, version: 'v0.115.0', gitCommit: '5b7e59a8'})
+  const manager = new Native({_startTime: 1, CombatReplayWriter: new Native({_replay: replay})})
+  const run = new Native({
+    _state: new Native({_players: liveRoster}), _roomContainer: null,
+    GlobalUi: new Native({Overlays: new Native({_overlays: list([])})})
+  }, NRun.ClassName)
+  const game = new Native({RootSceneContainer: new Native({_currentScene: run})})
+  const context = {getClass(name: string) {
+    if (name.endsWith('.NGame')) return new Native({Instance: game})
+    if (name.endsWith('.RunManager')) return new Native({Instance: manager})
+    return local
+  }} as unknown as GodotContext
+  const raw: Pick<RawCombatReplay, 'version' | 'gitCommit' | 'headerComplete' | 'replayToken' |
+    'runStartTime' | 'checkpointStartTime' | 'eventCount' | 'checkpointPlayerCount'> = {
+    version: 'v0.115.0', gitCommit: '5b7e59a8', headerComplete: true, replayToken: replay.getBaseAddress(),
+    runStartTime: 1, checkpointStartTime: 1, eventCount: entries.length, checkpointPlayerCount: 2
+  }
+  return {context, raw, host, guest, local, live, liveRoster, run: new NRun(run), checkpoint, eventList, entries}
+}
+
+export function runSeatProbeTests() {
+  const f = fixture()
+  assert.equal(Number(f.host), Number(f.guest), 'precision collision in the legacy representation')
+  assert.equal(findLocalPlayer(f.context, f.run)?.getCharacterId(), 'SILENT')
+  assert.equal(readPlayers(f.context, f.run)?.count, 2)
+  assert.deepEqual(readPlayers(f.context, f.run)?.otherCharacterIds, ['DEFECT'])
+  assert.equal(readNGameState(f.context)?.characterId, 'SILENT')
+  f.local.fields.NetId = new Native({hasValue: true, value: String(f.guest)})
+  assert.equal(readNGameState(f.context)?.characterId, 'SILENT')
+  const observed = readSeatProbe(f.context, f.raw)
+  assert.deepEqual(observed, {
+    status: 'multiplayer', localSeat: 0, liveOrder: [1, 0], truncated: false,
+    events: [
+      {index: 0, kind: 'game-action', action: 'NetUsePotionAction', owner: 1, target: 0, choiceTarget: null, choiceType: null},
+      {index: 1, kind: 'player-choice', action: null, owner: 0, target: null, choiceTarget: 1, choiceType: 5},
+      {index: 2, kind: 'hook-action', action: null, owner: 'unknown', target: null, choiceTarget: null, choiceType: null}
+    ]
+  })
+  const logs: string[] = []
+  const record = (line: string) => { logs.push(line) }
+  routeSeatProbe(false, observed, record)
+  assert.equal(logs.length, 0)
+  routeSeatProbe(true, observed, record)
+  assert.equal(logs.length, 1)
+  assert.match(logs[0], /^\[seat-probe\] /)
+  assert.doesNotMatch(logs[0], /76561198|fixture-pointer|playerId|NetId/)
+  assert.equal(observed.status, 'multiplayer')
+  if (observed.status !== 'multiplayer') throw new Error('Missing seat proof')
+  const extraFields = {
+    ...observed, rawId: String(f.guest), toJSON: () => ({rawId: String(f.guest)}),
+    events: observed.events.map(event => ({...event, rawId: String(f.host)}))
+  }
+  routeSeatProbe(true, extraFields, record)
+  assert.equal(logs[1], logs[0], 'constructs a new whitelist-only payload')
+  for (const malformed of [
+    {...observed, localSeat: 100},
+    {...observed, events: Array.from({length: 17}, () => observed.events[0])},
+    {...observed, events: [{...observed.events[0], owner: Number(f.host)}]}
+  ]) {
+    routeSeatProbe(true, malformed, record)
+    assert.equal(logs.at(-1), '[seat-probe] {"status":"malformed"}')
+  }
+
+  for (const failedLocal of [Number(f.guest), null, 8n, '-1', '18446744073709551616',
+    new Native({hasValue: true, value: null}), new Native({value: f.guest})]) {
+    const invalid = fixture()
+    invalid.local.fields.NetId = failedLocal
+    assert.equal(findLocalPlayer(invalid.context, invalid.run), null)
+    assert.equal(readNGameState(invalid.context)?.characterId, null)
+    assert.equal(readNGameState(invalid.context)?.playerCount, 2)
+  }
+  for (const missingOrDuplicate of [null, new Native({}), f.live[1]]) {
+    const invalid = fixture()
+    // The local match is encountered first, before the bad second slot.
+    invalid.liveRoster.fields._items = list([invalid.live[1], missingOrDuplicate]).fields._items
+    assert.equal(findLocalPlayer(invalid.context, invalid.run), null)
+    assert.equal(readPlayers(invalid.context, invalid.run)?.local, null)
+  }
+  const torn = fixture()
+  let version = 0
+  Object.defineProperty(torn.liveRoster.fields, '_version', {get: () => ++version})
+  assert.equal(findLocalPlayer(torn.context, torn.run), null)
+  const backingOnly = fixture()
+  backingOnly.live[1].fields['<NetId>k__BackingField'] = backingOnly.guest
+  delete backingOnly.live[1].fields.NetId
+  assert.equal(findLocalPlayer(backingOnly.context, backingOnly.run)?.getCharacterId(), 'SILENT')
+  backingOnly.live[1].fields.NetId = Number(backingOnly.guest)
+  assert.equal(findLocalPlayer(backingOnly.context, backingOnly.run), null, 'Never replace an observed malformed ID with a backing value')
+  const oversized = fixture()
+  oversized.liveRoster.fields._size = 1000000
+  assert.equal(findLocalPlayer(oversized.context, oversized.run), null)
+  const throwing = fixture()
+  Object.defineProperty(throwing.live[0].fields, 'NetId', {get: () => { throw new Error('native read failed') }})
+  assert.equal(readPlayers(throwing.context, throwing.run)?.local, null)
+
+  const solo = fixture()
+  solo.live[1].fields.NetId = 0
+  Object.assign(solo.liveRoster.fields, list([solo.live[1]]).fields)
+  for (const [id, expected] of [[0, 'SILENT'], [null, 'SILENT'],
+    [new Native({hasValue: false, value: 7}), 'SILENT'],
+    [1, null], [Number(f.guest), null], [{}, null]]) {
+    solo.local.fields.NetId = id
+    assert.equal(readNGameState(solo.context)?.characterId, expected)
+  }
+
+  const rounded = fixture()
+  ;(rounded.entries[1].fields.playerChoiceResult as Native).fields.playerId = Number(rounded.host)
+  const choice = readSeatProbe(rounded.context, rounded.raw)
+  assert.equal(choice.status === 'multiplayer' && choice.events[1].choiceTarget, 'unknown')
+
+  for (const mutate of [
+    (x: typeof f) => { x.live[0].fields.NetId = x.guest },
+    (x: typeof f) => { x.local.fields.NetId = 8n },
+    (x: typeof f) => { x.local.fields.NetId = Number(x.guest) },
+    (x: typeof f) => {
+      let reads = 0
+      Object.defineProperty(x.live[0].fields, 'NetId', {get: () => ++reads === 1 ? x.host : x.guest})
+    },
+    (x: typeof f) => {
+      let reads = 0
+      Object.defineProperty(x.eventList.fields, '_version', {get: () => ++reads})
+    }
+  ]) {
+    const invalid = fixture()
+    mutate(invalid)
+    assert.equal(readSeatProbe(invalid.context, invalid.raw).status, 'malformed')
+  }
+  assert.equal(readSeatProbe(f.context, {...f.raw, gitCommit: 'unsupported'}).status, 'unavailable')
+
+  const many = fixture()
+  many.entries.push(...Array.from({length: 16}, () => many.entries[0]))
+  many.eventList.fields._size = many.raw.eventCount = many.entries.length
+  ;(many.eventList.fields._items as {length: number}).length = many.entries.length
+  const tail = readSeatProbe(many.context, many.raw)
+  assert.ok(tail.status === 'multiplayer' && tail.truncated)
+  assert.equal(tail.events.length, 16)
+  assert.equal(tail.events[0].index, 3)
+
+  const gate = new SeatProbeGate()
+  assert.equal(gate.shouldSample(false, true, 'first', 0), false)
+  assert.equal(gate.shouldSample(true, false, 'first', 0), false)
+  assert.equal(gate.shouldSample(true, true, 'first', 0), true)
+  assert.equal(gate.shouldSample(true, true, 'first', 749), false)
+  for (let sample = 1; sample < 8; sample++) assert.equal(gate.shouldSample(true, true, 'first', sample * 750), true)
+  assert.equal(gate.shouldSample(true, true, 'first', 6000), false)
+  assert.equal(gate.shouldSample(true, true, 'second', 6000), true)
+  console.log('Seat probe and production player resolution: exact UInt64, incomplete/torn rosters, solo fallback and whitelist logging passed.')
+}

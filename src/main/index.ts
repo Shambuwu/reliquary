@@ -21,7 +21,7 @@ import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
 import { HeadlessRevisionKey } from './headless/HeadlessRevisionKey'
 import { classStateProofFailure } from './headless/ClassStateProof'
-import { mergeHeadlessAdvisorState, rejectedDiagnosticKind } from './headless/AdvisorPublication'
+import { mergeHeadlessAdvisorState, multiplayerAdvisorUpdate, rejectedDiagnosticKind } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
@@ -574,6 +574,18 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
   if (shuttingDown || changingHost) return
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
+  const multiplayer = multiplayerAdvisorUpdate(raw)
+  if (multiplayer) {
+    pendingFailure.clear()
+    handSettlement.reset()
+    drawing = false
+    turnMemory.begin('')
+    lastHeadlessAttemptKey = null
+    headlessStabilityCandidateKey = null
+    headlessStabilityCandidatePolls = 0
+    publishHeadlessAdvisor(multiplayer)
+    return
+  }
 
   if (pollSeq !== undefined && raw) {
     drawing = handSettlement.observe(raw, checkpoint?.replay.replayToken ?? null, performance.now())

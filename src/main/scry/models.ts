@@ -23,6 +23,7 @@ import {
 } from './scryObject'
 import type { IroncladRelicKey, IroncladRelicObservation } from '../../shared/ironcladRelicState'
 import type { GodotContext } from './godot'
+import { readPlayerNetId, readLocalNetId, type NetId } from './playerNetId'
 import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
 import type { FoolArrowSlot, FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
 
@@ -482,10 +483,8 @@ export class RelicModel extends AbstractModel {
 export class PotionModel extends AbstractModel {}
 
 export class Player extends ScryObject {
-  private _netId: number | null = null
-  get NetId(): number {
-    if (this._netId === null) this._netId = this.number('NetId') as number
-    return this._netId
+  get NetId(): NetId {
+    return readPlayerNetId(key => this.unsafe(key))
   }
   get Gold(): number {
     return this.number('Gold') as number
@@ -1442,12 +1441,8 @@ export class CombatManager extends ScryObject {
 }
 
 export class LocalContext {
-  static NetId(context: GodotContext): number | null {
-    return getValidOrNull(
-      context.getClass('MegaCrit.Sts2.Core.Context.LocalContext'),
-      'NetId',
-      'number'
-    )
+  static NetId(context: GodotContext): NetId {
+    return readLocalNetId(() => context.getClass('MegaCrit.Sts2.Core.Context.LocalContext').get('NetId'))
   }
 }
 
@@ -1532,10 +1527,29 @@ export class CombatReplayEventModel extends ScryObject {
   }
 
   readChoiceResult(): { choice: ReplayChoice | null; diagnostic: string | null } {
-    const raw = replayMember(this, 'playerChoiceResult')
     const failure = (diagnostic: string) => ({ choice: null, diagnostic })
-    if (!raw || typeof raw !== 'object') return failure('playerChoiceResult')
-    const direct = new ReplayChoice(raw)
+    // Only fixed labels may leave the reader. The native binding distinguishes
+    // missing members from failures materialising a struct field.
+    const readStruct = (owner: ScryObject, key: 'playerChoiceResult' | 'value') => {
+      const path = key === 'value' ? 'playerChoiceResult.value' : key
+      const fail = (reason: string) => failure(`${path}[${reason}]`)
+      try {
+        const raw: unknown = owner.unsafe(key)
+        if (raw === null) return fail('null')
+        if (raw === undefined) return fail('undefined')
+        if (typeof raw !== 'object') return fail('scalar')
+        if (typeof (raw as { get?: unknown }).get !== 'function') return fail('no-get')
+        return { choice: new ReplayChoice(raw), diagnostic: null }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        if (/no such (property|field)\b/i.test(message)) return fail('missing-field')
+        if (message.includes('Internal failure while fetching struct field value')) return fail('struct-read-error')
+        return fail('read-error')
+      }
+    }
+    const outer = readStruct(this, 'playerChoiceResult')
+    if (!outer.choice) return outer
+    const direct = outer.choice
     // NetPlayerChoiceResult? may be exposed as the struct or as Nullable<T>.
     // An explicit hasValue=false must win over any stale backing value.
     const hasValue = replayMember(direct, 'hasValue')
@@ -1543,11 +1557,12 @@ export class CombatReplayEventModel extends ScryObject {
     if (hasValue !== true && hasValue !== null) return failure('playerChoiceResult.hasValue')
     let choice = direct
     if (hasValue === true) {
-      const inner = replayMember(direct, 'value')
-      if (!inner || typeof inner !== 'object') return failure('playerChoiceResult.value')
-      choice = new ReplayChoice(inner)
+      const inner = readStruct(direct, 'value')
+      if (!inner.choice) return inner
+      choice = inner.choice
     }
-    if (choice.ChoiceType === null) return failure('playerChoiceResult.type')
+    if (choice.ChoiceType === null) return failure(hasValue === true
+      ? 'playerChoiceResult.type[nullable-value]' : 'playerChoiceResult.type[direct-or-unreadable-envelope]')
     return { choice, diagnostic: null }
   }
 }
@@ -1791,20 +1806,7 @@ export class ReleaseInfoManager extends ScryObject {
 }
 
 export function findLocalPlayer(context: GodotContext, run: NRun): Player | null {
-  const state = run._state
-  if (!state) return null
-  const players = state._players
-  const localNetId = LocalContext.NetId(context)
-  let onlyPlayer: Player | null = null
-  let playerCount = 0
-  for (const player of players) {
-    if (!player) continue
-    onlyPlayer = player
-    playerCount++
-    if (localNetId !== null && player.NetId === localNetId) return player
-  }
-  // The only member in a one-player run is unambiguous. Never guess in multiplayer.
-  return players.length === 1 && playerCount === 1 ? onlyPlayer : null
+  return resolvePlayerRoster(context, run)?.local ?? null
 }
 
 /** Everything one walk of `RunState._players` can answer. */
@@ -1821,51 +1823,47 @@ export interface RunPlayers {
   otherCharacterIds: string[]
 }
 
-/**
- * Walk `RunState._players` once for the local player, the player count and the
- * remote players' characters. `findLocalPlayer` already walked this list for
- * the local seat; the count and the remote ids were simply never surfaced.
- *
- * Returns null when the run has no `_state` (loading or tearing down) so
- * callers can report "unknown" rather than inventing a count of 0 or 1.
- *
- * Deliberately *not* wrapped: the `_players` read and the `NetId` comparison
- * throw here exactly where they threw inside `findLocalPlayer`, so a failed
- * walk keeps costing the whole poll (and incrementing the reader's error
- * streak) instead of quietly degrading into "no local player" — which is
- * indistinguishable from sitting on the main menu. Only the remote character
- * ids, which are new reads, are individually guarded.
- *
- * Caveat (open question Q3): whether `_players` enumerates remote players
- * during a live multiplayer session is implied by the decomp — the local-player
- * filter exists precisely because the list can hold more than one — but has
- * never been verified against a running MP game. Until it is, a genuine MP run
- * may report `count: 1`; consumers must store the count as observed rather than
- * treat 1 as proof of solo.
- */
-export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null {
+function resolvePlayerRoster(context: GodotContext, run: NRun) {
   const state = run._state
   if (!state) return null
-  const players = state._players
-  const localNetId = LocalContext.NetId(context)
-  // Missing LocalContext.NetId is recoverable only for a one-player run.
-  if (localNetId === null) {
-    return { count: players.length, local: players.length === 1 ? players.at(0) ?? null : null, otherCharacterIds: [] }
-  }
+  const list = state._players
+  const count = list.length
+  const result = { count, local: null as Player | null, players: [] as Player[] }
+  const localId = LocalContext.NetId(context)
+  if (localId === undefined || !Number.isSafeInteger(count) || count < 1 || count > 16) return result
 
-  let local: Player | null = null
-  const otherCharacterIds: string[] = []
-  for (const player of players) {
-    if (!player) continue
-    if (!local && player.NetId === localNetId) {
-      local = player
+  const version = list.version
+  const ids = new Set<string>()
+  let match: Player | null = null
+  for (const player of list) {
+    if (!player) return result
+    result.players.push(player)
+    if (count === 1 && localId === null) {
+      match = player
       continue
     }
-    const id = safeRead(() => player.getCharacterId(), null)
-    if (id) otherCharacterIds.push(id)
+    const id = player.NetId
+    if (typeof id !== 'string' || ids.has(id)) return result
+    ids.add(id)
+    if (id === localId) match = player
   }
-  if (!local && players.length === 1) local = players.at(0) ?? null
-  return { count: players.length, local, otherCharacterIds }
+  if (localId === LocalContext.NetId(context) && Number.isInteger(version) &&
+      version === list.version && count === list.field('_size')) result.local = match
+  return result
+}
+
+/** The roster count is observed even when local ownership cannot be established.
+ * A live count of one is not independent proof of solo mode. */
+export function readPlayers(context: GodotContext, run: NRun): RunPlayers | null {
+  const roster = resolvePlayerRoster(context, run)
+  if (!roster) return null
+  const { count, local, players } = roster
+  const otherCharacterIds = local ? players.flatMap(player => {
+    if (player === local) return []
+    const id = safeRead(() => player.getCharacterId(), null)
+    return id ? [id] : []
+  }) : []
+  return { count, local, otherCharacterIds }
 }
 
 /** A throw reduced to one readable line for a diagnostic note. */

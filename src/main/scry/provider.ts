@@ -21,6 +21,7 @@ import {
   type UntappedPayload
 } from './cardData'
 import { GamePack } from './gamePack'
+import { routeSeatProbe } from './seatProbeLog'
 import { CombatReplayAccumulator } from './combatReplayAccumulator'
 import { CurrentRunSaveReader, type LiveRunSaveResult } from './currentRunSaveReader'
 // Types only: the reads themselves now happen in the forked reader process.
@@ -501,6 +502,10 @@ export class Sts2ScryProvider {
           error_message: msg.message,
           error_stack: msg.stack
         })
+        break
+
+      case 'seatProbe':
+        routeSeatProbe(process.env['SPECTRA_SEAT_PROBE'] === '1', msg.observation, recordLocalDiagnostic)
         break
 
       case 'mapProbe':

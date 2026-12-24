@@ -268,6 +268,7 @@ export function CombatAdvisor({
                 headlessState?.diagnosticKind === 'replay-retrying' ? 'Retrying replay read' :
                 headlessState?.diagnosticKind === 'state-mismatch' ? 'Replay mismatch' :
                 headlessState?.diagnosticKind === 'host-repair' ? 'Repair SpireNet' :
+                headlessState?.diagnosticKind === 'multiplayer' ? 'Multiplayer unsupported' :
                 headlessState?.status === 'rejected' ? 'Advice paused' :
                 headlessState?.status === 'idle' ? 'Waiting for combat' :
                 headlessState?.status === 'unavailable' ? 'Engine unavailable' :

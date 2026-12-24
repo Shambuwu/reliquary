@@ -1,4 +1,5 @@
 import type { WindowBounds } from '@shared/types'
+import type { SeatObservation } from './seatProbe'
 import type { MapProbeResult } from './mapProbe'
 import type {
   RawEnemiesState,
@@ -76,4 +77,5 @@ export type ReaderToHost =
   | { type: 'error'; scope: string; message: string; stack: string | null; transient: boolean }
   | { type: 'log'; level: 'log' | 'warn' | 'error'; text: string }
   /** Opt-in map diagnostic: never part of a raw recommendation snapshot. */
+  | { type: 'seatProbe'; observation: SeatObservation }
   | { type: 'mapProbe'; observation: MapProbeResult }

@@ -687,7 +687,7 @@ export interface Sts2CombatAdvisorStep {
 }
 
 export interface Sts2HeadlessAdvisorState {
-  diagnosticKind?: 'replay-retrying' | 'state-mismatch' | 'host-repair'
+  diagnosticKind?: 'replay-retrying' | 'state-mismatch' | 'host-repair' | 'multiplayer'
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
   replayEvents: number

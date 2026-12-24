@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
 import type { Sts2HeadlessAdvisorState } from '@shared/types'
-import { mergeHeadlessAdvisorState, rejectedDiagnosticKind } from '../AdvisorPublication'
+import { mergeHeadlessAdvisorState, multiplayerAdvisorUpdate, rejectedDiagnosticKind } from '../AdvisorPublication'
+import type { RawSnapshot } from '../../scry/readerProtocol'
 
 export function runAdvisorPublicationTests(): void {
+  const rawCount = (playerCount: number | null, held = false) => ({
+    nGame: {playerCount}, readFailures: held ? {nGame:true} : undefined
+  }) as RawSnapshot
+  for (const count of [null,0,1,1.5,NaN,Infinity]) assert.equal(multiplayerAdvisorUpdate(rawCount(count)), null)
+  assert.equal(multiplayerAdvisorUpdate(rawCount(2,true)), null)
+  const multiplayer = multiplayerAdvisorUpdate(rawCount(2))
+  assert.equal(multiplayer?.status, 'unavailable')
+  assert.match(multiplayer?.detail ?? '', /Multiplayer combat advice is unsupported/)
   const missing = 'Repair SpireNet to verify the observed Fool arrow slots (host decision snapshot omitted the observation).'
   const differing = 'Fool arrow slots differs from the host decision snapshot. Policy output was not requested.'
   assert.equal(rejectedDiagnosticKind('decision', true, missing), 'host-repair')
@@ -46,6 +55,10 @@ export function runAdvisorPublicationTests(): void {
     status: 'recommended', detail: 'Verified.', recommendation, alternatives: [recommendation], confidence: 'policy'
   }, 248)
   assert.equal(recommended.recommendation?.cardId, 'STRIKE')
+  assert.ok(multiplayer)
+  const gated = mergeHeadlessAdvisorState(recommended, multiplayer)
+  assert.equal(gated.recommendation, null)
+  assert.deepEqual(gated.alternatives, [])
   // Equal but newly allocated recommendation payloads are not new revisions.
   assert.equal(mergeHeadlessAdvisorState(recommended, {
     status: 'recommended', recommendation: { ...recommendation }, alternatives: [{ ...recommendation }]

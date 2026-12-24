@@ -359,6 +359,30 @@ export function runCombatReplayTests(): void {
       indexes: new FakeList([index])
     }, 'NetPlayerChoiceResult')
   }, {}, 'System.Nullable')
+  // Skill Potion report: the outer read failed before an enum was available.
+  // Never infer Index from the preceding action or expose native error text.
+  for (const [tag, payload] of [
+    ['null', null], ['undefined', undefined], ['scalar', 987654321],
+    ['missing-field', new Error('No such property')],
+    ['read-error', new Error('secret 987654321')],
+    ['no-get', {}]
+  ] as const) {
+    const event = new FakeObject({eventType:4, playerId:123, choiceId:9,
+      playerChoiceResult:payload}, {}, 'CombatReplayEvent')
+    const get = event.get.bind(event)
+    event.get = key => {
+      if (key === 'playerChoiceResult' && payload instanceof Error) throw payload
+      return get(key)
+    }
+    const events = new FakeList([...Array.from({length:8}, (_,i) => resumeEvent(i)),
+      attackPotionAction(), event, resumeEvent(10)])
+    const delta = readCombatReplay(contextWithReplay(makeReplay('skill-' + tag, events)))
+    assert.equal(delta.deltaComplete, false)
+    assert.equal(delta.events.length, 0)
+    assert.match(delta.diag ?? '', /event 9 .*choiceId=9, choiceType=null/)
+    assert.ok(delta.diag?.includes('playerChoiceResult[' + tag + ']'), delta.diag ?? tag)
+    assert.doesNotMatch(delta.diag ?? '', /secret|987654321/)
+  }
   const attackEvents = new FakeList([attackPotionAction()])
   const attackContext = contextWithReplay(makeReplay('attack-potion-choice-3', attackEvents))
   const attackAccumulator = new CombatReplayAccumulator()
@@ -491,6 +515,41 @@ export function runCombatReplayTests(): void {
   const backingCard = (index: unknown) => new FakeObject({}, {
     '<CombatCardIndex>k__BackingField': index
   }, 'NetCombatCard')
+  // Exact .115 position. The error strings are present in the shipped
+  // Windows binding. Which outcome occurs live remains unknown.
+  const structError = new Error('Internal failure while fetching struct field value 987654321')
+  const failingField = (key: string, base: FakeObject) => {
+    const get = base.get.bind(base)
+    base.get = field => {
+      if (field === key) throw structError
+      return get(field)
+    }
+    return base
+  }
+  for (const [event, reason] of [
+    [failingField('playerChoiceResult', combatChoice(null)), 'playerChoiceResult[struct-read-error]'],
+    [combatChoice(failingField('value', new FakeObject({hasValue:true}))), 'playerChoiceResult.value[struct-read-error]'],
+    [combatChoice(nullable(null)), 'playerChoiceResult.value[null]'],
+    [combatChoice(null), 'playerChoiceResult[null]']
+  ] as const) {
+    const prefix = [...Array.from({length:10}, (_,i) => hookEvent(i, 1)),
+      gameActionEvent(netAction('NetPlayCardAction', {
+        modelId:modelId('SURVIVOR'), card:netCard(12), targetId:null
+      }))]
+    const events = new FakeList(prefix)
+    const context = contextWithReplay(makeReplay('silent-11-' + reason, events))
+    const accumulator = new CombatReplayAccumulator()
+    assert.equal(accumulator.apply(readCombatReplay(context)).state.events.length, 11)
+    events.append(event)
+    events.append(resumeEvent(0))
+    const failed = readCombatReplay(context)
+    assert.match(failed.diag ?? '', /event 11 .*choiceId=0, choiceType=null/)
+    assert.ok(failed.diag?.includes(reason), failed.diag ?? reason)
+    assert.doesNotMatch(failed.diag ?? '', /987654321/)
+    assert.equal(accumulator.apply(failed).state.events.length, 11)
+    events.replace(11, combatChoice(nullable(combatResult(new FakeList([backingCard(0)])))))
+    assert.equal(accumulator.apply(readCombatReplay(context)).state.events.length, 13)
+  }
   const survivorEvents = new FakeList([
     ...Array.from({ length: 16 }, (_, i) => hookEvent(i, 1)),
     gameActionEvent(netAction('NetPlayCardAction', {

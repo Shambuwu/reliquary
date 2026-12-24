@@ -102,16 +102,6 @@ if (!monsterModelSource.includes("this.object('NextMove')") ||
   throw new Error('MonsterModel.NextMove must fall back to its generated auto-property backing field.')
 }
 
-const localPlayerStart = modelSource.indexOf('export function findLocalPlayer')
-const localPlayerEnd = modelSource.indexOf('export interface RunPlayers', localPlayerStart)
-const localPlayerSource = localPlayerStart >= 0 && localPlayerEnd > localPlayerStart
-  ? modelSource.slice(localPlayerStart, localPlayerEnd)
-  : ''
-if (!localPlayerSource.includes('playerCount === 1') ||
-    !localPlayerSource.includes('localNetId !== null')) {
-  throw new Error('Local player fallback must be restricted to a single-player run.')
-}
-
 if (!readerSource.includes("power list incomplete: slot ") ||
     !readerSource.includes("power list changed while being read") ||
     !readerSource.includes("reportCombatPowerDiagnostic(label, null)") ||
@@ -183,13 +173,14 @@ console.log('Scry enemy-reader native get() contract and card-synergy persistenc
 // Exercise actual model -> pile reader -> headless completeness projection.
 const { build } = await import('esbuild');
 const bundled = await build({
-  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'; export { runMapProbeTests } from './src/main/scry/mapProbe.test.ts'", resolveDir: repo, loader: 'ts' },
+  stdin: { contents: "export { runCardModifierTests, runCardCostTests, runRegentCardStateTests, runIroncladRelicStateTests, runCardReplayCountTests } from './src/main/scry/cardModifiers.test.ts'; export { runDefectOrbQueueTests } from './src/main/scry/defectOrbQueue.test.ts'; export { runFoolArrowSlotsTests } from './src/main/scry/foolArrowSlots.test.ts'; export { runMapProbeTests } from './src/main/scry/mapProbe.test.ts'; export { runSeatProbeTests } from './src/main/scry/seatProbe.test.ts'", resolveDir: repo, loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning'
 });
 const cardTests = { exports: {} };
 runInNewContext(bundled.outputFiles[0].text, { module: cardTests, exports: cardTests.exports, require, console, process });
 cardTests.exports.runCardModifierTests();
 cardTests.exports.runMapProbeTests();
+cardTests.exports.runSeatProbeTests();
 
 const costFixtures = cardTests.exports.runCardCostTests();
 const regentFixtures = cardTests.exports.runRegentCardStateTests();
