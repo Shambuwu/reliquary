@@ -58,7 +58,7 @@ export async function runRecommendationTests(): Promise<void> {
   c.get = async (path: string) => {
     requests.push(path)
     return path.includes('pick-coach') ? { available: true, offers: [
-      { id: 'A', coach_score: 80 }, { id: 'B' }, { id: 'C', coach_score: 100 }
+      { id: 'A', coach_score: 80, commitment_delta: 3, winner_support: 100 }, { id: 'B' }, { id: 'C', coach_score: 100, commitment_delta: 5, winner_support: 100 }
     ], target: { win_rate: 60, similarity: 80, share: 10 } } : { available: true, items: [{ etype: 'cards', id: 'D', name: 'D', support: 95 }] }
   }
   const advice = await c.adviseForRun('IRONCLAD', ['STRIKE', 'STRIKE'], ['RELIC'], ['A', 'B', 'C', 'D'])
@@ -174,4 +174,61 @@ export function skipLayoutFixture() {
   const p = provider(client())
   p.ensureAdvise = () => ''
   return p.toLayoutState(readSkipFixture())
+}
+
+// A small/currently unrepresented deck can have no nearby winning neighbours.
+// Upstream maps that absent support to zero when constructing coach_score.
+export async function runContextCoverageTests() {
+  const c = client()
+  c.snap.metrics.cards = { A:{score:80}, B:{score:55}, C:{score:35}, D:{score:0} }
+  c.post = async (_path:string, body:any) => ({ranked:body.offered.map((id:string)=>({id,...neutral}))})
+  const decks = {starter:['STRIKE','STRIKE','DEFEND'], established:['STRIKE','STRIKE','B','B','C','C']}
+  const response = (support:number|null, delta:number|null, score:number) => ({available:true,
+    offers:['A','B','C','D'].map(id=>({id,coach_score:score,commitment_delta:delta,winner_support:support}))})
+  // A neutral pair does not lower the independent quality baseline. Missing
+  // winner evidence must not introduce an extra 35% penalty, at any run phase.
+  for(const deck of Object.values(decks)) {
+    c.get = async () => response(null,0,0)
+    const advice = await c.adviseForRun('IRONCLAD',deck,[],['A','B','C','D'])
+    assert.equal(advice.A.coach.score,null)
+    for(const [id,baseline] of [['A',80],['B',55],['C',35],['D',0]] as const) {
+      const evidence=c.cardRecommendation(id,advice[id])
+      assert.equal(evidence.score,baseline)
+      assert.ok(!evidence.coverage.includes('coach'))
+    }
+    const p=provider(c);p.deckSnapshot=deck;p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+    for(const source of ['cardReward','merchant','chooseACard']) {
+      assert.equal(p.toLayoutState(raw(source,['A'])).panels[0].score,80)
+    }
+    const list=await c.watchlist('IRONCLAD',deck,[],20,['A','B','C','D'])
+    assert.equal(list.find((r:any)=>r.id==='A')?.score,80)
+    const skip=await c.skipRecommendation('IRONCLAD',deck,[],['A','B'],advice)
+    assert.equal(skip.bestCardScore,80)
+    assert.equal(skip.skipScore,null)
+  }
+  // With a complete target-fit + winner-support composite, retain the existing
+  // score even when it is genuinely zero. No blanket starter/Act-1 floor.
+  c.get=async()=>response(0,0,0)
+  let advice=await c.adviseForRun('IRONCLAD',decks.starter,[],['A'])
+  assert.equal(c.cardRecommendation('A',advice.A).score,52)
+  c.get=async()=>response(40,2,40)
+  advice=await c.adviseForRun('IRONCLAD',decks.established,[],['A'])
+  assert.equal(c.cardRecommendation('A',advice.A).score,66)
+  // A real negative pair remains meaningful; absence of coach is not a bonus.
+  c.post=async()=>({ranked:[{id:'A',base:.5,score:.25,reasons:[{from:'cards:C',lift:.5}]}]})
+  c.get=async()=>response(null,0,0)
+  advice=await c.adviseForRun('IRONCLAD',decks.established,[],['A'])
+  assert.equal(c.cardRecommendation('A',advice.A).score,40)
+  for(const [support,delta] of [[null,2],[40,null],[undefined,0],[NaN,0],[101,0]] as any[]) {
+    c.get=async()=>response(support,delta,20)
+    const coach=await c.pickCoach('IRONCLAD',decks.starter,[],['A'])
+    assert.equal(coach.offers.A.score,null,'Incomplete/malformed composite omitted')
+  }
+  console.log('Context coverage: starter/established decks, baseline preservation, real zero, negative pairs, duplicates and reward/shop/watchlist/Skip parity passed.')
+  // Renderer receives the actual parsed evidence, not a separately reconstructed score.
+  c.post=async()=>({ranked:[{id:'A',...neutral}]})
+  c.get=async()=>response(null,0,0)
+  advice=await c.adviseForRun('IRONCLAD',decks.starter,[],['A'])
+  const p=provider(c);p.ensureAdvise=()=> 'current';p.adviceCache.set('current',advice)
+  return p.toLayoutState(raw('cardReward',['A'])).panels[0]
 }

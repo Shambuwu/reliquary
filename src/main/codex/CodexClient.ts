@@ -1012,10 +1012,17 @@ export class CodexClient {
         }
         for (const row of batch.offers) {
           if (typeof row?.id !== 'string') continue
+          const commitmentDelta = numOrNull(row.commitment_delta)
+          const winnerSupport = numOrNull(row.winner_support)
+          // Upstream sums positive commitment delta and winner support, using
+          // zero for missing terms. A partial composite is not a full rating.
+          // Keep real zero terms; omit an incomplete coach from the shared blend.
+          const complete = commitmentDelta !== null && winnerSupport !== null &&
+            winnerSupport >= 0 && winnerSupport <= 100
           result[row.id.toUpperCase()] = {
-            score: numOrNull(row.coach_score),
-            commitmentDelta: numOrNull(row.commitment_delta),
-            winnerSupport: numOrNull(row.winner_support)
+            score: complete ? numOrNull(row.coach_score) : null,
+            commitmentDelta,
+            winnerSupport
           }
         }
       }
@@ -1096,8 +1103,8 @@ export class CodexClient {
    * /api/draft-advice; the model is deck-aware and not subject to the pairings
    * top-12 cap. Returns a per-offered-id map, or null on failure.
    *
-   * NOTE on shapes (verified live): `score`/`base` are 0..1 probabilities (the
-   * deck-conditioned vs standalone value), and `reasons` are objects
+   * `score`/`base` are conditional/overall take rates, not card quality or
+   * win probabilities. `reasons` are objects
    * `{ from:"cards:ID", lift, winrate }`, not strings — we flatten them to
    * "Name 80%" here so the renderer never sees a raw object.
    */

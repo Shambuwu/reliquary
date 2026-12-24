@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const result = await build({
-  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { runRecommendationTests, skipLayoutFixture, runContextCoverageTests } from './src/main/codex/recommendationScore.test.ts'", resolveDir: process.cwd(), loader: 'ts' },
   tsconfig: 'tsconfig.node.json', bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20', logLevel: 'warning',
   plugins: [{ name: 'no-electron-or-network', setup(b) {
     b.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'test' }));
@@ -18,6 +18,7 @@ const result = await build({
 const mod = { exports: {} };
 runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require, console, process, URLSearchParams, URL, setTimeout, clearTimeout });
 await mod.exports.runRecommendationTests();
+const sparseContextPanel = await mod.exports.runContextCoverageTests();
 
 // Render the production badge component with provider-shaped evidence; no DOM geometry claims.
 const ui = await build({
@@ -73,3 +74,8 @@ assert.ok(rendered.exports.renderSkip(skipPanel, {skipRecommendationPending:true
 console.log('Skip reader → provider → renderer: button centre/bottom, scaling, visibility, guards and zero/missing context passed.');
 
 await import('./badge-readability-selfcheck.mjs');
+
+const sparseHtml = rendered.exports.renderSkip(sparseContextPanel);
+assert.ok(sparseHtml.includes('A: score 80'));
+assert.ok(sparseHtml.includes('2/3 sources: community, pairwise'));
+assert.ok(!sparseHtml.includes('community, pairwise, coach'));
