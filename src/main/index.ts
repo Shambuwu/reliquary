@@ -19,6 +19,7 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { mergeHeadlessAdvisorState } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
 import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
@@ -345,34 +346,9 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 
 
 function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
-  const clearOldRecommendation = update.status !== undefined &&
-    update.status !== 'searching' &&
-    update.status !== 'recommended' &&
-    update.recommendation === undefined
-  headlessAdvisorState = {
-    ...headlessAdvisorState,
-    ...update,
-    ...(clearOldRecommendation ? {
-      turnNote: undefined,
-      recommendation: null,
-      alternatives: [],
-      searchNodes: 0,
-      rootActionsEvaluated: 0,
-      rootActionsTotal: 0,
-      searchDepth: 0,
-      searchElapsedMs: 0,
-      searchComplete: false,
-      confidence: null,
-      policyWinProbability: null,
-      policyValue: null,
-      policyEntropy: null,
-      policyModel: null,
-      policyModelFile: null,
-      policyCharacter: null,
-      policyInferenceMs: null
-    } : {}),
-    updatedAt: Date.now()
-  }
+  const next = mergeHeadlessAdvisorState(headlessAdvisorState, update)
+  if (next === headlessAdvisorState) return
+  headlessAdvisorState = next
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
