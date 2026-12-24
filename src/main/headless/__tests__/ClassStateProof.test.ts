@@ -9,6 +9,18 @@ function state(): HeadlessLiveState {
 const card = (values: Partial<HeadlessCard> = {}): HeadlessCard => ({id:'SOVEREIGN_BLADE',upgrade_level:0,enchantment:null,enchantment_amount:0,enchantment_status:0,affliction:null,affliction_amount:0,costs_x:false,current_cost:0,default_cost:0,...values})
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 export function runClassStateProofTests() {
+  const genetic = state()
+  genetic.piles.draw = [
+    card({id:'GENETIC_ALGORITHM',genetic_current_block:1,genetic_increased_block:0}),
+    card({id:'GENETIC_ALGORITHM',genetic_current_block:7,genetic_increased_block:6})
+  ]
+  const hostGenetic = copy(genetic)
+  assert.equal(classStateProofFailure(genetic,hostGenetic), null)
+  delete hostGenetic.piles.draw[0]!.genetic_increased_block
+  assert.match(classStateProofFailure(genetic,hostGenetic)!, /Repair SpireNet.*genetic_increased_block/)
+  hostGenetic.piles.draw[0]!.genetic_increased_block = 0
+  hostGenetic.piles.draw.reverse()
+  assert.match(classStateProofFailure(genetic,hostGenetic)!, /draw\[0\].*genetic_current_block differs/)
   const juggling = {id:'JUGGLING_POWER',amount:1,skip_next_duration_tick:false,juggling_attacks_played_this_turn:0}
   const otherPower = {id:'OTHER_POWER',amount:1,skip_next_duration_tick:false}
   for (const owner of ['player', 'enemy', 'osty'] as const) {

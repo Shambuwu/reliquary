@@ -51,7 +51,7 @@ control; do not special-case or skip events.
 | Orb capacity/order | Cracked Core, Runic Capacitor, Capacitor, Modded, Bulk Up; 0/3/10 slots, duplicate IDs, full/overflow, reorder, slots removed from back. Barrage hit count is occupied orbs; Synchronize counts different orb types. |
 | Orb charges and Focus | Darkness, Shadow Shield, Consuming Shadow, Refract, Loop, Dualcast, Quadcast, Multi-Cast; Dark grows and evokes weakest target, Glass decays and hits all enemies, Plasma start-turn gain, Frost/Lightning end-turn; Focus, Hyperbeam, Biased Cognition, temporary Focus hooks. |
 | Local energy cost and generated cards | Rocket Punch's AfterCardGeneratedForCombat discounts it until played; Modded grows cost; Adaptive Strike creates 0-cost copy in discard, White Noise and Creative AI generate powers, Turbo/Gunk Up/Fight Through add statuses; Trash to Treasure/Smokestack trigger generation hooks, Compact transforms statuses into Fuel. Preserve duplicates and identity, never match by visible hand index only. |
-| Mutable card values | Claw._extraDamageFromClawPlays (decimal) buffs all Claw copies and re-applies on upgrade; GeneticAlgorithm._currentBlock and _increasedBlock (integers) grow. Neither currently participates in live card comparison. Source-backed additional observations can be tested without inventing modifiers. |
+| Mutable card values | Claw._extraDamageFromClawPlays (decimal) buffs all Claw copies and re-applies on upgrade; GeneticAlgorithm._currentBlock and _increasedBlock (integers) grow. Genetic Algorithm now compares both exact integer observations per ordered instance (0.10.111); Claw’s decimal remains unobserved. See below. |
 | Turn/power/history | FTL checks finished card plays, Echo Form counts first-in-series starts, Feral counts zero-cost attacks, Iteration checks statuses drawn, Helix Drill counts energy spent before current play, Voltaic counts prior Lightning channels. Same powers/piles alone do not prove all history-dependent effects. |
 | Relic hooks | Metronome counts _orbsChanneled and _isActivating (triggers on 7; not generic StackCount); Emotion Chip checks prior unblocked damage; Gold-Plated Cables repeats passive triggers, Power Cell chooses random matching zero-cost cards before turn start. |
 | Ordered choices | Hologram selects a discard-pile card, Scavenge exhausts a hand card, exact combat-card IDs not hand ordinals. Shared Toasty Mittens AfterPlayerTurnStart selects one hand card to exhaust then grants Strength; Gambling Chip first-turn optional multi-card discard/draw. Test optional empty, multiple identical cards and decisions created before the first normal combat action. |
@@ -61,3 +61,27 @@ projection, then the Windows self-check compiles the corresponding actual
 host matcher and serializer against the same fixture contract. Local native
 game/Windows host testing remains necessary, especially capacity changes and
 auto-property/decimal-wrapper accessibility in the real v0.115 process.
+
+
+## Genetic Algorithm block parity (0.10.111)
+
+The exact [v0.115 card source](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/Cards/GeneticAlgorithm.cs)
+and [previous source pin](https://github.com/hongyipan152/STS2SourceCode/blob/d3db818409984371aa5582b94c55877ee2f72e3e/src/Core/Models/Cards/GeneticAlgorithm.cs)
+define separate saved integers `_currentBlock` (initial 1) and `_increasedBlock`
+(initial 0), exposed by public properties. On play, the card gains its current
+Block, then increases both itself and its deck version (when present) by the
+actual Increase variable, normally 3 or 4 after upgrade. The getter/setter
+relationship is not used to derive one field from the other.
+
+The original projection omitted both values, making otherwise identical card
+instances with different Block values indistinguishable. The reader now samples
+the pair twice, compares exact integers per ordered instance in every combat
+pile, and rejects missing, malformed or changing native observations with a
+card-slot diagnostic. The host compares actual typed properties and includes
+both in decision-state identity; unknown native or host values are not
+coerced, and an older host missing the observed fields prompts Repair.
+Production fixture checks include duplicate order, valid zero, mismatch,
+corrupt/missing fields, wrong host runtime type and changed snapshot identity.
+Compiled C# fixtures are required on Windows CI; local Linux without .NET skips
+them. No live native capture, actual combat desync or full Defect parity is
+claimed. After installation, **Repair SpireNet**.

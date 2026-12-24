@@ -194,6 +194,7 @@ export interface RawCard {
   regentState?: import('./models').RegentCardObservation
   /** Optional per-instance replay counters, not an estimated play count. */
   replayState?: import('./models').CardReplayObservation
+  geneticBlock?: import('./models').GeneticBlockObservation | null
   isPermanent: boolean
   baseAddress: any
   /**
@@ -267,6 +268,7 @@ export function toCardData(card: CardModel | null | undefined, observeRegent = f
       defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
       ...(observeRegent ? { regentState: card.observeRegentState(id) } : {}),
       ...(observeReplay ? { replayState: card.observeReplayCounts() } : {}),
+      ...(observeReplay && id === 'GENETIC_ALGORITHM' ? { geneticBlock: card.observeGeneticBlock() } : {}),
       isPermanent: card._deckVersion !== null,
       baseAddress: card.baseAddress
     }

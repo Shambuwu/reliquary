@@ -319,6 +319,13 @@ internal static class ShadowDecisionSnapshot
                 ["base_replay_count"] = card.BaseReplayCount,
                 ["extra_replay_this_turn"] = card.ExtraReplayThisTurn
             };
+            if (card.Id.Entry == "GENETIC_ALGORITHM" &&
+                card is MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm genetic &&
+                genetic.CurrentBlock >= 1 && genetic.IncreasedBlock >= 0)
+            {
+                item["genetic_current_block"] = genetic.CurrentBlock;
+                item["genetic_increased_block"] = genetic.IncreasedBlock;
+            }
             // Include the actual engine-side values in Regent decision state
             // identity, so these changes do not look like the same board.
             if (includeRegent)

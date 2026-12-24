@@ -388,6 +388,31 @@ export function runIroncladRelicStateTests() {
 // independently back the number of replay iterations. SoldiersStew and
 // Transfigure both increment the former, not the current-turn counter.
 export function runCardReplayCountTests() {
+  const genetic = (current: unknown, increased: unknown, address: string) =>
+    new NativeObject({ ...card().fields, Id: id('GENETIC_ALGORITHM'),
+      _currentBlock: current, _increasedBlock: increased }, 'GeneticAlgorithm', address)
+  for (const [pile, key] of [['Hand', 'hand'], ['DrawPile', 'draw']] as const) {
+    const cards = new NativeList([genetic(1, 0, 'original'), genetic(7, 6, 'second')])
+    const raw = snapshot(cards, pile, 'DEFECT')
+    const live = buildHeadlessLiveState(raw)
+    assert.ok(live.ok)
+    assert.deepEqual(live.state.piles[key].map(c => [c.genetic_current_block, c.genetic_increased_block]),
+      [[1, 0], [7, 6]], 'ordered Genetic Algorithm instances retain mutable block')
+    raw.pile![key][0]!.geneticBlock = { current: 1, increased: -1 }
+    assert.equal(buildHeadlessLiveState(raw).ok, false, 'corrupt explicit observation')
+    delete raw.pile![key][0]!.geneticBlock
+    const invalid = buildHeadlessLiveState(raw)
+    assert.equal(invalid.ok, false, 'missing observation must fail closed')
+    if (!invalid.ok) assert.match(invalid.reason, /Genetic Algorithm block state is unobserved or invalid in (hand|draw)\[0\]/)
+  }
+  for (const [current, increased] of [[undefined, 0], [1, null], [0, 0], [1, -1], [1.5, 0], [3, '2']]) {
+    assert.equal(buildHeadlessLiveState(snapshot(new NativeList([genetic(current, increased, 'bad')]))).ok, false)
+  }
+  const tornGenetic = genetic(4, 3, 'torn')
+  const readGenetic = tornGenetic.get.bind(tornGenetic)
+  let geneticReads = 0
+  tornGenetic.get = key => key === '_increasedBlock' ? 3 + geneticReads++ : readGenetic(key)
+  assert.equal(buildHeadlessLiveState(snapshot(new NativeList([tornGenetic]))).ok, false)
   const fixtures: Array<{ name: string; expectedCards: unknown[]; counters: Array<{ base: number; extra: number }> }> = []
   const make = (base: unknown, extra: unknown, instanceId: string) => {
     const native = card()

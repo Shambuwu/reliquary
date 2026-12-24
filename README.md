@@ -175,7 +175,7 @@ Open the **SpireNet** tab and use its setup action for your supported installed 
 The dashboard reports the verified profile, host status and replay matching. After updating
 from a build with older host patches to development build 0.10.94 or later, select
 **Repair SpireNet** and let it finish so the locally compiled host uses updated
-card-cost and class-specific comparisons. Repair again after any newer host-patch build, including the 0.10.110 Juggling counter verification test candidate. An app update alone does not replace an already-installed host. If matching fails,
+card-cost and class-specific comparisons. Repair again after any newer host-patch build, including the 0.10.110 Juggling and 0.10.111 Genetic Algorithm verification test candidates. An app update alone does not replace an already-installed host. If matching fails,
 report the exact mismatch and supported game profile; see [combat diagnostics](docs/combat-preview-coverage.md)
 and [local card-cost parity](docs/card-cost-parity.md).
 Class-specific audit coverage and remaining test cases: [Regent](docs/regent-combat-coverage.md),

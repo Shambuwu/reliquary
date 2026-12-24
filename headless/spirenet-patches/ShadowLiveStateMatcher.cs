@@ -336,6 +336,20 @@ internal static class ShadowLiveStateMatcher
             // Per-card counters exclude enchantment/global hooks. Check ordered instances, not aggregated IDs.
             if (item.ContainsKey("base_replay_count"))
                 CheckInt(item, "base_replay_count", card.BaseReplayCount, prefix + ".base_replay_count", mismatches, ref compared);
+            if (card.Id.Entry == "GENETIC_ALGORITHM" || item.ContainsKey("genetic_current_block") || item.ContainsKey("genetic_increased_block"))
+            {
+                if (card.Id.Entry != "GENETIC_ALGORITHM" ||
+                    card is not MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm genetic ||
+                    genetic.CurrentBlock < 1 || genetic.IncreasedBlock < 0)
+                {
+                    mismatches.Add(prefix + ".genetic block unavailable or invalid in host");
+                }
+                else
+                {
+                    CheckInt(item, "genetic_current_block", genetic.CurrentBlock, prefix + ".genetic_current_block", mismatches, ref compared);
+                    CheckInt(item, "genetic_increased_block", genetic.IncreasedBlock, prefix + ".genetic_increased_block", mismatches, ref compared);
+                }
+            }
             if (item.ContainsKey("extra_replay_this_turn"))
                 CheckInt(item, "extra_replay_this_turn", card.ExtraReplayThisTurn, prefix + ".extra_replay_this_turn", mismatches, ref compared);
             // Additional Regent observations are compared when present, not

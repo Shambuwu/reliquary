@@ -2,6 +2,12 @@
 
 This records development changes, not published releases. For downloadable releases and their release notes, see [GitHub Releases](https://github.com/Shambuwu/reliquary/releases).
 
+## 0.10.111 — Genetic Algorithm mutable block parity (test candidate)
+
+- Compare the separate source-defined integer current and accumulated Block fields of each Genetic Algorithm combat instance, preserving valid zero accumulated Block. Include the actual engine fields in its decision snapshot; an older installed host must not silently ignore the expectation. Duplicate cards are compared in pile order.
+- Stable native pair observation; incomplete/invalid/changing values pause verification and name the affected pile/card slot. Never infer one field from the other or change the game's card effect.
+- Source-pinned reader and decision-proof regressions, plus compiled production host fixtures. Live capture is not yet verified. **Repair SpireNet** after installing this host-patch build.
+
 ## 0.10.110 — Juggling attack-counter verification (test candidate)
 
 - The pinned v0.115 Juggling power tracks attacks separately from its stack amount. Compare the observed integer on each exact power instance and include the actual host value in the decision snapshot. Identical visible stacks are no longer sufficient to verify a state where the next attack may create a clone.

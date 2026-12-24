@@ -42,6 +42,13 @@ class CardModel {
  private decimal _currentDamage; private decimal _currentRepeats;
  public void SetForge(decimal damage, decimal repeats) { _currentDamage=damage; _currentRepeats=repeats; }
 }
+namespace MegaCrit.Sts2.Core.Models.Cards {
+ sealed class GeneticAlgorithm : global::CardModel {
+  public int CurrentBlock { get; set; } = 1;
+  public int IncreasedBlock { get; set; }
+  public GeneticAlgorithm() { Id.Entry = "GENETIC_ALGORITHM"; }
+ }
+}
 // Source contract: CardEnergyCost.GetWithModifiers + LocalCostModifier.Modify,
 // hongyipan152/STS2SourceCode d3db818409984371aa5582b94c55877ee2f72e3e.
 class CardEnergyCost {
@@ -64,6 +71,39 @@ ${helpers}
 ${cards}
  static void Must(bool value,string label) {if(!value)throw new Exception(label);}
  static void Main(string[] args) {
+  var genetic = new MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm();
+  var improved = new MegaCrit.Sts2.Core.Models.Cards.GeneticAlgorithm { CurrentBlock = 7, IncreasedBlock = 6 };
+  var actualGenetics = new CardModel[] { genetic, improved };
+  var geneticSnapshot = Cards(actualGenetics, false);
+  var geneticErrors = new List<string>();
+  int geneticCompared = 0;
+  CompareCards(geneticSnapshot, actualGenetics, "piles.draw", geneticErrors, ref geneticCompared);
+  Must(geneticErrors.Count == 0 && geneticSnapshot[0]!["genetic_increased_block"]!.GetValue<int>() == 0,
+    "Genetic Algorithm exact zero and ordered duplicates");
+  CompareCards(geneticSnapshot, new CardModel[]{improved, genetic}, "piles.draw", geneticErrors, ref geneticCompared);
+  Must(geneticErrors.Count != 0, "Genetic Algorithm reverse duplicate order");
+  improved.IncreasedBlock = 9;
+  var changedGenetic = Cards(actualGenetics, false);
+  Must(geneticSnapshot.ToJsonString() != changedGenetic.ToJsonString(), "Genetic Algorithm counter changes snapshot identity");
+  geneticErrors.Clear();
+  CompareCards(geneticSnapshot, actualGenetics, "piles.draw", geneticErrors, ref geneticCompared);
+  Must(geneticErrors.Count != 0, "Genetic Algorithm changed increased block must reject");
+  foreach (var invalid in new JsonNode?[]{null, JsonValue.Create("0"), JsonValue.Create(-1)}) {
+   var bad = changedGenetic.DeepClone().AsArray();
+   bad[0]!["genetic_increased_block"] = invalid;
+   geneticErrors.Clear();
+   CompareCards(bad, actualGenetics, "piles.draw", geneticErrors, ref geneticCompared);
+   Must(geneticErrors.Count != 0, "Genetic Algorithm invalid expected value");
+  }
+  var omittedGenetic = changedGenetic.DeepClone().AsArray();
+  omittedGenetic[0]!.AsObject().Remove("genetic_current_block");
+  geneticErrors.Clear();
+  CompareCards(omittedGenetic, actualGenetics, "piles.draw", geneticErrors, ref geneticCompared);
+  Must(geneticErrors.Count != 0, "Genetic Algorithm missing expected value");
+  geneticErrors.Clear();
+  CompareCards(changedGenetic, new CardModel[]{new CardModel { Id = new ModelId { Entry = "GENETIC_ALGORITHM" } }, improved},
+    "piles.draw", geneticErrors, ref geneticCompared);
+  Must(geneticErrors.Exists(e => e.Contains("genetic block unavailable")), "Genetic Algorithm wrong runtime type");
   var fixtures=JsonNode.Parse(System.IO.File.ReadAllText(args[0]))!.AsArray();
   foreach(var fixture in fixtures) {
    var f=fixture!; string name=f["name"]!.GetValue<string>();

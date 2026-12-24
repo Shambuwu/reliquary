@@ -76,6 +76,8 @@ export interface HeadlessCard {
   default_cost: number
   /** Optional observations; omission means unknown, not zero. */
   base_replay_count?: number
+  genetic_current_block?: number
+  genetic_increased_block?: number
   extra_replay_this_turn?: number
   base_star_cost?: number
   local_star_cost?: number
@@ -111,6 +113,11 @@ function completePowers(powers: RawCombatPower[] | null, complete: boolean, labe
   return { ok: true as const, powers: normalized }
 }
 
+function validGeneticBlock(value: RawCard['geneticBlock']): value is NonNullable<RawCard['geneticBlock']> {
+  return !!value && Number.isInteger(value.current) && value.current >= 1 && value.current <= 0x7fffffff &&
+    Number.isInteger(value.increased) && value.increased >= 0 && value.increased <= 0x7fffffff
+}
+
 function normalizeCard(card: RawCard): HeadlessCard | null {
   if (
     !card.id ||
@@ -123,6 +130,9 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
     !Number.isInteger(card.cost) ||
     card.defaultCost == null
   ) return null
+
+  const genetic = card.geneticBlock
+  if (card.id === 'GENETIC_ALGORITHM' && !validGeneticBlock(genetic)) return null
 
   const replayFields = {
     base_replay_count: card.replayState?.baseReplayCount,
@@ -153,6 +163,10 @@ function normalizeCard(card: RawCard): HeadlessCard | null {
 
   return {
     id: card.id,
+    ...(card.id === 'GENETIC_ALGORITHM' && genetic ? {
+      genetic_current_block: genetic.current,
+      genetic_increased_block: genetic.increased
+    } : {}),
     upgrade_level: card.upgradeLevel,
     enchantment: card.enchantment,
     enchantment_amount: card.enchantmentAmount,
@@ -304,6 +318,12 @@ export function buildHeadlessLiveState(raw: RawSnapshot): LiveStateBuildResult {
   const play = normalizePile(piles.play)
   const exhaust = normalizePile(piles.exhaust)
   if (!hand || !draw || !discard || !play || !exhaust) {
+    // Identify this newly required observation instead of mislabeling a
+    // complete composition as a generic unreadable pile.
+    for (const name of pileNames) {
+      const index = piles[name].findIndex(card => card.id === 'GENETIC_ALGORITHM' && !validGeneticBlock(card.geneticBlock))
+      if (index >= 0) return { ok: false, reason: 'Genetic Algorithm block state is unobserved or invalid in ' + name + '[' + index + '].' }
+    }
     return { ok: false, reason: 'A card pile contains an incomplete card or modifier read.' }
   }
 

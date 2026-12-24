@@ -125,7 +125,23 @@ export interface CardReplayObservation {
   extraReplayThisTurn: number | null
 }
 
+export interface GeneticBlockObservation {
+  current: number
+  increased: number
+}
+
 export class CardModel extends AbstractModel {
+  observeGeneticBlock(): GeneticBlockObservation | null {
+    const current = observedInt(() => this.number('_currentBlock'), 1)
+    const increased = observedInt(() => this.number('_increasedBlock'), 0)
+    // Both saved fields must be stable in the same read window. Without a live
+    // native capture, absence cannot be distinguished reliably from a torn read.
+    if (current === null || increased === null ||
+        current !== observedInt(() => this.number('_currentBlock'), 1) ||
+        increased !== observedInt(() => this.number('_increasedBlock'), 0)) return null
+    return { current, increased }
+  }
+
   /** Pinned v0.115 CardModel's own mutable counters (not enchantment or global replay hooks). */
   observeReplayCounts(): CardReplayObservation {
     const base = observedInt(() => this.number('_baseReplayCount'), 0)

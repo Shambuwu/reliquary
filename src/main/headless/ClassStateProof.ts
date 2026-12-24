@@ -5,7 +5,8 @@ import type { IroncladRelicKey } from '../../shared/ironcladRelicState'
 
 const relicKeys: IroncladRelicKey[] = ['demon_tongue_triggered_this_turn', 'ruined_helmet_used_this_combat', 'red_skull_strength_applied']
 const regentCardKeys = ['base_star_cost', 'local_star_cost', 'last_stars_spent', 'forge_damage', 'forge_repeats'] as const
-const cardKeys = [...regentCardKeys, 'base_replay_count', 'extra_replay_this_turn'] as const
+const cardKeys = [...regentCardKeys, 'base_replay_count', 'extra_replay_this_turn',
+  'genetic_current_block', 'genetic_increased_block'] as const
 const obj = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const arr = (value: unknown): unknown[] | null => Array.isArray(value) ? value : null
 const missing = (name: string) => 'Repair SpireNet to verify ' + name + ' (host decision snapshot omitted the observation).'
