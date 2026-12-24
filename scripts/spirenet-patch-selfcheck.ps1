@@ -238,8 +238,20 @@ foreach ($needle in $requiredSnapshotFields) {
 
 $powerLifecycleField = '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick'
 $powerLifecycleOccurrences = ([regex]::Matches($decisionSnapshot, [regex]::Escape($powerLifecycleField))).Count
-if ($powerLifecycleOccurrences -ne 3) {
-    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for player, enemy and ally powers; found $powerLifecycleOccurrences occurrences."
+# The owner-specific Osty projection added a fourth explicit power list.
+# Retain the strict cardinality check and separately assert its scoped serializer.
+if ($powerLifecycleOccurrences -ne 4) {
+    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for player, enemy, ally and local Osty powers; found $powerLifecycleOccurrences occurrences."
+}
+$ostyStart = $decisionSnapshot.IndexOf('private static JsonObject OstyState(')
+$ostyEnd = $decisionSnapshot.IndexOf('private static JsonObject CaptureOrbQueue(')
+if ($ostyStart -lt 0 -or $ostyEnd -le $ostyStart -or
+    -not $decisionSnapshot.Contains('state["player"]!["osty"] = OstyState(player.Osty)')) {
+    throw "Generated ShadowDecisionSnapshot lost the owner-specific Osty serializer."
+}
+$ostySection = $decisionSnapshot.Substring($ostyStart, $ostyEnd - $ostyStart)
+if (([regex]::Matches($ostySection, [regex]::Escape($powerLifecycleField))).Count -ne 1) {
+    throw "The local Osty power projection must retain exactly one lifecycle-field serializer."
 }
 
 $matcherPath = Join-Path $hostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs"
