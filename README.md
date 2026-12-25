@@ -384,3 +384,7 @@ visual corroboration, enable Windows Game Bar's FPS widget before the test and
 note the approximate time of a visible freeze. There is no automatic frame
 correlation, upload or telemetry for this report. If Reliquary itself becomes
 unresponsive, close it through Windows Task Manager.
+
+### 0.10.128 co-op acquisition isolation
+
+Native game polling and process detection pause while the PSS helper is alive, including teardown. They resume after close. Fresh live-state matching remains required. Fixed numeric phase markers now reach the local trial report immediately. This corrects overlapping acquisition; actual game freeze resolution is unverified. Existing F9/F10 controls remain. Poll silence during capture is intentional.

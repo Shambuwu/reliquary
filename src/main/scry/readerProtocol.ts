@@ -49,6 +49,7 @@ export interface RawSnapshot {
 }
 
 export type ReaderToHost =
+  | {type:'capturePhase';phase:string;value:number}
   /** Sent immediately on spawn, before any command. */
   | { type: 'spawned'; pid: number; lastPid: number | null }
   | { type: 'ready'; pid: number }

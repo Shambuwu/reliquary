@@ -87,6 +87,20 @@ export function runSnapshotBridgeTests(){
   assert.equal(decoded.rng.rngs.up_front.s0,'18446744073709551615')
   const obj=observed(r,reply.proof,reply.liveAddresses)
   const pausedBridge=new SnapshotBridge()
+  let reads=0,kills=0
+  pausedBridge.readNativeWhenIdle(()=>reads++)
+  assert.equal(reads,1)
+  ;(pausedBridge as any).child={kill:()=>{kills++}}
+  for(let i=0;i<16;i++)pausedBridge.readNativeWhenIdle(()=>reads++)
+  assert.equal(reads,1,'no native polls while a four-second synthetic capture is active')
+  pausedBridge.pauseCapture()
+  assert.equal(kills,1)
+  assert.equal(pausedBridge.captureInFlight,true,'kill request is not process exit')
+  pausedBridge.readNativeWhenIdle(()=>reads++)
+  assert.equal(reads,1)
+  ;(pausedBridge as any).child=null
+  pausedBridge.readNativeWhenIdle(()=>reads++)
+  assert.equal(reads,2,'fresh native observation resumes after close')
   pausedBridge.pauseCapture()
   assert.equal(pausedBridge.observe(r,obj,1,'fixture',0,false),null)
   assert.equal(pausedBridge.observe(r,obj,1,'fixture',1500,false),null)

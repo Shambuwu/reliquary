@@ -1,5 +1,5 @@
 export type TrialMode='baseline'|'capture'|'root'
-const phases=new Set(['poll','snapshot-start','snapshot-return','clr-ready','graph-complete','snapshot-dispose','host-start','host-end','loop-delay','rss','cpu','stop','timeout','freeze'])
+const phases=new Set(['poll','snapshot-enter','snapshot-start','snapshot-return','clr-ready','graph-complete','snapshot-dispose','host-start','host-end','loop-delay','rss','cpu','stop','timeout','freeze'])
 export class CoopTrial {
   locked=false
   mode:TrialMode|null=null
@@ -14,7 +14,7 @@ export class CoopTrial {
   }
   stop(reason:'stop'|'timeout'|'freeze',now:number){
     this.record(reason,0,now)
-    const result={version:'0.10.127',mode:this.mode,rows:this.rows}
+    const result={version:'0.10.128',mode:this.mode,rows:this.rows}
     this.mode=null;this.generation++;return result
   }
   claimRoot(){if(this.mode!=='root'||this.rootUsed)return false;this.rootUsed=true;return true}

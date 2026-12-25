@@ -23,6 +23,10 @@ export async function checkWindowsSnapshotIntegration(){
   // Output is from our own synthetic fixture only. In case of failure,
   // report the fixture failure (not the JSON graph) for precise diagnosis.
   assert.equal(result.status,0,(result.stderr??'').slice(-4000))
+  const phases=(result.stderr??'').split(/\r?\n/).map(x=>/^phase:([a-z-]+):([0-9]+(?:\.[0-9]+)?)$/.exec(x.trim())).filter(Boolean)
+  assert.deepEqual(phases.map(x=>x[1]),['snapshot-enter','snapshot-return','clr-ready','graph-complete','snapshot-dispose'],'actual PSS phase sequence')
+  assert.ok(phases.every((x,i)=>Number.isFinite(Number(x[2]))&&Number(x[2])>=0&&(!i||Number(x[2])>=Number(phases[i-1][2]))),'phase clock monotonic')
+  console.log('WINDOWS_COOP_CAPTURE_PHASE_ORDER: PASS synthetic PSS enter, return, CLR, graph and disposal')
   const line=result.stdout.split(/\r?\n/).find(s=>s.startsWith('{"replayToken"'))
   assert.ok(line,'Synthetic bridge JSON absent')
   const reply=JSON.parse(line)

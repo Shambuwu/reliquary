@@ -139,6 +139,7 @@ export interface ScryProviderCallbacks {
    * tap is what journal-plan §2.2 asked for ("the provider exposes a tap") and
    * it is additive: nothing above it changes shape or cadence.
    */
+  onCapturePhase?(phase:string,value:number):void
   onRaw?(raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint: RawCombatReplayTap | null): void
   /** The out-of-band half of the same tap. */
   onRawSignal?(signal: RawTapSignal): void
@@ -397,6 +398,9 @@ export class Sts2ScryProvider {
         this.fetchCardData(msg.version)
         break
 
+      case 'capturePhase':
+        this.cb.onCapturePhase?.(msg.phase,msg.value)
+        break
       case 'snapshot':
         this.errorStreak = 0
         const privateDelta = msg.verifiedCoopReplay ?? msg.combatReplay

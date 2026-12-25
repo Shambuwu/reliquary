@@ -1514,6 +1514,7 @@ function wireScry(): void {
     },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
+    onCapturePhase:(phase,value)=>coopTrial.record(phase,value,performance.now()),
     onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint) => {
       // The provider supplies the replay accumulator and matched save paired
       // with this exact reader message. Never use the independently published

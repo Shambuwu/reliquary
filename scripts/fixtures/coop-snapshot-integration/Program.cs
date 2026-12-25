@@ -22,8 +22,14 @@ internal static class IntegrationProof
         using var child=Process.Start(psi)??throw new Exception("Fixture failed");
         try{
             if(child.StandardOutput.ReadLine()!="ready:76561198000000001")throw new Exception("Fixture not ready");
-            using DataTarget target=DataTarget.CreateSnapshotAndAttach(child.Id);
+            var clock=Stopwatch.StartNew();
+            void Phase(string name)=>CapturePhaseTrace.Write(name,clock.Elapsed.TotalMilliseconds);
+            JsonObject result;
+            Phase("snapshot-enter");
+            using(DataTarget target=DataTarget.CreateSnapshotAndAttach(child.Id)){
+            Phase("snapshot-return");
             var runtime=target.ClrVersions.Single().CreateRuntime();
+            Phase("clr-ready");
             var module=runtime.EnumerateModules().Single(m=>m.Name!=null&&m.Name.EndsWith("CoopSnapshotIntegrationProof.dll",StringComparison.Ordinal));
             var domain=runtime.AppDomains.Single();
             var m=module.GetTypeByName("MegaCrit.Sts2.Core.Runs.RunManager")!.GetStaticFieldByName("<Instance>k__BackingField")!.ReadObject(domain);
@@ -32,7 +38,7 @@ internal static class IntegrationProof
             string id=Slot.Member(local,"value").ULong().ToString();
             var replay=TypedMemory.Required(TypedMemory.Required(m,"CombatReplayWriter",true),"_replay");
             string token=replay.Address.ToString();
-            var result=GameSnapshot.Read(m,id,replay.Address,token,6,77);
+            result=GameSnapshot.Read(m,id,replay.Address,token,6,77);
             result["status"]="observed";
             ulong checkpointAddress=ulong.Parse(result["checkpointAddress"]!.GetValue<string>());
             var cached=GameSnapshot.Read(m,id,replay.Address,token,6,77,false,checkpointAddress);
@@ -42,6 +48,9 @@ internal static class IntegrationProof
             try { GameSnapshot.Read(m,id,replay.Address,token,6,77,false,checkpointAddress+1); }
             catch(SnapshotFailure ex) when(ex.Stage=="checkpoint-address") { refused=true; }
             if(!refused)throw new Exception("Changed checkpoint reference not rejected");
+            Phase("graph-complete");
+            }
+            Phase("snapshot-dispose");
             // Only synthetic fixture data to the test process. Production
             // GameSnapshot.Read has exactly this entry point after PID checks.
             Console.WriteLine(result.ToJsonString());

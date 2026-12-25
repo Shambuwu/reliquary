@@ -185,6 +185,10 @@ export class SnapshotCaptureBudget {
  * newer actions require a fresh exact prefix and matched live roster state.
  * No game data gets logged, no arbitrary process PID outside the game task. */
 export class SnapshotBridge {
+  constructor(private readonly phase?: (name:string,ms:number)=>void){}
+  get captureInFlight(){return this.child!==null}
+  readNativeWhenIdle(read:()=>void){if(!this.captureInFlight)read()}
+
   private timings:Record<string,number>={}
   takeTimings(){const result=this.timings;this.timings={};return result}
   private child:ChildProcessWithoutNullStreams|null=null
@@ -240,7 +244,19 @@ export class SnapshotBridge {
         if(!oversized)chunks.push(data)
       })
       // Never forward native process diagnostics or identifiers.
-      child.stderr.on('data',()=>{})
+      let phaseBuffer=''
+      const deliveredPhases=new Set<string>()
+      child.stderr.on('data',(chunk:Buffer)=>{
+        phaseBuffer+=chunk.toString('utf8')
+        if(phaseBuffer.length>1024){phaseBuffer='';return}
+        const lines=phaseBuffer.split('\n');phaseBuffer=lines.pop()??''
+        for(const line of lines){
+          const m=/^phase:(snapshot-enter|snapshot-return|clr-ready|graph-complete|snapshot-dispose):([0-9]+(?:\.[0-9]+)?)$/.exec(line.trim())
+          if(m&&Number(m[2])<=60000&&generation===this.generation&&!deliveredPhases.has(m[1]!)){
+            if(this.phase){this.phase(m[1]!,Number(m[2]));deliveredPhases.add(m[1]!)}
+          }
+        }
+      })
       child.on('error',()=>{oversized=true})
       child.stdin.on('error',()=>{oversized=true})
       child.once('close',code=>{
@@ -253,7 +269,7 @@ export class SnapshotBridge {
           if(object(reply)&&object(reply.timings)){
             for(const key of ['snapshot-return','clr-ready','graph-complete','snapshot-dispose']){
               const value=reply.timings[key]
-              if(typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<60000)this.timings[key]=value
+              if(!deliveredPhases.has(key)&&typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<60000)this.timings[key]=value
             }
           }
           const decoded=decodeSnapshotReply(raw,reply,cached)

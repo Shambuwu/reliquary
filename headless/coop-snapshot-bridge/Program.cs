@@ -10,6 +10,15 @@ using System.Text.Json.Nodes;
 // process suspension, memory writes, raw heap enumeration, remote telemetry,
 // or file dump. The caller supplies only the known game PID and exact
 // already-observed MCR identity. PSS captures an immutable VA clone.
+internal static class CapturePhaseTrace
+{
+    internal static void Write(string name,double elapsedMs)
+    {
+        Console.Error.WriteLine("phase:"+name+":"+elapsedMs.ToString("F2",CultureInfo.InvariantCulture));
+        Console.Error.Flush();
+    }
+}
+
 internal static class Program
 {
     static int Main(string[] args)
@@ -48,13 +57,15 @@ internal static class Program
             }
             ulong replayAddress=Address(token);
             var sw=Stopwatch.StartNew();
+            void Phase(string name)=>CapturePhaseTrace.Write(name,sw.Elapsed.TotalMilliseconds);
+            Phase("snapshot-enter");
             JsonObject result;
             var phases=new JsonObject();
             using (DataTarget target=DataTarget.CreateSnapshotAndAttach(pid))
             {
-            phases["snapshot-return"]=sw.Elapsed.TotalMilliseconds;
+            phases["snapshot-return"]=sw.Elapsed.TotalMilliseconds;Phase("snapshot-return");
             var runtime=target.ClrVersions.Single().CreateRuntime();
-            phases["clr-ready"]=sw.Elapsed.TotalMilliseconds;
+            phases["clr-ready"]=sw.Elapsed.TotalMilliseconds;Phase("clr-ready");
             var module=runtime.EnumerateModules().Single(m=>m.Name!=null&&
                 Path.GetFileName(m.Name).Equals("sts2.dll",StringComparison.OrdinalIgnoreCase));
             var domain=runtime.AppDomains.Single();
@@ -68,9 +79,9 @@ internal static class Program
             if(!Slot.Member(local,"hasValue").Bool())throw new SnapshotFailure("local-id");
             string localId=Slot.Member(local,"value").ULong().ToString(CultureInfo.InvariantCulture);
             result=GameSnapshot.Read(manager,localId,replayAddress,token,eventCount,time,includeCheckpoint,expectedCheckpoint);
-            phases["graph-complete"]=sw.Elapsed.TotalMilliseconds;
+            phases["graph-complete"]=sw.Elapsed.TotalMilliseconds;Phase("graph-complete");
             } // Release the OS snapshot before JSON encoding or pipe delivery.
-            phases["snapshot-dispose"]=sw.Elapsed.TotalMilliseconds;
+            phases["snapshot-dispose"]=sw.Elapsed.TotalMilliseconds;Phase("snapshot-dispose");
             result["timings"]=phases;
             result["status"]="observed";
             result["captureMs"]=sw.ElapsedMilliseconds;

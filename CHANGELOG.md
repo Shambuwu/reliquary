@@ -1,3 +1,9 @@
+## 0.10.128
+
+- Prevent native polling and detection from overlapping PSS capture and teardown.
+- Stream numeric capture phases directly to the local trial report.
+- Actual game performance remains unverified.
+
 ## 0.10.127
 
 - Add opt-in, 20-second local co-op baseline, snapshot-only and root-only trials. Suppress advice during tests and preserve user settings.

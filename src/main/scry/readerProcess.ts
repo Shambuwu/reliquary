@@ -46,7 +46,7 @@ const conn = new ScryConnection()
 const mapProbe = new MapProbeGate()
 const seatProbe = new SeatProbeGate()
 const guestCheckpointGate = new GuestCheckpointGate()
-const snapshotBridge = new SnapshotBridge()
+const snapshotBridge = new SnapshotBridge((phase,value)=>send({type:'capturePhase',phase,value}))
 let gameDirectory: string | null = null
 let lastCoopSnapshot: RawCombatReplay | null = null
 let snapshotEnabled=process.env['RELIQUARY_COOP_SNAPSHOT_ENABLED']==='1'
@@ -82,6 +82,7 @@ function describe(err: unknown): { message: string; stack: string | null; transi
 }
 
 function detect(): void {
+  if(snapshotBridge.captureInFlight)return
   try {
     const { proc } = ScryConnection.findGameProcess()
     if (!proc) {
@@ -153,7 +154,7 @@ function startPolling(): void {
       return
     }
     try {
-      poll()
+      snapshotBridge.readNativeWhenIdle(poll)
     } catch (err) {
       // poll() handles read errors; this only catches a throw from the error
       // path itself, which must never stop the loop.
@@ -319,6 +320,9 @@ function poll(): void {
     multiplayerReadStage:recovered?null:(snapshotCandidate && snapshotBridge.stage ? snapshotBridge.stage : multiplayerReadStage),
     multiplayerSnapshotDetail:snapshotCandidate?snapshotBridge.detail:null,
     verifiedCoopReplay })
+  // Capture can begin within this poll; do not run optional native probes or a
+  // recovery reconnect after launching it. Subsequent polls wait for close.
+  if(snapshotBridge.captureInFlight)return
   // Debug-only, read-only capture. Never a core read failure or a source for
   // actionable advice; no probe at all on the normal retail poll path.
   if (seatProbe.shouldSample(process.env['SPECTRA_SEAT_PROBE'] === '1',
