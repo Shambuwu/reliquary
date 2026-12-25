@@ -47,6 +47,8 @@ export class ReaderHost {
   private restarts = 0
   private startedAt = 0
   private stopping = false
+  private coopSnapshotEnabled = false
+  private coopComputeBusy = false
   private restartTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly onMessage: (msg: ReaderToHost) => void) {}
@@ -67,6 +69,17 @@ export class ReaderHost {
   /** Whether the native reader loaded, once the child has reported. */
   get nativeStatus(): { loaded: boolean | null; error: string | null } {
     return { loaded: this.moduleLoaded, error: this.moduleError }
+  }
+
+  setCoopSnapshotEnabled(enabled: boolean): void {
+    this.coopSnapshotEnabled=enabled
+    this.send({type:'coopSnapshotEnabled',enabled})
+  }
+
+  setCoopComputeBusy(busy:boolean):void {
+    if(this.coopComputeBusy===busy)return
+    this.coopComputeBusy=busy
+    this.send({type:'coopComputeBusy',busy})
   }
 
   start(): void {
@@ -133,6 +146,12 @@ export class ReaderHost {
         env: {
           ...process.env,
           RELIQUARY_APP_PATH: app.getAppPath(),
+          RELIQUARY_COOP_SNAPSHOT_ENABLED: this.coopSnapshotEnabled?'1':'0',
+          RELIQUARY_COOP_COMPUTE_BUSY: this.coopComputeBusy?'1':'0',
+          RELIQUARY_COOP_BRIDGE_PATH: join(app.isPackaged?process.resourcesPath:app.getAppPath(),
+            'resources','CoopSnapshotBridge','CoopSnapshotBridge.dll'),
+          RELIQUARY_COOP_DOTNET: join(app.getPath('userData'),'spire-net','toolchain','dotnet','dotnet.exe'),
+          RELIQUARY_COOP_GAME_CONFIG: join(app.getPath('userData'),'spire-net','config.json'),
           RELIQUARY_VENDOR_ROOTS: [
             app.isPackaged ? join(process.resourcesPath, 'vendor') : '',
             join(app.getAppPath(), 'vendor')

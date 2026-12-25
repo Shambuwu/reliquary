@@ -80,6 +80,7 @@ await writeFile(
   [
     `export * from ${JSON.stringify(join(repo, 'src/main/journal/RunStore.ts').replace(/\\/g, '/'))}`,
     `export * from ${JSON.stringify(join(repo, 'src/main/journal/AnalysisRunner.ts').replace(/\\/g, '/'))}`,
+    `export { deriveRoute, offerOutcomeText } from ${JSON.stringify(join(repo, 'src/renderer/src/journal/derive.ts').replace(/\\/g, '/'))}`,
     ''
   ].join('\n'),
   'utf8'
@@ -100,7 +101,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts') },
+  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts'), '@shared/cardBadgeBounds': join(repo, 'src/shared/cardBadgeBounds.ts') },
   external: ['electron'],
   logLevel: 'warning'
 })
@@ -114,6 +115,8 @@ const {
   buildOfferFindings,
   collectOffers,
   countShops,
+  deriveRoute,
+  offerOutcomeText,
   evidenceOf,
   grade,
   localFindings,
@@ -435,7 +438,7 @@ await section('offers fold out of the log with their room, deck and advice', asy
 })
 
 await section('grading thresholds', async () => {
-  eq('a 0–1 probability becomes a 0–100 grade', grade({ score: 0.44, base: 0, reasons: [] }), 44)
+  eq('a 0–1 rating becomes a 0–100 grade', grade({ score: 0.44, base: 0, reasons: [] }), 44)
   eq('no advice, no grade', grade(undefined), null)
   eq('a two-point gap is noise, not a mistake', severityForGap(2), null)
   eq('eight points is major', severityForGap(8), 'major')
@@ -469,6 +472,40 @@ await section('a finding is only built where the model actually graded both card
     buildOfferFindings(partial, use, new Map(), 6),
     []
   )
+})
+
+
+await section('unknown or ambiguous choices never become skipped-card findings', async () => {
+  const unknowns=[
+    null,
+    {picked:null,reason:'room-change'},
+    {picked:null,reason:'run-ended'},
+    {picked:null,reason:'deadline',uncertain:true},
+    {picked:'BARRICADE',reason:'picked',acrossGap:true},
+    {picked:'ambiguous:BARRICADE',reason:'picked'},
+    {picked:'NOT_IN_OFFER',reason:'picked'},
+    {reason:'deadline'}
+  ]
+  for (const replacement of unknowns) {
+    const run=cannedRun()
+    const shown=run.events.find(e=>e.type==='offer_shown'&&e.eid===101)
+    shown.advice={BARRICADE:{score:.99,base:.5,reasons:[]},HAND_DRILL:{score:.1,base:.5,reasons:[]}}
+    run.events=run.events.flatMap(e=>e.type==='offer_resolved'&&e.eid===101
+      ? replacement===null?[]:[{t:e.t,type:e.type,eid:e.eid,...replacement}]:[e])
+    const offer=collectOffers(run).find(o=>o.eid===101)
+    eq('no finding for '+JSON.stringify(replacement),buildOfferFindings([offer],analyzeCardUse(run),new Map(),6),[])
+    const route=deriveRoute(run)
+    const row=route.rooms.find(room=>room.offer?.eid===101)
+    eq('ledger does not count unknown choice as a skip',route.totals.skipped,1)
+    eq('ledger has no falsely passed cards',row.passed,[])
+    eq('ledger labels evidence honestly',offerOutcomeText(row.offer),replacement===null?'still open':'choice unknown')
+  }
+  const run=cannedRun()
+  const shown=run.events.find(e=>e.type==='offer_shown'&&e.eid===101)
+  shown.advice={BARRICADE:{score:.99,base:.5,reasons:[]},HAND_DRILL:{score:.1,base:.5,reasons:[]}}
+  const known=collectOffers(run).find(o=>o.eid===101)
+  eq('normal deadline inference retains its existing review',buildOfferFindings([known],analyzeCardUse(run),new Map(),6).length,1)
+  eq('known inference remains visible in journal',offerOutcomeText(deriveRoute(run).rooms.find(room=>room.offer?.eid===101).offer),'nothing bought')
 })
 
 // ── 2. the whole pipeline, online ────────────────────────────────────────────
@@ -518,7 +555,7 @@ await section('a closed run is reviewed end to end', async () => {
   eq('the card that was taken, graded', first.taken, { id: 'TWIN_STRIKE', score: 12, tier: 'D' })
   eq('outcome', first.outcome, 'taken')
   eq('the synergy evidence is carried through', first.evidence[0], { label: 'Bloodletting', value: '68%' })
-  ok('and the verdict names what the run proved', /never being played across 11 draws/.test(first.verdict))
+  ok('and the verdict names the actual observed non-use', /never played across 11 draws/.test(first.verdict))
   ok('the provenance line says where the advice came from', /advice replayed post-run/.test(first.mono))
 
   const shop = a.findings.find((f) => f.outcome === 'left-in-stock')

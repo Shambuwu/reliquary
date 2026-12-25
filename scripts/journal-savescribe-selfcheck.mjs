@@ -107,7 +107,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts') },
+  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts'), '@shared/cardBadgeBounds': join(repo, 'src/shared/cardBadgeBounds.ts') },
   external: ['electron'],
   logLevel: 'warning'
 })
@@ -501,6 +501,94 @@ await section('parsing a multiplayer file', async () => {
     localPlayerOf(anon.save.players, 'ironclad')?.character,
     'IRONCLAD'
   )
+})
+
+
+await section('exact UInt64 roster identity and custom run provenance', async () => {
+  // Adjacent real UInt64 decimal strings collapse to the SAME JS number.
+  // Never write them as numeric JS literals or JSON.stringify masks the bug.
+  const localId = '76561199096588786'
+  const teammateId = '76561199096588787'
+  ok('fixture IDs really collide under an ordinary number parse', Number(localId) === Number(teammateId))
+  const roster = [
+    {id:teammateId,character:'CHARACTER.NECROBINDER',deck:[{id:'CARD.BODYGUARD'}]},
+    {id:localId,character:'CHARACTER.IRONCLAD',deck:[{id:'CARD.BASH'}]}
+  ]
+  const quoted = 'literal "id":76561199096588786 and \\ and "player_id":76561199096588787'
+  const row = {
+    ...saveJson({schemaVersion:11,buildId:'v0.113.1',players:roster,mapPointHistory:[[
+      point('boss',{model_id:'ENCOUNTER.QUEEN_BOSS',room_type:'boss'},[
+        stats(1,{player_id:teammateId,current_hp:11}),
+        stats(1,{player_id:localId,current_hp:33,event_choices:[{
+          title:{key:'EVENT.TEST'},variables:{Message:quoted}
+        }]})
+      ])
+    ]]}),
+    is_custom_game:true
+  }
+  const exactText=JSON.stringify(row).replace(/"(id|player_id)":"(7656119909658878[67])"/g,'"$1":$2')
+  const directory='C:\\x\\SlayTheSpire2\\steam\\'+localId+'\\profile1\\saves\\history\\1786603375.run'
+  const parsed=parseSaveRun(exactText,directory)
+  ok('raw unsigned integer history parses',parsed.ok)
+  eq('adjacent UInt64s remain distinct in roster',parsed.save.players.map(p=>p.playerKey),[teammateId,localId])
+  eq('actual directory selects the local second player',parsed.save.players.map(p=>p.isLocal),[false,true])
+  eq('same exact IDs survive in floor rows',parsed.save.floors[0].players.map(p=>p.playerKey),[teammateId,localId])
+  eq('local floor HP comes from the correct ID',parsed.save.floors[0].players.find(f=>f.playerKey===localId)?.currentHp,33)
+  eq('quoted text resembling fields is untouched',parsed.save.floors[0].players[1].eventChoices[0].variables.Message,quoted)
+  eq('legacy mode string is not rewritten',parsed.save.gameMode,'standard')
+  eq('schema 11 separate custom flag is retained',parsed.save.isCustomGame,true)
+  const data=toSaveData(parsed.save,{path:directory,mtimeMs:5000,bytes:exactText.length},'run-key',6000)
+  eq('merged metadata carries the custom flag',data.isCustomGame,true)
+  const store=await newStore('exact-identity-persistence')
+  const persisted=await seedRun(store)
+  mergeSaveIntoRun(persisted,data,6000)
+  store.save(persisted,{immediate:true});await store.flush()
+  const restored=await store.getRun(persisted.id)
+  eq('new custom provenance round-trips through actual store',restored.saveData.isCustomGame,true)
+  eq('the exact UInt64 string round-trips through actual store',restored.saveData.players[1].playerKey,localId)
+  eq('correct character selects correct local deck',localPlayerOf(parsed.save.players,'IRONCLAD')?.finalDeck[0].id,'CARD.BASH')
+  eq('known local identity cannot select the teammate character',localPlayerOf(parsed.save.players,'NECROBINDER'),null)
+  const candidate={id:'match',character:'NECROBINDER',runStartTime:row.start_time,state:'closed',unreadable:false,ambiguity:null}
+  eq('exact run key + teammate-only character is a conflict',matchByRunKey([candidate],parsed.save).kind,'conflict')
+  const wrongDirectory=directory.replace(localId,'76561199096588790')
+  const unknown= parseSaveRun(exactText,wrongDirectory).save
+  eq('known but unmatched directory does not guess by character',localPlayerOf(unknown.players,'IRONCLAD'),null)
+  eq('known unmatched identity is not a run-key match',matchByRunKey([{...candidate,character:'IRONCLAD'}],unknown).kind,'conflict')
+  // Quoted UInt64s are accepted as exact alternate representations. Keeping
+  // both same-character players makes unsafe fallback impossible.
+  const both={...row,players:roster.map(p=>({...p,character:'CHARACTER.IRONCLAD'}))}
+  eq('same-character roster still uses exact directory ID',localPlayerOf(parseSaveRun(JSON.stringify(both),directory).save.players,'IRONCLAD')?.playerKey,localId)
+  eq('same-character roster without path remains ambiguous',localPlayerOf(parseSaveRun(JSON.stringify(both)).save.players,'IRONCLAD'),null)
+  const escaped=exactText.replace('"id":'+localId,'"\\u0069d":'+localId).replace('"player_id":'+localId,'"player\\u005fid":'+localId)
+  eq('escaped JSON property names still identify exact tokens',parseSaveRun(escaped,directory).save.players[1].playerKey,localId)
+  for(const invalid of ['18446744073709551616','-1','1.5','7.6561199096588786e16','"not-an-id"']){
+    const bad=exactText.replace('"id":'+localId,'"id":'+invalid)
+    eq('rejects invalid UInt64 identity '+invalid,parseSaveRun(bad,directory).reason,'unparseable')
+  }
+  const duplicate={...row,players:[roster[0],{...roster[1],id:teammateId}]}
+  eq('duplicate exact roster identity does not collapse to a solo match',parseSaveRun(JSON.stringify(duplicate),directory).reason,'unparseable')
+  const conflictingKeys = [
+    '{"schema_version":11,"start_time":123,"players":[{"id":42,"id":1}]}',
+    String.raw`{"schema_version":11,"start_time":123,"players":[{"id":42,"\u0069d":1}]}`,
+    '{"schema_version":11,"start_time":123,"players":[{"id":42}],"players":[{"id":1}]}',
+    '{"schema_version":12,"schema_version":11,"start_time":123,"players":[{"id":1}]}',
+    '{"schema_version":11,"start_time":456,"start_time":123,"players":[{"id":1}]}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1,"character":"CHARACTER.DEFECT","character":"CHARACTER.IRONCLAD"}]}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"win":false,"win":true}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"is_custom_game":true,"is_custom_game":false}',
+    '{"schema_version":11,"start_time":123,"players":[{"id":1}],"map_point_history":[[{"player_stats":[{"player_id":42,"player_id":1,"current_hp":17}]}]]}'
+  ]
+  for (const [index, text] of conflictingKeys.entries()) {
+    eq('rejects contradictory JSON identity properties ' + index, parseSaveRun(text).reason, 'unparseable')
+  }
+  const invalidCard={...row,players:[{...roster[1],deck:[{id:12345678901234567}]}]}
+  const malformedCard=parseSaveRun(JSON.stringify(invalidCard),directory).save.players[0].finalDeck
+  eq('numeric model ID is not turned into a card string',malformedCard,[])
+  const flag=(raw)=>parseSaveRun(JSON.stringify(raw)).save.isCustomGame
+  eq('explicit false custom flag stays false',flag({...row,is_custom_game:false}),false)
+  eq('missing schema 11 flag remains unknown',flag({...row,is_custom_game:undefined}),null)
+  eq('legacy explicit custom mode remains custom',flag({...row,schema_version:10,game_mode:'custom',is_custom_game:undefined}),true)
+  eq('legacy unobserved standard/custom flag remains unknown',flag({...row,schema_version:10,is_custom_game:undefined}),null)
 })
 
 await section('refusing what it cannot read', async () => {

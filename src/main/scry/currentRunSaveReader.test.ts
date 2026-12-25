@@ -1,3 +1,8 @@
+import { prepareMultiplayerHostCheckpoint } from '../headless/MultiplayerHostCheckpoint'
+import { snapshot } from '../headless/__tests__/LiveCombatState.test'
+import type { RawCombatReplayTap } from './provider'
+import { twoSeatCheckpoint } from '../headless/twoSeatCheckpoint'
+import type { RawCombatReplay } from './readers'
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,16 +18,94 @@ function saveJson(startTime: number, actIndex: number, players: number, preFinis
   });
 }
 
-async function makeProfile(root: string, account: string, profile: string, contents: string): Promise<string> {
-  const path = join(root, 'SlayTheSpire2', 'steam', account, profile, 'saves', 'current_run.save');
+async function makeProfile(root: string, account: string, profile: string, contents: string, fileName = 'current_run.save'): Promise<string> {
+  const path = join(root, 'SlayTheSpire2', 'steam', account, profile, 'saves', fileName);
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, contents, 'utf8');
   return path;
 }
 
 export async function runCurrentRunSaveReaderTests(): Promise<void> {
+  // A two-seat candidate must not pass through JSON.stringify after parsing.
+  const ids = ['18446744073709551614','18446744073709551615']
+  const streams = '{"stream":{"counter":4,"s0":18446744073709551615,"s1":0,"s2":2,"s3":3}}'
+  const players = ids.map(id => '{"net_id":'+id+',"rng":{"seed":5,"rngs":'+streams+'}}')
+  const json = '{"start_time":77,"current_act_index":1,"rng":{"seed":"TEST","rngs":'+streams+'},"players":['+players.join(',')+']}'
+  const replay = {status:'recording',headerComplete:true,checkpointPresent:true,
+    version:'v0.115.0',gitCommit:'5b7e59a8',modelIdHash:42,runStartTime:77,checkpointStartTime:77,
+    checkpointActIndex:1,checkpointPlayerCount:2,checkpointHasPreFinishedRoom:false,
+    choiceIds:[0],rewardIds:[3,4],nextHookId:0,nextActionId:7,nextChecksumId:8} as RawCombatReplay
+  const prepare = (data=json, delta:Partial<RawCombatReplay>={}, local=ids[1]) =>
+    twoSeatCheckpoint(data,{...replay,...delta},ids,local,42)
+  const plan = prepare()
+  assert.equal(plan.json,json)
+  assert.equal(plan.localSeat,1)
+  assert.deepEqual(plan.header.choiceIds,[0])
+  assert.deepEqual(plan.header.rewardIds,[3,4])
+  assert.equal(prepare(json,{},ids[0]).localSeat,0)
+  assert.throws(()=>prepare(json,{},'3'))
+  for(const bad of [json.replace(ids[0],ids[1]),json.replace(players.join(','),players.slice().reverse().join(',')),
+    json.replace('"s2":2','"s2":-1'),json.replace('"counter":4','"counter":null'),
+    json.replace('"s0":18446744073709551615','"s0":18446744073709551616'),json.replace('77','78')])
+    assert.throws(()=>prepare(bad))
+  for(const delta of [{choiceIds:null},{choiceIds:[0,0,0]},{nextChecksumId:-1},{nextActionId:2**32},
+    {rewardIds:[0,2**31]},{gitCommit:'unknown'},{checkpointActIndex:0},{modelIdHash:43},
+    {checkpointPlayerCount:1},{checkpointHasPreFinishedRoom:true}]) assert.throws(()=>prepare(json,delta))
+
   const root = await mkdtemp(join(tmpdir(), 'reliquary-current-run-selfcheck-'));
   try {
+    const mpReader = new CurrentRunSaveReader(root);
+    const mpJson = json.replace('"start_time":77','"start_time":77,"pre_finished_room":null');
+    const mpPath = await makeProfile(root,'76561198000001001','profile1',mpJson,'current_run_mp.save');
+    // A solo path with the same timestamp must not be used by multiplayer.
+    await makeProfile(root,'76561198000001001','profile1',saveJson(77,1,1));
+    const hostSave = await mpReader.readMultiplayer(77,ids);
+    assert.equal(hostSave.status,'matched');
+    assert.equal(hostSave.saveJson,mpJson);
+    assert.equal(hostSave.hasPreFinishedRoom,false);
+    const raw = snapshot();
+    raw.nGame!.playerCount = 2;
+    raw.combatReplay = {...replay,replayToken:'host-proof',eventCount:0,deltaComplete:true,checksumCount:0};
+    const p = raw.enemies!.player!;
+    const ctx: RawCombatReplayTap = {
+      replay: {...replay,replayToken:'host-proof',eventCount:0,events:[],eventsComplete:true,complete:true,checksumCount:0},
+      save:hostSave,
+      multiplayerContext:{localId:ids[1],saveOwner:'host',savedRoster:ids,localSeat:1,
+        liveOrder:[0,1],replayToken:'host-proof',eventCount:0,checksums:[],
+        metrics:[{seat:0,currentHp:12,maxHp:40,block:0,energy:3,maxEnergy:3,stars:0},
+          {seat:1,currentHp:p.currentHp!,maxHp:p.maxHp!,block:p.block!,energy:p.energy!,maxEnergy:p.maxEnergy!,stars:p.stars!}]}
+    }
+    const admitted = prepareMultiplayerHostCheckpoint(raw,ctx,42);
+    assert.ok(admitted);
+    assert.equal(admitted.plan.localSeat,1);
+    assert.equal(admitted.expectedLiveState.seat_metrics[0]?.current_hp,12);
+    const guest = structuredClone(ctx); guest.multiplayerContext!.saveOwner='guest';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,guest,42),null);
+    guest.save!.origin='native-checkpoint';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,guest,42)?.plan.localSeat,1);
+    const mislabeled=structuredClone(ctx);mislabeled.save!.origin='native-checkpoint';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,mislabeled,42),null);
+    const snapshotGuest=structuredClone(guest);snapshotGuest.save!.origin='snapshot-checkpoint';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotGuest,42),null,'typed snapshot must have explicit private provenance');
+    snapshotGuest.multiplayerContext!.source='snapshot';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotGuest,42)?.plan.localSeat,1);
+    const snapshotHost=structuredClone(snapshotGuest);snapshotHost.multiplayerContext!.saveOwner='host';
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,snapshotHost,42)?.plan.localSeat,1);
+    const stale = structuredClone(ctx); stale.multiplayerContext!.metrics[1].energy++;
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,stale,42),null);
+    const mismatch = structuredClone(raw); mismatch.combatReplay!.eventCount=1;
+    assert.equal(prepareMultiplayerHostCheckpoint(mismatch,ctx,42),null);
+    assert.equal(prepareMultiplayerHostCheckpoint(raw,ctx,43),null);
+    assert.equal((await mpReader.read(77)).playerCount,1);
+    assert.equal((await mpReader.readMultiplayer(77,ids.slice().reverse())).status,'not-found');
+    assert.equal((await mpReader.readMultiplayer(77,[ids[0],ids[0]])).status,'mismatch');
+    const wrongRoster = mpJson.replace(ids[0],'18446744073709551613');
+    await makeProfile(root,'76561198000001002','profile2',wrongRoster,'current_run_mp.save');
+    assert.equal((await mpReader.readMultiplayer(77,ids)).saveJson,mpJson);
+    await makeProfile(root,'76561198000001003','profile3',mpJson,'current_run_mp.save');
+    assert.equal((await mpReader.readMultiplayer(77,ids)).status,'ambiguous');
+    assert.equal(await readFile(mpPath,'utf8'),mpJson);
+
     const expected = saveJson(1_766_000_123, 2, 2);
     const savePath = await makeProfile(root, '76561198000000001', 'profile1', expected);
     const before = await stat(savePath);

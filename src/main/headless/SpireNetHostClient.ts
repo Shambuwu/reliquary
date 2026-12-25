@@ -1,5 +1,6 @@
 import { stopProcess } from './stopProcess'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { constants as osConstants, setPriority } from 'node:os'
 import type { SpireAdvisorHistoryFrame } from './SpireAdvisorRuntime'
 
 export interface SpireNetShadowSummary {
@@ -25,11 +26,31 @@ export interface SpireNetShadowSummary {
   hp_after?: number
   max_hp?: number
   potions_after?: number
+  root_signature?: string
+  candidate_fingerprint?: string
+  local_seat?: number
+  round?: number
+  candidates?: Array<{index:number;seat:number;fingerprint:string;card_id:string;card_upgrade:number;
+    card_cost:number;hand_index:number;target_id:number|null;target_name:string|null;target_side:'ally'|'enemy'|null}>
+  checksums_matched?: number
+  enemy_hp_removed?: number
+  enemy_block_removed?: number
+  local_hp_delta?: number
+  local_block_delta?: number
+  local_energy_delta?: number
+  teammate_hp_delta?: number
+  teammate_block_delta?: number
+  rng_unchanged?: boolean
   decision_snapshot?: {
+    // Optional for legacy solo hosts. Multiplayer admission requires all seat fields.
+    seat_count?: number
+    acting_seat?: number
+    seat_mask?: number
     decision_kind: string
     action_count: number
     actions: Array<{
       index: number
+      seat?: number
       fingerprint: string
       verb: string
       decision_kind: string
@@ -47,7 +68,9 @@ export interface SpireNetShadowSummary {
       card_id: string | null
       card_upgrade: number | null
       card_cost: number | null
+      card_resolved_cost?: number | null
       card_costs_x: boolean | null
+      card_modifiers?: unknown
       target_id: number | null
       target_model_id: string | null
       target_hp: number | null
@@ -88,6 +111,17 @@ export interface SpireNetShadowRequest {
   max_steps: number
 }
 
+export interface SpireNetMultiplayerRequest {
+  op:'mp_prefix'
+  plan: unknown
+  replayEvents: unknown[]
+  expectedChecksums: {id:number;checksum:number}[]
+  expectedLiveState: unknown
+  candidate_fingerprint?: string
+  root_signature?: string
+}
+type HostRequest = SpireNetShadowRequest | SpireNetMultiplayerRequest
+
 interface PendingRequest {
   resolve: (value: SpireNetShadowSummary) => void
   reject: (error: Error) => void
@@ -112,14 +146,16 @@ export class SpireNetHostClient {
     private readonly timeoutMs = 45_000,
     private readonly gameDirectory?: string,
     private readonly dotnetRoot?: string,
-    private readonly onStateChange?: () => void
+    private readonly onStateChange?: () => void,
+    private readonly privateOutput = false,
+    private readonly backgroundWork = false
   ) {}
 
   get isRunning(): boolean {
     return this.child !== null && !this.child.killed && !this.closed
   }
 
-  verifyReplay(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+  verifyReplay(request: HostRequest): Promise<SpireNetShadowSummary> {
     if (this.closed) return Promise.reject(new Error('SpireNet host client is closed.'))
     if (this.pending) return Promise.reject(new Error('SpireNet host already has an outstanding request.'))
     const child = this.ensureProcess()
@@ -166,6 +202,7 @@ export class SpireNetHostClient {
     const args = ['--shadow-serve', '--vocab-dir', this.vocabDirectory, '--verbose']
     if (this.gameDirectory) args.push('--game-dir', this.gameDirectory)
     const env = { ...process.env }
+    if(this.backgroundWork) env.DOTNET_PROCESSOR_COUNT='1' // runtime parallelism hint, not an OS CPU cap
     if (this.dotnetRoot) {
       env.DOTNET_ROOT = this.dotnetRoot
       env.DOTNET_ROOT_X64 = this.dotnetRoot
@@ -176,28 +213,34 @@ export class SpireNetHostClient {
       windowsHide: true,
       env
     })
+    // Change only our own spawned co-op host, never the game or user processes.
+    if(this.backgroundWork&&child.pid&&process.platform==='win32'){
+      try{setPriority(child.pid,osConstants.priority.PRIORITY_BELOW_NORMAL)}catch{ /* scheduling hint may be unavailable */ }
+    }
     this.child = child
     this.onStateChange?.()
     this.output = Buffer.alloc(0)
     this.stderrTail = ''
 
     child.stdout.on('data', (chunk: Buffer) => {
+      if(this.child!==child)return // ignore a timed-out/disposed generation
       this.output = this.output.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.output, chunk])
       this.readFrames()
     })
     child.stderr.on('data', (chunk: Buffer) => {
+      if(this.child!==child)return
+      if (this.privateOutput) return // no game-authored state in console/telemetry
       const text = chunk.toString('utf8').trim()
       if (text) {
         this.stderrTail = (this.stderrTail + text + '\n').slice(-6_000)
         console.log('[SpireNet]', text.slice(0, 2000))
       }
     })
-    child.on('error', (error) => this.fail(new Error('Could not start SpireNet host: ' + error.message)))
+    child.on('error', (error) => {if(this.child===child)this.fail(new Error('Could not start SpireNet host: ' + error.message))})
     child.on('close', (code, signal) => {
-      if (this.child === child) {
-        this.child = null
-        this.onStateChange?.()
-      }
+      if(this.child!==child)return // late old close must not reject a newer request
+      this.child = null
+      this.onStateChange?.()
       if (this.pending) {
         const diagnostic = this.stderrTail.trim()
         const suffix = diagnostic ? ': ' + diagnostic.slice(-2_400) : ''
@@ -290,6 +333,8 @@ export class SpireNetHostPool {
       gameDirectory?: string
       dotnetRoot?: string
       onWorkerCount?: (count: number) => void
+      privateOutput?: boolean
+      backgroundWork?: boolean
     } = {}
   ) {
     const count = Math.max(1, Math.min(8, Math.floor(size)))
@@ -303,14 +348,16 @@ export class SpireNetHostPool {
           timeoutMs,
           options.gameDirectory,
           options.dotnetRoot,
-          changed
+          changed,
+          options.privateOutput ?? false,
+          options.backgroundWork ?? false
         )
     )
     this.tails = this.clients.map(() => Promise.resolve())
     options.onWorkerCount?.(0)
   }
 
-  run(request: SpireNetShadowRequest): Promise<SpireNetShadowSummary> {
+  run(request: HostRequest): Promise<SpireNetShadowSummary> {
     const index = this.next++ % this.clients.length
     const result = this.tails[index].then(() => this.clients[index]!.verifyReplay(request))
     this.tails[index] = result.then(() => undefined, () => undefined)

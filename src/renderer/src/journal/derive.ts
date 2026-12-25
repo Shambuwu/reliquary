@@ -1,3 +1,4 @@
+import { journalOfferOutcome } from '@shared/journal'
 import type { GapReason, RunEvent, RunFile } from '@shared/types'
 import { roomKind, type RoomKind } from './format'
 
@@ -167,6 +168,8 @@ export interface RouteOffer {
   picked: string | null
   /** False for an offer whose window never closed (a run cut short mid-screen). */
   resolved: boolean
+  /** Window closed but evidence does not establish a choice. */
+  outcomeUnknown?: boolean
   /** Where the grades came from, or null when the file carries none. */
   advice: 'live' | 'replay' | null
 }
@@ -383,15 +386,14 @@ export function deriveRoute(run: RunFile): DerivedRoute {
         const eid = num(event, 'eid')
         const offer = eid === null ? undefined : offers.get(eid)
         if (!offer) break
-        // `ambiguous:ID` is pick inference admitting it could not choose between
-        // two identical gains; the id after the prefix is still the better guess
-        // than nothing, and the panel marks it the same way.
-        const raw = str(event, 'picked')
-        const picked = raw && raw.startsWith('ambiguous:') ? raw.slice('ambiguous:'.length) : raw
+        const outcome = journalOfferOutcome(event, offer.offered)
+        const picked = outcome.picked
         offer.picked = picked
         offer.payload.picked = picked
         offer.payload.resolved = true
-        for (const option of offer.payload.options) option.taken = option.id === picked
+        offer.payload.outcomeUnknown = !outcome.known
+        for (const option of offer.payload.options) option.taken = outcome.known && option.id === picked
+        if (!outcome.known) break
         if (picked === null) {
           totals.skipped++
           note(offer.room, offer.source === 'merchant' ? { t: 'no-purchase' } : { t: 'skipped' })
@@ -426,7 +428,7 @@ export function deriveRoute(run: RunFile): DerivedRoute {
         for (const option of offer?.payload.options ?? []) {
           if (option.id !== id) continue
           option.upgradeLevel = card.upgradeLevel
-          option.taken = true
+          if (!offer?.payload.outcomeUnknown) option.taken = true
         }
         if (offer?.source === 'merchant') note(row, { t: 'bought', id, cost })
         else if (!offer) note(row, row?.room === 'event' ? { t: 'event-add' } : { t: 'gained' })
@@ -601,6 +603,7 @@ export function offerAdviceText(offer: RouteOffer): string {
 
 /** What became of the offer, for the panel's one-line summary. */
 export function offerOutcomeText(offer: RouteOffer): string {
+  if (offer.outcomeUnknown) return 'choice unknown'
   if (!offer.resolved && offer.picked === null) return 'still open'
   if (offer.picked === null) return offer.shop ? 'nothing bought' : 'skipped'
   return offer.shop ? 'bought' : 'taken'

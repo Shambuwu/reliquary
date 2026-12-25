@@ -322,6 +322,7 @@ export interface SaveRun {
   result: SaveResult | null
   ascension: number | null
   gameMode: string | null
+  isCustomGame: boolean | null
   buildId: string | null
   modifiers: string[]
   acts: string[]
@@ -403,6 +404,105 @@ function isRecord(v: unknown): v is Bag {
 
 function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+/**
+ * System.Text.Json writes RunHistoryPlayer.Id and PlayerMapPointHistoryEntry.PlayerId
+ * as unsigned 64-bit JSON numbers. Ordinary JSON.parse rounds Steam IDs; newer reviver source context
+ * is not needed by this parser across supported Node/Electron versions. Quote only the exact
+ * integer tokens at the two schema-defined player paths in an already validated
+ * JSON document, before parsing the normalised copy. Quoted prose, model IDs,
+ * other numeric fields and object keys are untouched. This does not edit the
+ * source file or require a newer JSON.parse reviver-context implementation.
+ */
+type IdScopeRole = 'root' | 'roster' | 'roster-player' | 'history' | 'act' | 'floor' |
+  'stats' | 'stats-player' | 'other'
+
+interface IdScope {
+  kind: 'object' | 'array'
+  role: IdScopeRole
+  key: string | null
+  expectingKey: boolean
+  identityKeys?: Set<string>
+}
+
+const HISTORY_ROOT_KEYS = new Set([
+  'schema_version', 'start_time', 'players', 'map_point_history',
+  'win', 'was_abandoned', 'killed_by_encounter', 'killed_by_event',
+  'game_mode', 'is_custom_game'
+])
+
+function isHistoryIdentityKey(role: IdScopeRole, key: string): boolean {
+  return (role === 'root' && HISTORY_ROOT_KEYS.has(key)) ||
+    (role === 'floor' && key === 'player_stats') ||
+    (role === 'roster-player' && (key === 'id' || key === 'character')) ||
+    (role === 'stats-player' && key === 'player_id')
+}
+
+function idScopeRole(kind: IdScope['kind'], parent: IdScope | undefined): IdScopeRole {
+  if (!parent) return kind === 'object' ? 'root' : 'other'
+  if (parent.role === 'root' && kind === 'array') {
+    if (parent.key === 'players') return 'roster'
+    if (parent.key === 'map_point_history') return 'history'
+  }
+  if (parent.role === 'roster' && kind === 'object') return 'roster-player'
+  if (parent.role === 'history' && kind === 'array') return 'act'
+  if (parent.role === 'act' && kind === 'object') return 'floor'
+  if (parent.role === 'floor' && parent.key === 'player_stats' && kind === 'array') return 'stats'
+  if (parent.role === 'stats' && kind === 'object') return 'stats-player'
+  return 'other'
+}
+
+function preserveHistoryPlayerTokens(text: string): string {
+  const scopes: IdScope[] = []
+  const parts: string[] = []
+  let last = 0
+  // The caller has validated the entire JSON grammar. This lexer only walks
+  // tokens/containers to distinguish actual property values from string data.
+  const tokens = /"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:]/g
+  for (const match of text.matchAll(tokens)) {
+    const token = match[0]
+    const parent = scopes[scopes.length - 1]
+    if (token === '{' || token === '[') {
+      const kind = token === '{' ? 'object' : 'array'
+      scopes.push({ kind, role: idScopeRole(kind, parent), key: null, expectingKey: kind === 'object' })
+    } else if (token === '}' || token === ']') {
+      scopes.pop()
+    } else if (token === ',') {
+      if (parent?.kind === 'object') {
+        parent.expectingKey = true
+        parent.key = null
+      }
+    } else if (token === ':') {
+      continue
+    } else if (parent?.kind === 'object' && parent.expectingKey) {
+      const key = JSON.parse(token) as string
+      if (isHistoryIdentityKey(parent.role, key)) {
+        const seen = parent.identityKeys ??= new Set<string>()
+        if (seen.has(key)) throw new Error('Duplicate history player identity key')
+        seen.add(key)
+      }
+      parent.key = key
+      parent.expectingKey = false
+    } else if (
+      ((parent?.role === 'roster-player' && parent.key === 'id') ||
+       (parent?.role === 'stats-player' && parent.key === 'player_id')) &&
+      /^\d+$/.test(token)
+    ) {
+      const index = match.index!
+      parts.push(text.slice(last, index), JSON.stringify(token))
+      last = index + token.length
+    }
+  }
+  if (!parts.length) return text
+  parts.push(text.slice(last))
+  return parts.join('')
+}
+
+/** An exact, canonical UInt64 string; bad or rounded identifiers never join. */
+function historyPlayerKey(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 20 || !/^(?:0|[1-9]\d*)$/.test(value)) return null
+  return BigInt(value) <= 18446744073709551615n ? value : null
 }
 
 function str(v: unknown): string | null {
@@ -629,10 +729,8 @@ function eventChoices(v: unknown): SaveEventChoice[] {
 
 function floorStats(v: unknown): SaveFloorPlayerStats | null {
   if (!isRecord(v)) return null
-  const playerId = v['player_id']
-  const playerKey =
-    typeof playerId === 'number' || typeof playerId === 'string' ? String(playerId) : ''
-  if (!playerKey) return null
+  const playerKey = historyPlayerKey(v['player_id'])
+  if (playerKey === null) return null
   return {
     playerKey,
     currentHp: num(v['current_hp']),
@@ -688,11 +786,10 @@ function rooms(v: unknown): SaveRoom[] {
  * multiplayer one. Whichever it is, it is kept only as the opaque string that
  * joins a roster row to its per-floor stats (§3.6).
  */
-function player(v: unknown, localSteamId: string | null): SavePlayer | null {
+function player(v: unknown, localSteamId: string | null, soloRoster: boolean): SavePlayer | null {
   if (!isRecord(v)) return null
-  const id = v['id']
-  const playerKey = typeof id === 'number' || typeof id === 'string' ? String(id) : ''
-  if (!playerKey) return null
+  const playerKey = historyPlayerKey(v['id'])
+  if (playerKey === null) return null
   const character = str(v['character'])
   return {
     playerKey,
@@ -700,7 +797,7 @@ function player(v: unknown, localSteamId: string | null): SavePlayer | null {
     // the only honest attribution is the id that also names the directory the
     // file came from — anything else is `players[0]` with a story attached.
     isLocal:
-      playerKey === '1'
+      soloRoster && playerKey === '1'
         ? true
         : localSteamId === null
           ? null
@@ -754,24 +851,46 @@ export function parseSaveRun(text: string, sourcePath = ''): SaveParseResult {
   const startTime = num(raw['start_time'])
   // Without the join key the file is not a history file we can use for
   // anything — every path downstream is keyed by it.
-  if (startTime === null || startTime <= 0) return { ok: false, reason: 'unparseable' }
+  if (startTime === null || !Number.isSafeInteger(startTime) || startTime <= 0) return { ok: false, reason: 'unparseable' }
   if (!Array.isArray(raw['players'])) return { ok: false, reason: 'unparseable' }
 
+  // The ordinary parse above validates the grammar and rejects unknown
+  // schemas first. At this point recover exact player number tokens only.
+  let exactRaw: unknown
+  try {
+    const exactText = preserveHistoryPlayerTokens(text)
+    exactRaw = exactText === text ? raw : JSON.parse(exactText)
+  } catch {
+    return { ok: false, reason: 'unparseable' }
+  }
+  if (!isRecord(exactRaw)) return { ok: false, reason: 'unparseable' }
+
   const localSteamId = steamIdFromPath(sourcePath)
-  const acts = strings(raw['acts'])
-  const players = list(raw['players'])
-    .map((p) => player(p, localSteamId))
+  const acts = strings(exactRaw['acts'])
+  const roster = list(exactRaw['players'])
+  const players = roster.map(p => player(p, localSteamId, roster.length === 1))
     .filter((p): p is SavePlayer => p !== null)
+  // Dropping a malformed or duplicate roster entry can turn an ambiguous
+  // multiplayer file into a seemingly solo one; don't invent a match.
+  if (players.length !== roster.length ||
+      new Set(players.map(p => p.playerKey)).size !== players.length) {
+    return { ok: false, reason: 'unparseable' }
+  }
 
   const floors: SaveFloorRow[] = []
   let globalFloor = 0
-  const history = list(raw['map_point_history'])
+  const history = list(exactRaw['map_point_history'])
   for (let act = 0; act < history.length; act++) {
     const points = list(history[act])
     for (let floorInAct = 0; floorInAct < points.length; floorInAct++) {
       const point = points[floorInAct]
       if (!isRecord(point)) continue
       globalFloor++
+      const floorPlayers = list(point['player_stats']).map(floorStats)
+        .filter((p): p is SaveFloorPlayerStats => p !== null)
+      if (new Set(floorPlayers.map(p => p.playerKey)).size !== floorPlayers.length) {
+        return { ok: false, reason: 'unparseable' }
+      }
       floors.push({
         act,
         actId: acts[act] ?? null,
@@ -779,9 +898,7 @@ export function parseSaveRun(text: string, sourcePath = ''): SaveParseResult {
         globalFloor,
         mapPointType: str(point['map_point_type']),
         rooms: rooms(point['rooms']),
-        players: list(point['player_stats'])
-          .map(floorStats)
-          .filter((s): s is SaveFloorPlayerStats => s !== null)
+        players: floorPlayers
       })
     }
   }
@@ -805,6 +922,10 @@ export function parseSaveRun(text: string, sourcePath = ''): SaveParseResult {
       result: saveResultOf({ win, wasAbandoned, killedByEncounter, killedByEvent }),
       ascension: num(raw['ascension']),
       gameMode: str(raw['game_mode']),
+      // v11 histories split custom into an explicit flag and a standard mode.
+      // Keep the flag separately; missing evidence is not a standard run.
+      isCustomGame: typeof raw['is_custom_game'] === 'boolean' ? raw['is_custom_game']
+        : raw['game_mode'] === 'custom' ? true : null,
       buildId: str(raw['build_id']),
       modifiers: strings(raw['modifiers']),
       acts,
@@ -837,6 +958,7 @@ export function toSaveData(
     killedByEvent: save.killedByEvent,
     ascension: save.ascension,
     gameMode: save.gameMode,
+    isCustomGame: save.isCustomGame,
     buildId: save.buildId,
     modifiers: save.modifiers,
     acts: save.acts,
@@ -860,16 +982,19 @@ export interface SaveMergeOutcome {
  * Which roster row is us.
  *
  * `isLocal` answers it outright when the file said so (solo, or a multiplayer
- * id matching the save directory). Failing that, a single-player roster is
- * unambiguous, and a character match against the journal's own run is the last
- * honest option. Anything past that is `players[0]` wearing a costume, so the
+ * id matching the save directory). An explicit contradiction is rejected.
+ * Only without directory attribution is a single-player roster or an
+ * unambiguous character match the last honest option. Anything past that is `players[0]` wearing a costume, so the
  * answer is null and the fields that need a local player simply stay unfilled.
  */
 export function localPlayerOf(players: readonly SavePlayer[], character: string): SavePlayer | null {
   const flagged = players.filter((p) => p.isLocal === true)
-  if (flagged.length === 1) return flagged[0]
-  if (players.length === 1) return players[0]
   const want = normalizeRunCharacter(character)
+  if (flagged.length === 1) return flagged[0].character === want ? flagged[0] : null
+  // A known directory that does not match the roster is a contradiction,
+  // not permission to use a teammate with the same character.
+  if (flagged.length > 1 || players.some(p => p.isLocal === false)) return null
+  if (players.length === 1) return players[0].character === want ? players[0] : null
   const byCharacter = players.filter((p) => p.character === want)
   return byCharacter.length === 1 ? byCharacter[0] : null
 }
@@ -1042,9 +1167,12 @@ export type SaveMatch =
   | { kind: 'unmatched'; candidates: number }
   | { kind: 'conflict'; entry: CatalogEntry }
 
-/** True when any roster row is the character this journal run recorded. */
+/** Match the known local player first; only use roster characters when identity is unknown. */
 function rosterHas(save: SaveRun, character: string): boolean {
   const want = normalizeRunCharacter(character)
+  const local = save.players.filter(p => p.isLocal === true)
+  if (local.length > 0) return local.length === 1 && local[0].character === want
+  if (save.players.some(p => p.isLocal === false)) return false
   return save.players.some((p) => p.character === want)
 }
 

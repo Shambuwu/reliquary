@@ -47,8 +47,14 @@ rebuilt from scratch on Electron + React.
 - **Draft advice** — a shared 0–100 heuristic rating for card rewards, choose-a-card,
   shops and the run watchlist, alongside community tier, pick rate, run-win impact and
   the evidence available for your deck. An unavailable observation is not a zero.
-  The Skip panel shows the highest available card rating and historical community skip
-  frequency, not an independently calculated Skip recommendation.
+  The centered Skip panel gives qualitative card-rating guidance only when the
+  current character, owned deck, relic IDs and complete reward are freshly readable
+  and settled. It never presents an independently calculated Skip outcome. During a
+  held or partial read, global ratings remain available but contextual guidance is
+  withheld until the current evidence recovers. Run Intelligence keeps valid
+  community-only or coach-only recommendations visible and labels incomplete
+  network responses while retrying with backoff; an actual empty result is not
+  a network failure.
 - **Attack forecast** — total incoming damage and hit count from enemy intents, in combat.
 - **The Codex** — a full in-app compendium of every card, relic, and potion, powered by
   Spire Codex community data (1M+ runs). Four views per kind — art grid, reading list,
@@ -64,6 +70,14 @@ rebuilt from scratch on Electron + React.
   displays SpireNet policy suggestions and bounded action previews. Each preview identifies
   its stopping reason or hidden steps; planned End Turn does not simulate the enemy phase.
   A rejected or incomplete state deliberately withholds advice rather than guessing.
+  **2–4-player co-op beta (v0.115.0)** uses the game's own MCR replay to
+  reconstruct both players' observed actions and compare original combat checksums.
+  It attempts immediate, settled card-effect comparisons for **your player only**
+  as host or guest. This is not a multiplayer pretrained policy, does not advise
+  teammates, does not simulate their future decisions, and withholds unresolved
+  or random outcomes. Potions and full-turn previews are not supported in this beta.
+  Repair SpireNet after installing this build. Actual game validation is still required.
+  See [multiplayer replay boundaries](docs/multiplayer-replay-boundary.md).
 - **Living Spire home** — the companion window opens on a living title scene: four relic gems
   orbit the spire's crown carrying Game / Overlay / Advisor / Live-data health, and one line
   under the title names what is happening (and what to do next, when something is needed).
@@ -135,9 +149,10 @@ every score shown.
   read on a ~150 ms poll loop and diffed so the UI only updates on real change.
 - **Card metadata** (names, types, costs, art) is fetched from the Untapped CDN.
 - **Advice & stats** come from the Spire Codex API (`/api/cards`,
-  `/api/runs/metrics/cards`, `POST /api/draft-advice`), primed once per data version and cached.
-  The Codex tab reads the same API's full catalogs and per-cohort metrics for cards, relics,
-  and potions, cached on disk and revalidated in the background.
+  `/api/runs/metrics/cards`, `POST /api/draft-advice`). Aggregate data refreshes on bounded
+  status checks and a local age ceiling; replaced data invalidates dependent advice.
+  The Codex tab caches catalogs and per-cohort metrics for cards, relics, and potions on disk
+  and revalidates active views without hidden-view polling. See [freshness details](docs/codex-aggregate-refresh.md).
 - Two windows share one React bundle via hash routing: a transparent, click-through,
   always-on-top **overlay** pinned to the game window, and a normal **dashboard**.
 
@@ -167,10 +182,17 @@ Windows SmartScreen will warn on first run because the installer is unsigned: ch
 Open the **SpireNet** tab and use its setup action for your supported installed game build.
 The dashboard reports the verified profile, host status and replay matching. After updating
 from a build with older host patches to development build 0.10.94 or later, select
-**Repair SpireNet** and let it finish so the locally compiled host uses the updated card-cost
-comparison. An app update alone does not replace an already-installed host. If matching fails,
+**Repair SpireNet** and let it finish so the locally compiled host uses updated
+card-cost and class-specific comparisons. Repair again after any newer host-patch build, including the 0.10.110 Juggling, 0.10.111 Genetic Algorithm, and 0.10.113 distinct-action cost, 0.10.114 distinct card modifier, and 0.10.115 local cost lifetime test candidates. An app update alone does not replace an already-installed host. If matching fails,
 report the exact mismatch and supported game profile; see [combat diagnostics](docs/combat-preview-coverage.md)
 and [local card-cost parity](docs/card-cost-parity.md).
+Class-specific audit coverage and remaining test cases: [Regent](docs/regent-combat-coverage.md),
+[Silent](docs/silent-combat-coverage.md), [Ironclad](docs/ironclad-combat-coverage.md),
+[Necrobinder](docs/necrobinder-combat-coverage.md), [Defect](docs/defect-combat-coverage.md),
+[Fool](docs/fool-combat-coverage.md).
+[All potion coverage](docs/potion-combat-coverage.md) inventories the 67 non-deprecated, non-mock potion models;
+[card replay-count parity](docs/card-replay-count-parity.md) documents independent base and temporary counters.
+[Attack Potion replay coverage](docs/attack-potion-replay.md) documents a targeted choice-event fixture.
 
 ### Build from source (development)
 
@@ -202,14 +224,24 @@ npm run icon
 
 ```bash
 npm run recommendation:selfcheck
+npm run path:selfcheck
+npm run telemetry:selfcheck
 npm run combat:selfcheck
+# Optional synthetic revision-key profile: npm run combat:selfcheck -- --profile-revision
 npm run scry:reader:selfcheck
 npm run spirenet:selfcheck
+npm run journal:selfcheck
+npm run journal:selfcheck:recorder
+npm run journal:selfcheck:analysis
+npm run journal:selfcheck:savescribe
+npm run sts2:inspect:selfcheck
 npm run typecheck
 npm run build
 ```
 
 Windows CI also runs the SpireNet host/patch and installer checks and publishes a CI artifact.
+The local journal distinguishes observed choices from uncertain offer inference; see
+[journal history evidence](docs/journal-history-evidence.md) for the read-only save gate and cohort limitations.
 The full game-backed beta smoke test requires the configured archive secrets; otherwise it is
 explicitly skipped. Automated fixtures are not a live game test. CI artifacts from pull requests
 are test builds, not published releases; the release download above always points to the latest
@@ -222,6 +254,8 @@ remain meaningful. Card badge positioning is based on available game-memory geom
 native transforms, clipping and animation attachment still need live validation. See
 [score evidence](docs/recommendation-evidence.md), [context evidence](docs/context-evidence-coverage.md)
 and [Skip anchoring](docs/skip-context-anchor.md).
+The [current-act route planner](docs/map-route-core.md) is a validated offline foundation; the
+live map overlay, geometry and frontier verification are not implemented yet.
 
 ## The native module
 
@@ -265,25 +299,30 @@ numbers. So the app reports crashes and degraded states (game not found, native 
 Codex rate-limited, a panel that failed to render) to PostHog, with breadcrumbs and recent log
 lines attached so the cause is reconstructable.
 
-**What is sent:** a random install id, app/OS/GPU versions, error messages and stack traces, and
-counters for which subsystems are failing.
+**What diagnostics send:** a random install ID, device/app context, usage events, error messages,
+stack traces, and recent breadcrumbs/log snippets. Logs can include card or encounter IDs.
+Reports are enabled by default, and PostHog receives normal network connection metadata.
+Sensitive named fields and common home-directory paths are scrubbed, but this is not a guarantee
+that arbitrary diagnostic text contains no personal or gameplay details.
 
-**What is never sent:** your name, account, Steam id, file paths (they are scrubbed), or anything
-about the run you are playing — no deck, cards, or game content.
+Turn diagnostic reports off with `SPECTRA_TELEMETRY=0`, or with the **Diagnostic reports**
+switch in Settings. It stops new reports and revokes queued sends; requests already transmitted
+cannot be recalled. **Settings → Technical details** shows reporter status.
 
-Turn it off entirely by setting `SPECTRA_TELEMETRY=0`, or with the **Anonymous crash reports**
-switch in Settings. **Settings → Technical details** shows exactly what the reporter is doing,
-including every issue recorded in the current session.
+Separately, online deck advice sends character, deck, relic and offered-card identifiers to the
+Spire Codex API to calculate recommendations. The diagnostics switch does not disable that service.
+Reliquary also reads local game saves for run history and matching combat checkpoints, without
+writing to the game's saves.
 
 Builds ship with a PostHog *project* key baked in, so reporting works out of the box. That key is
 write-only — it can send events and nothing else, grants no read access, and is extractable from
 any built binary regardless of where it is stored, so there is nothing gained by hiding it.
 
-To point a build at a different project, or to build with reporting compiled out entirely:
+To point a build at a different project, or to omit the baked-in reporting key:
 
 ```bash
 POSTHOG_KEY=phc_yourkey npm run dist   # your own project
-POSTHOG_KEY= npm run dist              # nothing is ever sent
+POSTHOG_DISABLED=1 npm run dist       # no built-in reporting key
 ```
 
 ## Disclaimer
@@ -307,3 +346,45 @@ Reliquary is only possible thanks to the data behind it:
 [MIT](LICENSE) © KZS for this fork's modifications. The upstream copyright notice is retained
 in [LICENSE](LICENSE). The vendored native module and third-party assets or APIs remain the
 property of their respective owners.
+
+### Co-op live-read update (0.10.120)
+
+Local deck identity now uses the game-owned top-bar player reference when exact numeric IDs cannot be read. Exact multiplayer replay proof is still required for Combat Advisor comparisons; unsupported or incomplete states remain paused. No new SpireNet repair is needed if the 0.10.119 host is already repaired.
+
+### Campfire reader stability (0.10.121)
+
+Read the game-created local campfire buttons rather than computed options getters. An unavailable item/offer read no longer triggers a full reader restart. Exact co-op player IDs remain a separate unresolved replay requirement.
+
+### Exact co-op snapshot beta (0.10.126)
+
+The Windows companion can fall back to a read-only, lossless PSS snapshot when the older reader cannot supply exact multiplayer IDs or MCR events. It uses the managed .NET runtime installed by SpireNet; the setup includes the framework-dependent bridge. Only the local player's deterministic, verified immediate card effects are compared. The reader derives Ancient choice history keys from the captured title and stops repeated snapshots on immutable failures, with a global cooldown. Event-history variables follow the pinned game's JSON converter, retaining supported exact values and omitting only demonstrated unsupported types. A private immutable snapshot is projected once, and transient failures can recover on a newer stable observation after cooldown. Co-op uses a single lower-priority replay worker and at most two sequential local card comparisons; the illustrated options are not a full-turn sequence. CA off stops the calculation workers. If co-op disconnects or freezes occur, disable Combat Advisor and close Reliquary to isolate the issue. Actual co-op gameplay and performance are still beta; see [lossless snapshot boundary](docs/multiplayer-lossless-snapshot.md).
+
+### 0.10.127 — private co-op freeze test
+
+This build adds an optional local test. It does not claim to fix game freezes.
+
+1. Start Reliquary and join co-op combat. Press **Ctrl+Shift+F9**.
+2. Choose **Baseline**, then **Capture only**, then **One root replay**, one at a time.
+   Each test stops after 20 seconds. Remain at the same settled combat decision
+   where practical. Do not continue to another test after a freeze.
+3. At the first freeze, press **Ctrl+Shift+F10**. F9 also stops a running test.
+4. F9 → **Open local report** opens the location of `coop-trial.json`.
+   Copy this short file manually if you choose to share it. Each test replaces
+   the previous report, so copy it before starting another test.
+5. Restart Reliquary after testing to resume your unchanged settings.
+
+Tests suppress advice, and stop Reliquary's reader and simulator at completion.
+A root test runs at most one replay and no candidate branches. Capture-only
+starts no simulator. The report contains relative timing samples and a mode
+label. CPU and RSS describe Electron's main process only. Snapshot phase
+durations are cumulative within the sidecar, and reach the report on a later
+reader poll. Missing phases mean that stage was not observed, not zero cost.
+Game FPS, hard faults and game-process CPU are not measured. For optional
+visual corroboration, enable Windows Game Bar's FPS widget before the test and
+note the approximate time of a visible freeze. There is no automatic frame
+correlation, upload or telemetry for this report. If Reliquary itself becomes
+unresponsive, close it through Windows Task Manager.
+
+### 0.10.128 co-op acquisition isolation
+
+Native game polling and process detection pause while the PSS helper is alive, including teardown. They resume after close. Fresh live-state matching remains required. Fixed numeric phase markers now reach the local trial report immediately. This corrects overlapping acquisition; actual game freeze resolution is unverified. Existing F9/F10 controls remain. Poll silence during capture is intentional.

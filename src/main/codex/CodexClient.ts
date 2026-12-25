@@ -2,6 +2,7 @@
 
 import { recommendationScore, scoreCoverage, type RecommendationEvidence } from '@shared/recommendationScore'
 import { codexHttp } from './http'
+import { snapshotSignal } from './snapshotSignal'
 import { telemetry } from '../telemetry/Telemetry'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -37,15 +38,15 @@ import type { RawItem } from '../scry/readers'
  * relic/potion tables would never be fetched. Bump this whenever `Snapshot`
  * changes so old caches are discarded rather than trusted.
  */
-const SNAPSHOT_SCHEMA = 4
+const SNAPSHOT_SCHEMA = 5
 
 /**
- * How long an unversioned snapshot stands before the next prime re-fetches it.
- * Prime runs at launch and on each game connect. The expanded card, shop,
- * event, campfire, upgrade and Skip tables are refreshed at most twice a day
- * when the API does not publish a version.
+ * Maximum age of an unversioned snapshot when its observable signal is
+ * unchanged. A changed cursor/count can trigger an earlier bounded refresh.
  */
 const UNVERSIONED_MAX_AGE_MS = 12 * 60 * 60 * 1000
+/** An inexpensive status check while ready, rather than a full table download. */
+const READY_STATUS_INTERVAL_MS = 30 * 60 * 1000
 
 /** The three entity families the runs API scores. Also the URL segment. */
 type MetricKind = 'cards' | 'relics' | 'potions'
@@ -111,7 +112,8 @@ interface SectionMetrics {
 
 interface Snapshot {
   schema: number
-  apiVersion: number
+  apiVersion: number | null
+  sourceSignal?: string | null
   builtAt: number
   /** Local epoch ms this snapshot was primed. The freshness clock when the API is unversioned. */
   primedAt?: number
@@ -189,6 +191,17 @@ type WatchlistRecommendation = {
   reason: string
 }
 
+export type WatchlistResult = {
+  items: WatchlistRecommendation[]
+  /** Transport/malformed-response failure, not a genuine lack of evidence. */
+  retryable: boolean
+}
+
+type PickCoachOutcome = {
+  result: PickCoachResult | null
+  retryable: boolean
+}
+
 type WatchlistCandidate = {
   id: string
   name: string
@@ -200,6 +213,8 @@ export class CodexClient {
   private state: CodexStatus['state'] = 'idle'
   private error: string | null = null
   private priming = false
+  private lastStatusCheck: number | null = null
+  private snapshotGeneration = 0
   private idsSeen = new Set<string>()
   private idsResolved = new Set<string>()
   /** Character-specific Smith Elo tables, fetched only when a Smith screen is opened. */
@@ -226,25 +241,28 @@ export class CodexClient {
     }
   }
 
-  /** Prime the snapshot, gated on the API's aggregate version. Idempotent. */
+  /** Local generation, not a fictional upstream version, for run-scoped evidence. */
+  cacheIdentity(): string {
+    return `${this.snapshotGeneration}:${this.snap?.apiVersion ?? 'unversioned'}`
+  }
+
+  /** Prime or refresh; a ready reader checks status at most twice an hour. */
   async prime(): Promise<void> {
     if (this.priming) return
+    const elapsed = this.lastStatusCheck === null ? Infinity : Date.now() - this.lastStatusCheck
+    if (this.state === 'ready' && elapsed >= 0 && elapsed < READY_STATUS_INTERVAL_MS) return
     this.priming = true
     try {
-      const ss = await this.get('/api/runs/snapshot-status')
-      // The API stopped publishing `version` (Nov 2026; the status now carries
-      // only building/built_at/data_through/total_runs). Defaulting it to 0
-      // made the first v0 prime match forever, so the advisor would never pick
-      // up another card. Unversioned caches are judged by age instead.
-      const versioned = typeof ss?.version === 'number'
-      const wantVersion: number = versioned ? ss.version : 0
-      const building: boolean = !!ss?.building
-
       if (!this.snap) this.snap = this.loadCache()
-      const fresh =
-        !!this.snap &&
-        this.snap.apiVersion === wantVersion &&
-        (versioned || Date.now() - (this.snap.primedAt ?? 0) < UNVERSIONED_MAX_AGE_MS)
+      const ss = await this.get('/api/runs/snapshot-status')
+      const status = snapshotSignal(ss)
+      this.lastStatusCheck = Date.now()
+      const { version: wantVersion, building, signal } = status
+
+      const age = Date.now() - (this.snap?.primedAt ?? 0)
+      const fresh = !!this.snap && this.snap.apiVersion === wantVersion &&
+        this.snap.sourceSignal === signal && age >= 0 &&
+        (wantVersion !== null || age < UNVERSIONED_MAX_AGE_MS)
       if (this.snap && fresh) {
         this.state = building ? 'stale' : 'ready'
         this.error = null
@@ -277,6 +295,23 @@ export class CodexClient {
         ]),
         this.get('/api/runs/scores/cards?include_skip=true').catch(() => null)
       ])
+
+      // Never replace a useful cache with the empty shells returned during a
+      // server transition or a partial response. The APIs are not transactional.
+      if (catalogs.some(value => !Array.isArray(asArray(value)) || asArray(value).length === 0) ||
+          tables.some(value => !Array.isArray(value?.rows) || value.rows.length === 0)) {
+        throw new Error('Incomplete Codex aggregate refresh')
+      }
+      const sectionNames = ['shops', 'events', 'campfires', 'upgrades'] as const
+      if (this.snap && (sectionTables.some((value, i) =>
+          Object.keys(this.snap!.sections[sectionNames[i]] ?? {}).length > 0 && !Array.isArray(value?.rows)) ||
+          (this.snap.skip !== null && cardScores === null))) {
+        throw new Error('Partial Codex aggregate refresh')
+      }
+      const after = snapshotSignal(await this.get('/api/runs/snapshot-status'))
+      if (after.building || after.version !== wantVersion || after.signal !== signal) {
+        throw new Error('Codex aggregate changed during refresh')
+      }
 
       const names: Record<string, string> = {}
       const ids = {} as Record<MetricKind, string[]>
@@ -323,6 +358,10 @@ export class CodexClient {
         metrics[kind] = table
       })
 
+      if (METRIC_KINDS.some(kind => ids[kind].length === 0 || Object.keys(metrics[kind]).length === 0)) {
+        throw new Error('Empty parsed Codex aggregate refresh')
+      }
+
       const indexRows = (value: any, keyOf: (row: any) => string): Record<string, ChoiceMetricRow> => {
         const out: Record<string, ChoiceMetricRow> = {}
         for (const row of value?.rows ?? []) {
@@ -343,6 +382,7 @@ export class CodexClient {
       const snap: Snapshot = {
         schema: SNAPSHOT_SCHEMA,
         apiVersion: wantVersion,
+        sourceSignal: signal,
         builtAt: ss?.built_at ?? 0,
         primedAt: Date.now(),
         baselineWinRate: tables[0]?.baseline_win_rate ?? 0,
@@ -357,6 +397,10 @@ export class CodexClient {
         scoreStd: scoreM.std
       }
       this.snap = snap
+      this.snapshotGeneration++
+      this.smithingByCharacter.clear()
+      this.smithingInFlight.clear()
+      this.smithingRetryAt.clear()
       this.saveCache(snap)
       this.state = 'ready'
       this.error = null
@@ -398,10 +442,13 @@ export class CodexClient {
     const retryAt = this.smithingRetryAt.get(key) ?? 0
     if (Date.now() < retryAt) return Promise.resolve(false)
 
+    const generation = this.snapshotGeneration
     const request = this.get(
       `/api/runs/metrics/upgrades?bracket=all&character=${encodeURIComponent(key)}`
     )
       .then((res) => {
+        if (generation !== this.snapshotGeneration) return false
+        if (!Array.isArray(res?.rows)) throw new Error('Invalid Smith metrics')
         const rows: Record<string, ChoiceMetricRow> = {}
         for (const raw of res?.rows ?? []) {
           if (!raw?.id) continue
@@ -423,13 +470,14 @@ export class CodexClient {
         return true
       })
       .catch((err) => {
+        if (generation !== this.snapshotGeneration) return false
         this.smithingRetryAt.set(key, Date.now() + 60_000)
         telemetry.issue('codex_smithing_metrics_failed', 'warn', { character: key }, err)
         this.log(`Smith metrics failed for ${key}: ${err instanceof Error ? err.message : String(err)}`)
         return false
       })
       .finally(() => {
-        this.smithingInFlight.delete(key)
+        if (this.smithingInFlight.get(key) === request) this.smithingInFlight.delete(key)
       })
     this.smithingInFlight.set(key, request)
     return request
@@ -824,7 +872,8 @@ export class CodexClient {
 
   /**
    * Cards carried by nearby winning decks that this run does not own yet.
-   * Uses the nightly run-vector index and is called only when the owned deck changes.
+   * Uses the nightly run-vector index. The provider caches settled results by
+   * deck/relic/catalog context and backs off retryable transport failures.
    */
   async watchlist(
     character: string,
@@ -832,8 +881,8 @@ export class CodexClient {
     relics: string[] = [],
     limit = 20,
     candidateIds: string[] = []
-  ): Promise<WatchlistRecommendation[] | null> {
-    if (!character || (!deck.length && !relics.length)) return []
+  ): Promise<WatchlistResult | null> {
+    if (!character || (!deck.length && !relics.length) || !candidateIds.length) return { items: [], retryable: false }
     const params = new URLSearchParams({
       character: character.trim().toUpperCase().replace(/^THE_/, ''),
       limit: String(Math.max(1, Math.min(20, limit)))
@@ -848,14 +897,19 @@ export class CodexClient {
       // particular, colorless cards from nearby winning decks must not leak
       // into either the synergy list or the general card recommendations.
       let nearbyItems: any[] = []
+      let nearbyRetryable = false
       try {
         const res = await this.get(`/api/runs/deck-advisor?${params.toString()}`)
         if (res?.available === true && Array.isArray(res.items)) {
           nearbyItems = res.items
-        } else {
+        } else if (res?.available === false) {
           this.log('deck-advisor unavailable; using Codex card baselines without winner-support context')
+        } else {
+          nearbyRetryable = true
+          this.log('deck-advisor response malformed; retaining available evidence')
         }
       } catch (e: any) {
+        nearbyRetryable = true
         this.log(`deck-advisor FAILED; using Codex card baselines: ${e?.message ?? e}`)
       }
 
@@ -891,7 +945,7 @@ export class CodexClient {
         })
       }
       const candidates = [...pool.values()]
-      if (!candidates.length) return []
+      if (!candidates.length) return { items: [], retryable: nearbyRetryable }
 
       // One draft-advice request scores the whole character card pool. Its
       // score/base ratio is the product of measured pairwise lifts from cards
@@ -900,10 +954,11 @@ export class CodexClient {
         ...deck.map((id) => `cards:${id}`),
         ...relics.map((id) => `relics:${id}`)
       ]
-      const [advice, coach] = await Promise.all([
+      const [advice, coachOutcome] = await Promise.all([
         this.advise(held, candidates.map((item) => item.id)),
-        this.pickCoach(character, deck, relics, candidates.map((item) => item.id))
+        this.fetchPickCoach(character, deck, relics, candidates.map((item) => item.id))
       ])
+      const coach = coachOutcome.result
 
       const recommendations: Array<WatchlistRecommendation | null> = candidates.map((item) => {
         const a = advice?.[item.id]
@@ -950,13 +1005,28 @@ export class CodexClient {
           reason
         }
       })
-      return recommendations
-        .filter((item): item is WatchlistRecommendation => item !== null)
-        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      return {
+        items: recommendations
+          .filter((item): item is WatchlistRecommendation => item !== null)
+          .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)),
+        retryable: nearbyRetryable || advice === null || coachOutcome.retryable
+      }
     } catch (e: any) {
       this.log(`watchlist FAILED: ${e?.message ?? e}`)
       return null
     }
+  }
+
+  /** Honor the shared HTTP budget when retrying an incomplete watchlist. */
+  watchlistCooling(): boolean {
+    return ['/api/runs/deck-advisor', '/api/draft-advice', '/api/runs/pick-coach']
+      .some(path => codexHttp.cooling(path))
+  }
+
+  private async pickCoach(
+    character: string, deck: string[], relics: string[], offered: string[]
+  ): Promise<PickCoachResult | null> {
+    return (await this.fetchPickCoach(character, deck, relics, offered)).result
   }
 
   /**
@@ -964,14 +1034,14 @@ export class CodexClient {
    * /api/runs/pick-coach accepts at most five offered cards per request; process
    * the full character pool in small waves to respect its 120/minute limit.
    */
-  private async pickCoach(
+  private async fetchPickCoach(
     character: string,
     deck: string[],
     relics: string[],
     offered: string[]
-  ): Promise<PickCoachResult | null> {
+  ): Promise<PickCoachOutcome> {
     const char = character.trim().toUpperCase().replace(/^THE_/, '')
-    if (!char || !offered.length || (!deck.length && !relics.length)) return null
+    if (!char || !offered.length || (!deck.length && !relics.length)) return { result: null, retryable: false }
 
     // Preserve repeated cards: duplicate counts change the deck vector and its archetype fit.
     const cards = deck.map((id) => id.toUpperCase())
@@ -982,6 +1052,7 @@ export class CodexClient {
     const result: Record<string, PickCoachSignal> = {}
     let target: PickCoachTarget | null = null
     let successfulBatches = 0
+    let retryable = false
     for (let i = 0; i < chunks.length; i += 4) {
       const wave = chunks.slice(i, i + 4)
       const rows = await Promise.all(wave.map(async (chunk) => {
@@ -993,9 +1064,14 @@ export class CodexClient {
         if (heldRelics.length) params.set('relics', heldRelics.join(','))
         try {
           const response = await this.get(`/api/runs/pick-coach?${params.toString()}`)
-          if (response?.available !== true || !Array.isArray(response.offers)) return null
+          if (response?.available === false) return null
+          if (response?.available !== true || !Array.isArray(response.offers)) {
+            retryable = true
+            return null
+          }
           return { offers: response.offers, target: response.target ?? null }
         } catch (err: any) {
+          retryable = true
           this.log(`pick-coach failed for [${chunk.join(', ')}]: ${err?.message ?? err}`)
           return null
         }
@@ -1029,10 +1105,10 @@ export class CodexClient {
     }
     if (!successfulBatches) {
       this.log(`pick-coach unavailable for ${char}; keeping pairwise-only recommendations`)
-      return null
+      return { result: null, retryable }
     }
     this.log(`pick-coach loaded ${Object.keys(result).length}/${offered.length} ${char} candidates`)
-    return { offers: result, target }
+    return { result: { offers: result, target }, retryable }
   }
 
   /**
@@ -1076,6 +1152,9 @@ export class CodexClient {
       communitySkipOffers: numOrNull(this.snap?.skip?.offered),
       ratedOffers: ranked.length,
       totalOffers: ids.length,
+      guidanceReady: ids.length >= 2 && ranked.length === ids.length &&
+        ranked.every(({ id, evidence }) => this.isKnownCard(id) && evidence.baseline !== null &&
+          (evidence.synergyLift !== null || evidence.coachScore !== null)),
       decision: 'UNAVAILABLE'
     }
   }
@@ -1114,7 +1193,11 @@ export class CodexClient {
     this.log(`advise → deck=${deck.length} offer=[${offer.join(', ')}]`)
     try {
       const res = await this.post('/api/draft-advice', body)
-      const ranked: any[] = Array.isArray(res?.ranked) ? res.ranked : []
+      if (!Array.isArray(res?.ranked)) {
+        this.log('advise FAILED: missing ranked array')
+        return null
+      }
+      const ranked: any[] = res.ranked
       const out: Record<string, DeckAdvice> = {}
       for (const r of ranked) {
         if (typeof r?.id !== 'string' || !Number.isFinite(r.score) || !Number.isFinite(r.base) || r.base <= 0 || r.score < 0) continue
@@ -1213,7 +1296,7 @@ export class CodexClient {
       // apiVersion, which would satisfy the freshness check and pin the app to
       // a shape that no longer has the tables it now reads.
       if (
-        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== SNAPSHOT_SCHEMA) ||
+        (raw?.schema !== 2 && raw?.schema !== 3 && raw?.schema !== 4 && raw?.schema !== SNAPSHOT_SCHEMA) ||
         !Array.isArray(raw.ids?.cards) ||
         !raw.metrics?.cards
       ) {
@@ -1236,7 +1319,11 @@ export class CodexClient {
       }
       raw.sections ??= { shops: {}, events: {}, campfires: {}, upgrades: {} }
       raw.skip ??= null
-      if (migrated) raw.primedAt = 0
+      if (migrated) {
+        raw.primedAt = 0
+        raw.sourceSignal = undefined
+        if (raw.apiVersion === 0) raw.apiVersion = null
+      }
       raw.schema = SNAPSHOT_SCHEMA
       return raw as Snapshot
     } catch {

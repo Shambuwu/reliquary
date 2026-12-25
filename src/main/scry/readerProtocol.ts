@@ -1,4 +1,7 @@
 import type { WindowBounds } from '@shared/types'
+import type { SeatObservation, MultiplayerCheckpointContext, MultiplayerReadStage } from './seatProbe'
+import type { GuestNativeCheckpoint } from './nativeCheckpoint'
+import type { MapProbeResult } from './mapProbe'
 import type {
   RawEnemiesState,
   RawHoverTips,
@@ -18,12 +21,13 @@ import type {
  * disagreeing about shape.
  */
 
-export type HostToReader = { type: 'start' } | { type: 'stop' }
+export type HostToReader = { type: 'start' } | { type: 'stop' } | { type: 'coopSnapshotEnabled'; enabled: boolean } | { type: 'coopComputeBusy'; busy: boolean }
 
 export type RawReadField = 'nGame' | 'pile' | 'enemies' | 'items'
 
 /** The raw reads that make up one poll, as a unit the cache can hold. */
 export interface RawSnapshot {
+  trialTimings?: Record<string,number>
   nGame: RawNGameState | null
   pile: RawPileState | null
   enemies: RawEnemiesState | null
@@ -45,6 +49,7 @@ export interface RawSnapshot {
 }
 
 export type ReaderToHost =
+  | {type:'capturePhase';phase:string;value:number}
   /** Sent immediately on spawn, before any command. */
   | { type: 'spawned'; pid: number; lastPid: number | null }
   | { type: 'ready'; pid: number }
@@ -62,7 +67,7 @@ export type ReaderToHost =
   | { type: 'connect'; ok: boolean; pid: number; error: string | null }
   | { type: 'processGone' }
   | { type: 'gameVersion'; version: string | null }
-  | ({ type: 'snapshot' } & RawSnapshot)
+  | ({ type: 'snapshot'; multiplayerContext?: MultiplayerCheckpointContext | null; guestCheckpoint?: GuestNativeCheckpoint | null; multiplayerReadStage?: MultiplayerReadStage | null; verifiedCoopReplay?: RawCombatReplay | null; multiplayerSnapshotDetail?: string | null } & RawSnapshot)
   | {
       type: 'readFailed'
       message: string
@@ -74,3 +79,6 @@ export type ReaderToHost =
     }
   | { type: 'error'; scope: string; message: string; stack: string | null; transient: boolean }
   | { type: 'log'; level: 'log' | 'warn' | 'error'; text: string }
+  /** Opt-in map diagnostic: never part of a raw recommendation snapshot. */
+  | { type: 'seatProbe'; observation: SeatObservation }
+  | { type: 'mapProbe'; observation: MapProbeResult }

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { app } from 'electron'
 import { codexHttp } from './http'
+import { snapshotSignal, type SnapshotSignal } from './snapshotSignal'
 import { telemetry } from '../telemetry/Telemetry'
 import {
   catalogCacheKey,
@@ -39,9 +40,9 @@ import {
  *
  * Freshness has three layers, each answering a different question:
  *   - **Disk** (`userData/codex/compendium/`) — "is this worth serving at all?"
- *     Catalogs for 7 days *and* only while the API's aggregate snapshot version
- *     is unchanged (card text is versioned data, not merely old data); metrics
- *     for 30 minutes, which is roughly how often the aggregate rebuilds.
+ *     Catalogs for 7 days or a legacy numerical version change; the modern
+ *     lake run cursor is not a game/catalog version. Metrics for 30 minutes
+ *     or a change in the observed aggregate signal.
  *   - **Memory** (300 s) — "may we ask the network again yet?" It throttles
  *     *checks*, not data: without it, every request past the freshness horizon
  *     would re-hit the API while the previous attempt was still failing.
@@ -53,13 +54,13 @@ import {
 
 // ── freshness windows ────────────────────────────────────────────────────────
 
-/** How long a catalog is trusted, absent a snapshot version change. */
+/** How long a catalog is trusted, absent a legacy numerical version change. */
 const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** Metrics move with the aggregate snapshot, which rebuilds a few times a day. */
 const METRICS_TTL_MS = 30 * 60 * 1000
 /** Minimum spacing between network *checks* for one key. */
 const MEMORY_TTL_MS = 300_000
-/** How long the last snapshot-status read stands in for the current version. */
+/** How long a cheap status attempt (including failure) stands for the current signal. */
 const SNAPSHOT_TTL_MS = 300_000
 
 // ── cache entry ──────────────────────────────────────────────────────────────
@@ -70,6 +71,8 @@ interface Entry<T = unknown> {
   fetchedAt: number
   /** Aggregate snapshot version the data was fetched under; null if unknown. */
   apiVersion: number | null
+  /** Observed change signal, never represented as an API version. */
+  sourceSignal: string | null
   /**
    * Epoch ms we last *asked* whether this entry is still current. Memory-only:
    * a check costs nothing to redo after a relaunch, and persisting it would let
@@ -84,6 +87,7 @@ interface DiskEntry {
   data: unknown
   fetchedAt: number
   apiVersion: number | null
+  sourceSignal?: string | null
 }
 
 type PushFn = (message: CodexPushMessage) => void
@@ -99,10 +103,15 @@ export class CompendiumService {
   private diskReads = new Map<string, Promise<Entry | undefined>>()
   /** In-flight fetches, so N concurrent renderers cause one request. */
   private inFlight = new Map<string, Promise<Entry | null>>()
+  /** Most recently started fetch owns publication even after it settles. */
+  private latestFetch = new Map<string, symbol>()
+  /** Serialize writes per key so a slow older write cannot clobber fresh data. */
+  private diskWrites = new Map<string, Promise<void>>()
 
-  private apiVersionValue: number | null = null
-  private apiVersionAt = 0
-  private apiVersionInFlight: Promise<number | null> | null = null
+  private apiStatusValue: SnapshotSignal | null = null
+  private lastKnownStatus: SnapshotSignal | null = null
+  private apiStatusAt: number | null = null
+  private apiStatusInFlight: Promise<SnapshotSignal | null> | null = null
 
   constructor(private readonly push: PushFn) {}
 
@@ -145,7 +154,7 @@ export class CompendiumService {
   async refresh(kind: CodexCatalogKind): Promise<void> {
     if (!isCatalogKind(kind)) return
     const key = catalogCacheKey(kind)
-    this.apiVersionAt = 0 // re-read the version too; that's usually the point
+    this.apiStatusAt = null // re-read the status too; that's usually the point
     await this.fetchAndPush(key, `/api/${kind}`, true, true)
   }
 
@@ -162,7 +171,10 @@ export class CompendiumService {
     versionGated: boolean
   ): Promise<CodexPayload<unknown>> {
     let entry = this.mem.get(key)
-    if (!entry) entry = await this.loadDisk(key)
+    if (!entry) {
+      const disk = await this.loadDisk(key)
+      entry = this.mem.get(key) ?? disk
+    }
 
     if (!entry) {
       // Cold: nothing cached, so there is no "serve stale" to do — wait for it.
@@ -170,11 +182,12 @@ export class CompendiumService {
       if (!fetched) {
         return { error: `could not reach spire-codex.com (${key})` }
       }
-      return payloadOf(fetched, false)
+      return payloadOf(fetched, !this.isFresh(fetched, ttlMs, versionGated))
     }
 
     const stale = !this.isFresh(entry, ttlMs, versionGated)
-    if (Date.now() - entry.checkedAt > MEMORY_TTL_MS) {
+    const sinceCheck = Date.now() - entry.checkedAt
+    if (sinceCheck < 0 || sinceCheck >= MEMORY_TTL_MS) {
       // Fire-and-forget by design: the caller already has data in hand, and the
       // outcome reaches them as a push. Errors are swallowed inside.
       void this.revalidate(key, path, ttlMs, versionGated)
@@ -183,11 +196,17 @@ export class CompendiumService {
   }
 
   private isFresh(entry: Entry, ttlMs: number, versionGated: boolean): boolean {
-    if (Date.now() - entry.fetchedAt > ttlMs) return false
-    // A catalog is only as valid as the snapshot it was built from — the API
-    // can reword a card without the file getting a day older.
-    if (versionGated && this.apiVersionValue != null && entry.apiVersion !== this.apiVersionValue) {
-      return false
+    const age = Date.now() - entry.fetchedAt
+    if (age < 0 || age > ttlMs) return false
+    // A failed status request must not erase a signal already observed.
+    const status = this.lastKnownStatus
+    if (!status) return true // age alone until the first successful status read
+    if (versionGated) {
+      // A run-data cursor does not prove that the card catalog changed.
+      if (status.version !== null && entry.apiVersion !== status.version) return false
+    } else {
+      if (status.building) return false
+      if (status.signal !== null && entry.sourceSignal !== status.signal) return false
     }
     return true
   }
@@ -195,9 +214,9 @@ export class CompendiumService {
   // ── revalidation ──────────────────────────────────────────────────────────
 
   /**
-   * Background check for a key we already have. Reads the current snapshot
-   * version first (cheap, shared, throttled) so a catalog that is merely *old*
-   * but still current costs one small request instead of a full refetch.
+   * Background check for a key we already have. Reads the current status
+   * first (cheap, shared, throttled); unchanged, young data costs one small
+   * request instead of a full refetch.
    */
   private async revalidate(
     key: string,
@@ -211,7 +230,10 @@ export class CompendiumService {
     // both decide the throttle has expired.
     entry.checkedAt = Date.now()
 
-    if (versionGated) await this.apiVersion()
+    await this.apiStatus()
+    // A concurrent forced refresh may have overtaken the old entry while
+    // we waited on the shared status endpoint.
+    if (this.mem.get(key) !== entry) return
     if (this.isFresh(entry, ttlMs, versionGated)) {
       this.log(`revalidate skip: ${key} still current (v${entry.apiVersion ?? '?'})`)
       return
@@ -227,9 +249,12 @@ export class CompendiumService {
   ): Promise<void> {
     // `force` means "do not join whatever is already running" — a Retry that
     // silently awaited the request that just failed would be theatre.
-    if (force) this.inFlight.delete(key)
-    const fetched = await this.fetchEntry(key, path, versionGated)
-    if (fetched) this.push({ key, value: payloadOf(fetched, false) })
+    const flight = this.fetchEntry(key, path, versionGated, force)
+    const owner = this.latestFetch.get(key)
+    const fetched = await flight
+    if (fetched && this.latestFetch.get(key) === owner && this.mem.get(key) === fetched) {
+      this.push({ key, value: payloadOf(fetched, !this.isFresh(fetched, versionGated ? CATALOG_TTL_MS : METRICS_TTL_MS, versionGated)) })
+    }
   }
 
   // ── fetching ──────────────────────────────────────────────────────────────
@@ -239,77 +264,101 @@ export class CompendiumService {
    * that means an error payload (cold) or silence (background revalidation of
    * data the user is already looking at).
    */
-  private fetchEntry(key: string, path: string, versionGated: boolean): Promise<Entry | null> {
+  private fetchEntry(key: string, path: string, versionGated: boolean, force = false): Promise<Entry | null> {
     const existing = this.inFlight.get(key)
-    if (existing) return existing
+    if (existing && !force) return existing
 
-    const run = (async (): Promise<Entry | null> => {
+    const owner = Symbol(key)
+    this.latestFetch.set(key, owner)
+    const superseded = (): boolean => this.latestFetch.get(key) !== owner
+    // A cold caller awaiting a superseded request should get the current
+    // request's answer, not the stale payload that happened to arrive last.
+    const latestEntry = (): Promise<Entry | null> | Entry | null =>
+      this.inFlight.get(key) ?? this.mem.get(key) ?? null
+    const operation = (async (): Promise<Entry | null> => {
       const t0 = Date.now()
       try {
-        // Version-gated data is stamped with the version it was actually built
-        // under, resolved in parallel (different endpoint, so no shared budget
-        // and no added latency). Skipping it would leave a cold catalog stamped
-        // `null` and therefore due for an immediate second fetch.
-        const [data, apiVersion] = await Promise.all([
-          codexHttp.get(path),
-          versionGated ? this.apiVersion() : Promise.resolve(this.apiVersionValue)
-        ])
+        // Catalogs remain available during aggregate rebuilds and retain
+        // their existing parallel version-check contract. Metrics use a
+        // pre-read to avoid caching empty warming shells.
+        let data: any
+        let status: SnapshotSignal | null
+        if (versionGated) {
+          const result = await Promise.all([codexHttp.get(path), this.apiStatus()])
+          data = result[0]
+          status = result[1]
+        } else {
+          status = await this.apiStatus()
+          if (superseded()) return latestEntry()
+          if (status?.building) {
+            this.log(`fetch deferred ${key}: Codex metrics rebuilding`)
+            return null
+          }
+          data = await codexHttp.get(path)
+          // If any other request observed a different revision or rebuilding
+          // while this request was running, don't publish it under that signal.
+          const observed = this.apiStatusValue
+          if (observed?.building || (observed?.signal ?? null) !== (status?.signal ?? null)) {
+            throw new Error('Codex metrics changed during fetch')
+          }
+          if (!Array.isArray(data?.rows) ||
+              data.rows.some((row: any) => typeof row?.id !== 'string' || row.id.length === 0) ||
+              (!status && data.rows.length === 0)) throw new Error('Invalid Codex metrics response')
+        }
+        if (superseded()) return latestEntry()
         if (data == null) throw new Error('empty response')
         const entry: Entry = {
           data,
           fetchedAt: Date.now(),
-          apiVersion,
+          apiVersion: status?.version ?? null,
+          sourceSignal: versionGated ? null : status?.signal ?? null,
           checkedAt: Date.now()
         }
         this.mem.set(key, entry)
-        void this.saveDisk(key, entry)
+        this.queueDiskSave(key, entry)
         this.log(`fetch OK ${key} (${describe(data)}) in ${Date.now() - t0}ms`)
         return entry
       } catch (err) {
+        if (superseded()) return latestEntry()
         // The HTTP layer already filed the transport-level issue with its
         // status and cooldown; this one says which cached thing went without.
         telemetry.issue('codex_compendium_fetch_failed', 'warn', { key, path }, err)
         this.log(`fetch FAILED ${key}: ${(err as any)?.message ?? err}`)
         return null
-      } finally {
-        this.inFlight.delete(key)
       }
     })()
-
+    const run = operation.finally(() => {
+      // A superseded flight has no right to clear the newer request's slot.
+      if (!superseded()) this.inFlight.delete(key)
+    })
     this.inFlight.set(key, run)
     return run
   }
 
   /**
-   * The API's aggregate snapshot version, cached for 5 minutes and deduped
-   * across every key that wants it. Resolves to the last known value (or null)
-   * rather than throwing: a version we can't read must not turn into a catalog
-   * we refuse to serve.
+   * Shared, bounded snapshot-status check. Unknown is not a fabricated
+   * version, and failed/modern-unversioned responses are throttled as well.
    */
-  private async apiVersion(): Promise<number | null> {
-    if (this.apiVersionValue != null && Date.now() - this.apiVersionAt < SNAPSHOT_TTL_MS) {
-      return this.apiVersionValue
-    }
-    if (this.apiVersionInFlight) return this.apiVersionInFlight
+  private async apiStatus(): Promise<SnapshotSignal | null> {
+    const elapsed = this.apiStatusAt === null ? Infinity : Date.now() - this.apiStatusAt
+    if (elapsed >= 0 && elapsed < SNAPSHOT_TTL_MS) return this.apiStatusValue
+    if (this.apiStatusInFlight) return this.apiStatusInFlight
 
-    this.apiVersionInFlight = (async (): Promise<number | null> => {
+    this.apiStatusInFlight = (async (): Promise<SnapshotSignal | null> => {
       try {
-        const ss = await codexHttp.get('/api/runs/snapshot-status')
-        const version = typeof ss?.version === 'number' ? ss.version : null
-        if (version != null) {
-          if (version !== this.apiVersionValue) this.log(`snapshot version → v${version}`)
-          this.apiVersionValue = version
-          this.apiVersionAt = Date.now()
-        }
-        return this.apiVersionValue
+        this.apiStatusValue = snapshotSignal(await codexHttp.get('/api/runs/snapshot-status'))
+        this.lastKnownStatus = this.apiStatusValue
+        return this.apiStatusValue
       } catch (err) {
         telemetry.issue('codex_snapshot_status_failed', 'warn', {}, err)
-        return this.apiVersionValue
+        this.apiStatusValue = null
+        return null
       } finally {
-        this.apiVersionInFlight = null
+        this.apiStatusAt = Date.now()
+        this.apiStatusInFlight = null
       }
     })()
-    return this.apiVersionInFlight
+    return this.apiStatusInFlight
   }
 
   // ── disk ──────────────────────────────────────────────────────────────────
@@ -339,6 +388,7 @@ export class CompendiumService {
           data: raw.data,
           fetchedAt: raw.fetchedAt,
           apiVersion: typeof raw.apiVersion === 'number' ? raw.apiVersion : null,
+          sourceSignal: typeof raw.sourceSignal === 'string' ? raw.sourceSignal : null,
           // Zero, not now: a relaunch is exactly when a check is most warranted.
           checkedAt: 0
         }
@@ -355,6 +405,20 @@ export class CompendiumService {
     return run
   }
 
+  private queueDiskSave(key: string, entry: Entry): void {
+    const previous = this.diskWrites.get(key) ?? Promise.resolve()
+    const write = previous.then(async () => {
+      // If another entry has already won, there is no need to write this one.
+      if (this.mem.get(key) === entry) await this.saveDisk(key, entry)
+    })
+    this.diskWrites.set(key, write)
+    const release = (): void => {
+      if (this.diskWrites.get(key) === write) this.diskWrites.delete(key)
+    }
+    // saveDisk catches its own errors; still contain an unexpected rejection.
+    void write.then(release, release)
+  }
+
   private async saveDisk(key: string, entry: Entry): Promise<void> {
     try {
       await mkdir(this.dir, { recursive: true })
@@ -362,7 +426,8 @@ export class CompendiumService {
         key,
         data: entry.data,
         fetchedAt: entry.fetchedAt,
-        apiVersion: entry.apiVersion
+        apiVersion: entry.apiVersion,
+        sourceSignal: entry.sourceSignal
       }
       await writeFile(this.fileFor(key), JSON.stringify(payload), 'utf8')
     } catch (err) {

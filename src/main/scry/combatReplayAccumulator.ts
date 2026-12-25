@@ -3,10 +3,47 @@ import type { RawCombatReplay } from './readers';
 
 const MAX_STORED_REPLAY_EVENTS = 20_000;
 
+/** Weak ownership proof and append provenance, without retaining a chain
+ * of old replay arrays (which would grow quadratically across a long fight). */
+export interface ImmutableReplayPrefix {
+  readonly previous: WeakRef<Sts2CombatReplayState['events']> | null;
+  readonly previousLength: number;
+}
+const immutablePrefixes = new WeakMap<Sts2CombatReplayState['events'], ImmutableReplayPrefix>();
+
+export function immutableReplayPrefix(events: Sts2CombatReplayState['events']): ImmutableReplayPrefix | undefined {
+  return immutablePrefixes.get(events);
+}
+
+export function isImmutableReplayPrefix(events: Sts2CombatReplayState['events']): boolean {
+  return immutablePrefixes.has(events);
+}
+
+/** Walk only newly accepted events, including children of shallow-frozen
+ * inputs. Existing prefixes were already frozen and are never edited. */
+function freezeEvent(value: unknown, seen = new WeakSet<object>()): void {
+  if (typeof value !== 'object' || value === null || seen.has(value)) return;
+  seen.add(value);
+  if (!Object.isFrozen(value)) Object.freeze(value);
+  for (const child of Object.values(value)) freezeEvent(child, seen);
+}
+
+function markPrefix(events: Sts2CombatReplayState['events'], previous?: Sts2CombatReplayState['events']): void {
+  if (immutablePrefixes.has(events)) return;
+  Object.freeze(events);
+  const knownParent = previous && immutablePrefixes.has(previous) && previous.length < events.length ? previous : null;
+  immutablePrefixes.set(events, Object.freeze({
+    previous: knownParent ? new WeakRef(knownParent) : null,
+    previousLength: knownParent?.length ?? 0
+  }));
+}
+
 function emptyState(
   status: Sts2CombatReplayState['status'] = 'inactive',
   diag: string | null = null
 ): Sts2CombatReplayState {
+  const events: Sts2CombatReplayState['events'] = [];
+  markPrefix(events);
   return {
     status,
     replayToken: null,
@@ -26,7 +63,7 @@ function emptyState(
     nextHookId: null,
     rewardIds: null,
     eventCount: 0,
-    events: [],
+    events,
     eventsComplete: false,
     complete: false,
     checksumCount: 0,
@@ -206,7 +243,15 @@ export class CombatReplayAccumulator {
       });
     }
 
-    if (delta.events.length) events = [...events, ...delta.events];
+    if (delta.events.length) {
+      // The raw reader supplies new event objects and their nested choice
+      // lists. No consumer may edit an already-verified prefix in place.
+      for (const event of delta.events) freezeEvent(event);
+      const previous = events;
+      events = [...previous, ...delta.events];
+      // Only a validated append (never a reset/replacement) gets parent proof.
+      markPrefix(events, reset ? undefined : previous);
+    }
     const eventsComplete = events.length === delta.eventCount;
     const complete = delta.headerComplete && eventsComplete;
 
@@ -223,8 +268,19 @@ export class CombatReplayAccumulator {
   }
 
   private commit(next: Sts2CombatReplayState): { state: Sts2CombatReplayState; changed: boolean } {
-    const changed = signature(next) !== signature(this.state);
-    if (changed) this.state = next;
+    // The writer can be reread from event zero after a reader restart/fence
+    // failure. A replacement prefix can have the same token, counts and
+    // metadata yet different action/selection payloads. Normal unchanged
+    // incremental polls share the immutable events array, so inspect content
+    // only when the metadata is equal and the array has been replaced.
+    const changed = signature(next) !== signature(this.state) || (
+      next.events !== this.state.events &&
+      JSON.stringify(next.events) !== JSON.stringify(this.state.events)
+    );
+    if (changed) {
+      markPrefix(next.events);
+      this.state = next;
+    }
     return { state: this.state, changed };
   }
 }

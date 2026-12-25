@@ -2,6 +2,8 @@ import { copyFile, readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { isCanonicalUInt64 } from '../headless/exactCheckpointId';
+import { parseCheckpointJson } from '../headless/parseCheckpointJson';
 
 export type LiveRunSaveStatus =
   | 'matched'
@@ -22,6 +24,8 @@ export interface LiveRunSaveResult {
   sizeBytes: number | null
   mtimeMs: number | null
   diag: string | null
+  /** Disk checkpoint or gameplay projection of the native MCR. */
+  origin?: 'disk' | 'native-checkpoint' | 'snapshot-checkpoint'
 }
 
 interface Candidate {
@@ -50,16 +54,29 @@ export class CurrentRunSaveReader {
   constructor(private readonly appDataDir: string) {}
 
   async read(startTime: number | null): Promise<LiveRunSaveResult> {
+    return this.readCandidate(startTime, null);
+  }
+
+  /** Only a proven local host may request the distinct multiplayer file.
+   * Candidate IDs are compared exactly in game-authored checkpoint order. */
+  async readMultiplayer(startTime: number | null, roster: readonly string[]): Promise<LiveRunSaveResult> {
+    if (roster.length < 2 || roster.length > 4 || new Set(roster).size !== roster.length ||
+        !roster.every(isCanonicalUInt64))
+      return this.result('mismatch', startTime ?? 0, null, 'Multiplayer checkpoint roster is incomplete.');
+    return this.readCandidate(startTime, roster);
+  }
+
+  private async readCandidate(startTime: number | null, roster: readonly string[] | null): Promise<LiveRunSaveResult> {
     if (!Number.isSafeInteger(startTime) || (startTime ?? 0) <= 0) {
       return this.result('invalid-start-time', Number(startTime) || 0, null,
         'No valid run start timestamp was available for checkpoint matching.');
     }
     const key = startTime as number;
 
-    const paths = await this.findCandidates();
+    const paths = await this.findCandidates(roster ? 'current_run_mp.save' : 'current_run.save');
     if (!paths.length) {
       return this.result('not-found', key, null,
-        'No active single-player save was found under the game user-data directory.');
+        roster ? 'No active multiplayer host save was found.' : 'No active single-player save was found under the game user-data directory.');
     }
 
     const matches: Candidate[] = [];
@@ -68,7 +85,7 @@ export class CurrentRunSaveReader {
 
     for (const candidatePath of paths) {
       const candidate = await this.readStable(candidatePath, key);
-      if (candidate.kind === 'match') matches.push(candidate.value);
+      if (candidate.kind === 'match' && (!roster || exactSavedRoster(candidate.value.saveJson, roster))) matches.push(candidate.value);
       else if (candidate.kind === 'unstable') unstable = true;
       else if (candidate.kind === 'unreadable') unreadable = true;
     }
@@ -88,7 +105,7 @@ export class CurrentRunSaveReader {
         saveJson: value.saveJson,
         sizeBytes: value.stat.size,
         mtimeMs: value.stat.mtimeMs,
-        diag: null
+        diag: null, origin: 'disk'
       };
     }
     if (unstable) {
@@ -100,7 +117,7 @@ export class CurrentRunSaveReader {
         'The active save exists but could not be read safely.');
     }
     return this.result('not-found', key, null,
-      'No current_run.save had the exact start_time of the live combat replay.');
+      roster ? 'No multiplayer host save matched the replay timestamp and ordered roster.' : 'No current_run.save had the exact start_time of the live combat replay.');
   }
 
   private result(
@@ -146,7 +163,7 @@ export class CurrentRunSaveReader {
     }
   }
 
-  private async findCandidates(): Promise<string[]> {
+  private async findCandidates(fileName: 'current_run.save' | 'current_run_mp.save'): Promise<string[]> {
     const root = join(this.appDataDir, 'SlayTheSpire2', 'steam');
     let accounts: string[];
     try {
@@ -167,7 +184,7 @@ export class CurrentRunSaveReader {
         }
         for (const profile of profiles) {
           if (!/^profile\d+$/i.test(profile)) continue;
-          const path = join(base, profile, 'saves', 'current_run.save');
+          const path = join(base, profile, 'saves', fileName);
           try {
             const info = await stat(path);
             if (info.isFile() && info.size > 0) out.push(path);
@@ -278,4 +295,13 @@ export class CurrentRunSaveReader {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Match exact numeric source tokens, not rounded JS values. */
+function exactSavedRoster(text: string, roster: readonly string[]): boolean {
+  try {
+    const raw = parseCheckpointJson(text)
+    return Array.isArray(raw?.players) && raw.players.length === roster.length &&
+      roster.every((id,i) => raw.players[i]?.net_id === id)
+  } catch { return false }
 }

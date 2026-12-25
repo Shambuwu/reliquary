@@ -13,13 +13,14 @@ No private logs or screenshots are included in this change.
 Scry's `CardEnergyCost.getCurrentCost()` applies ordered local cost modifiers.
 Both `ShadowLiveStateMatcher.CompareCards` and `ShadowDecisionSnapshot.Cards`
 used `GetWithModifiers(CostModifiers.None)`, which deliberately skips them.
-For a base-2 card with an absolute local zero, the reader reports 0 while the
-old matcher reads 2 even if the host has correctly replayed the modifier.
+For a base-2 card with two local -1 discounts (or a local absolute zero), the
+reader reports 0 while the old matcher reads 2 even if the host has correctly
+replayed the modifiers.
 This is a cost-definition disagreement, not proof that replay lost the effect.
 
 Pinned source references:
 
-- [RocketPunch](https://github.com/hongyipan152/STS2SourceCode/blob/d3db818409984371aa5582b94c55877ee2f72e3e/src/Core/Models/Cards/RocketPunch.cs): after generation of a Status owned by the same player, calls `SetThisTurnOrUntilPlayed(0)`; base cost 2.
+- [RocketPunch, exact v0.115](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Models/Cards/RocketPunch.cs): after generation of a Status owned by the same player, calls `EnergyCost.AddUntilPlayed(-1)`; base cost 2. Unlike the older source initially cited, the current game gives a relative discount for each generated Status. The modifiers persist through End Turn and expire when played.
 - [CardEnergyCost](https://github.com/hongyipan152/STS2SourceCode/blob/d3db818409984371aa5582b94c55877ee2f72e3e/src/Core/Entities/Cards/CardEnergyCost.cs): local setters append modifiers with lifetime flags; `None` skips them, `Local` applies them, `Global` invokes hooks; X and negative base sentinels bypass modifiers. Upgrades/custom base alter `_base`; `Canonical` is separate.
 - [LocalCostModifier](https://github.com/hongyipan152/STS2SourceCode/blob/d3db818409984371aa5582b94c55877ee2f72e3e/src/Core/Entities/Cards/LocalCostModifier.cs): absolute/relative and reduce-only behavior.
 - [Independent CardEnergyCost source](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Entities/Cards/CardEnergyCost.cs) confirms the same modifier flag behavior.
@@ -42,10 +43,10 @@ really lacks the local discount, the comparison still rejects 0 versus 2.
 ## Verification and limits
 
 Native get()-only fixtures exercise real `toCardData` → `readPileState` →
-`buildHeadlessLiveState` → JSON. Twelve cases cover plain, temporary/expired,
+`buildHeadlessLiveState` → JSON. Fifteen cases cover successive Rocket Punch discounts, observed End Turn persistence and cleared modifiers, plain/temporary,
 custom/upgraded base, absolute/relative order, reduce-only, negative clamp, X
 and unplayable sentinel costs, while retaining enchantment/tainted data.
-Ordered duplicate-ID fixtures exercise draw[16] and hand[5]. Incomplete modifier
+Ordered duplicate-ID fixtures exercise draw[16] and hand[5] with two relative discounts. Incomplete modifier
 fixtures stay fail-closed.
 
 The reader self-check also compiles the unchanged production C# CompareCards,

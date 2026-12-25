@@ -70,6 +70,14 @@ try {
     "src/main/headless/__tests__/RecommendationRefreshGate.test.ts"
   ).replace(/\\/g, "/");
 
+  const classStateProofTest = join(repo, "src/main/headless/__tests__/ClassStateProof.test.ts").replace(/\\/g, "/");
+  const advisorPublicationTest = join(
+    repo,
+    "src/main/headless/__tests__/AdvisorPublication.test.ts"
+  ).replace(/\\/g, "/");
+
+  const revisionKeyTest = join(repo, "src/main/headless/__tests__/HeadlessRevisionKey.test.ts").replace(/\\/g, "/");
+
   await writeFile(
     entry,
     [
@@ -82,6 +90,9 @@ try {
       'export { runHeadlessStateTests } from ' + JSON.stringify(headlessStateTest),
       'export { runHeadlessPlannerTests } from ' + JSON.stringify(headlessPlannerTest),
       'export { runRecommendationRefreshGateTests } from ' + JSON.stringify(recommendationGateTest),
+      'export { runClassStateProofTests } from ' + JSON.stringify(classStateProofTest),
+      'export { runAdvisorPublicationTests } from ' + JSON.stringify(advisorPublicationTest),
+      'export { runHeadlessRevisionKeyTests, profileHeadlessRevisionKeys } from ' + JSON.stringify(revisionKeyTest),
       ""
     ].join("\n"),
     "utf8"
@@ -108,7 +119,10 @@ try {
     ["combat action execution and enemy uncertainty", tests.runSimulatorTests],
     ["SpireNet live-state completeness and ordering", tests.runHeadlessStateTests],
     ["SpireNet planner root-action isolation", tests.runHeadlessPlannerTests],
-    ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests]
+    ["SpireNet recommendation refresh gate", tests.runRecommendationRefreshGateTests],
+    ["SpireNet root class state proof", tests.runClassStateProofTests],
+    ["SpireNet semantic advisor publication gate", tests.runAdvisorPublicationTests],
+    ["SpireNet replay revision identity and digest cache", tests.runHeadlessRevisionKeyTests]
   ];
 
   let passed = 0;
@@ -118,6 +132,7 @@ try {
     console.log("  ok   " + label);
   }
   console.log("\n" + String(passed) + " combat self-check groups passed.");
+  if (process.argv.includes("--profile-revision")) tests.profileHeadlessRevisionKeys();
 } catch (error) {
   console.error(error && error.stack ? error.stack : error);
   process.exitCode = 1;

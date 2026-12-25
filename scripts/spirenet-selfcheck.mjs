@@ -98,6 +98,8 @@ const [main, preload, shared, titleBar, app, page, manager, modelLibrary, hostCl
   read('headless/spirenet-patches/ShadowDecisionSnapshot.cs')
 ]);
 
+assert.ok(decisionSnapshot.includes('["local_cost_state"] = CaptureLocalCostState(card.EnergyCost)'),
+  'same current cost with different modifier lifetime must enter the serialized decision identity');
 assert.ok(titleBar.includes("id: 'spirenet', label: 'SpireNet', to: '/spirenet'"));
 assert.ok(app.includes("path: '/spirenet'"));
 assert.ok(app.includes('component: SpireNet'));
@@ -130,6 +132,10 @@ for (const filename of [
   'SILENT-s59r4-h18-v244774-ema.pt'
 ]) assert.ok(modelLibrary.includes(filename), 'model library must include ' + filename);
 assert.ok(combatAdvisor.includes('RecommendedSequence'));
+assert.ok(main.includes('privateMultiplayer ? 1 : workers')&&hostClient.includes('PRIORITY_BELOW_NORMAL')&&hostClient.includes("DOTNET_PROCESSOR_COUNT='1'"),'one low-priority co-op worker with runtime parallelism hint');
+assert.ok(main.includes('settingsStore?.get().enableCombatAdvisor!==true) return')&&main.includes('if(!next.enableCombatAdvisor)stopAdvisorComputation()'),'disabled advisor must not launch engine tasks and must dispose current workers');
+assert.ok(main.includes('setCoopComputeBusy(true)')&&main.includes('setCoopComputeBusy(false)')&&readerProcess.includes('!coopComputeBusy')&&readerProcess.includes('if(coopComputeBusy)snapshotBridge.pauseCapture()'),'co-op replay and fallback snapshot calculation do not overlap');
+assert.ok(combatAdvisor.includes('MultiplayerOptions')&&combatAdvisor.includes('not a sequence'),'co-op visual parity without fake turn sequence');
 assert.ok(combatAdvisor.includes('targetSide'));
 assert.ok(combatAdvisor.includes('DISCARD'));
 assert.ok(shared.includes('interface Sts2CombatAdvisorStep'));
@@ -174,7 +180,9 @@ const rawCallbackStart = main.indexOf('onRaw: (raw: RawSnapshot, ctx: RawTapCont
 const rawCallbackEnd = main.indexOf('onRawSignal:', rawCallbackStart);
 assert.ok(rawCallbackStart >= 0 && rawCallbackEnd > rawCallbackStart, 'raw poll callback must remain present');
 const rawCallback = main.slice(rawCallbackStart, rawCallbackEnd);
-const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = raw');
+const rawInstallIndex = rawCallback.indexOf('latestRawCombatSnapshot = replayCheckpoint?.verifiedCoopReplay');
+assert.match(rawCallback, /latestRawCombatSnapshot = replayCheckpoint\?\.verifiedCoopReplay\s*\? \{\.\.\.raw,combatReplay:replayCheckpoint\.verifiedCoopReplay\} : raw/, 'only this poll’s private validated replay may replace its raw replay');
+assert.ok(rawCallback.includes('recorder?.observe(raw, ctx)'), 'journal must continue receiving the unmodified raw snapshot');
 const rawVerifyIndex = rawCallback.indexOf('tryVerifyLatestCombat(ctx.seq)');
 assert.ok(rawInstallIndex >= 0 && rawVerifyIndex > rawInstallIndex, 'live verification must run only after the current raw poll is installed');
 assert.ok(main.includes('headlessStabilityCandidatePolls < 2'), 'policy inference must wait for two stable raw polls');
@@ -332,3 +340,13 @@ assert.ok(combatAdvisor.includes('Other plays'));
 await import('./policy-turn-selfcheck.mjs');
 
 await import('./policy-preview-selfcheck.mjs');
+
+const { checkSeatPolicy } = await import('./host-seat-policy-selfcheck.mjs');
+await checkSeatPolicy(decisionSnapshot);
+const {checkMultiplayerPrefix} = await import('./host-multiplayer-prefix-selfcheck.mjs'); await checkMultiplayerPrefix();
+await import('./multiplayer-advisor-selfcheck.mjs');
+
+const { researchLosslessSnapshot } = await import('./lossless-snapshot-research.mjs')
+await researchLosslessSnapshot()
+const { checkWindowsSnapshotIntegration } = await import('./coop-snapshot-integration-selfcheck.mjs')
+await checkWindowsSnapshotIntegration()

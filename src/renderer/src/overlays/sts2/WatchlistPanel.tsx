@@ -3,6 +3,7 @@ import styled from 'styled-components'
 import type { Sts2CardData, Sts2SmithingRecommendation, Sts2WatchlistItem } from '@shared/types'
 import { getCardArtUrl } from './theme'
 import { useHudPanel, PanelCorner } from './PanelChrome'
+import type { HudBounds } from './panelDocking'
 
 const PANEL_HEIGHT_STORAGE_KEY = 'reliquary.run-intelligence.height.v1'
 const PANEL_COLLAPSE_STORAGE_KEY = 'reliquary.run-intelligence.collapsed.v1'
@@ -40,14 +41,16 @@ function initialPanelHeight(): number {
 export function WatchlistPanel({
   items,
   pending,
+  retrying = false,
   cardData,
-  topPx,
+  deckTrackerBounds,
   smithing
 }: {
   items: Sts2WatchlistItem[]
   pending: boolean
+  retrying?: boolean
   cardData: Sts2CardData | null
-  topPx?: number | null
+  deckTrackerBounds?: HudBounds | null
   smithing?: { items: Sts2SmithingRecommendation[]; pending: boolean; characterSpecific: boolean }
 }): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
@@ -58,7 +61,7 @@ export function WatchlistPanel({
   const panel = useHudPanel('sts2.runIntelligence.placement', {
     defaults: { w: 252, h: initialHeight, dx: 1200 / window.innerWidth, dy: 16 },
     minW: 222, minH: 150
-  }, collapsed ? [210, 54] : undefined, topPx == null ? undefined : topPx + 12)
+  }, collapsed ? [210, 54] : undefined, deckTrackerBounds)
   const panelHeight = panel.height
   const shellRef = useRef<HTMLElement>(null)
   const rowElements = useRef(new Map<string, HTMLButtonElement>())
@@ -68,8 +71,11 @@ export function WatchlistPanel({
 
   const safeItems = (Array.isArray(items) ? items : []).filter((item) =>
     !!item && typeof item.id === 'string' && typeof item.name === 'string' &&
-    Number.isFinite(item.score) && Number.isFinite(item.baseScore) && Number.isFinite(item.synergyLift) &&
-    Number.isFinite(item.ownedCopies) &&
+    Number.isFinite(item.score) &&
+    (item.baseScore === null || Number.isFinite(item.baseScore)) &&
+    (item.synergyLift === null || Number.isFinite(item.synergyLift)) &&
+    Number.isSafeInteger(item.ownedCopies) && item.ownedCopies >= 0 &&
+    (item.winnerSupport == null || Number.isFinite(item.winnerSupport)) &&
     (item.coachScore == null || Number.isFinite(item.coachScore)) &&
     (item.commitmentDelta == null || Number.isFinite(item.commitmentDelta))
   )
@@ -171,7 +177,7 @@ export function WatchlistPanel({
     }
   }, [layoutKey, collapsed])
 
-  if (!pending && visibleItems.length === 0 && !smithing) return null
+  if (!pending && !retrying && visibleItems.length === 0 && !smithing) return null
 
   return (
     <Stage
@@ -195,7 +201,7 @@ export function WatchlistPanel({
             <Title>Cards to look for</Title>
           </Heading>
           <HeaderRight>
-            <Count>{pending || smithing?.pending ? '…' : visibleItems.length + smithingItems.length}</Count>
+            <Count>{pending || smithing?.pending || (retrying && !visibleItems.length) ? '…' : visibleItems.length + smithingItems.length}</Count>
             <Toggle
               onPointerDown={event => event.stopPropagation()}
               onDoubleClick={event => event.stopPropagation()}
@@ -226,7 +232,7 @@ export function WatchlistPanel({
         </Header>
         {!collapsed ? (
           <ListBody>
-            <Subhead>{pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
+            <Subhead>{retrying ? 'Some recommendation data unavailable · retrying' : pending ? 'Updating deck intelligence…' : 'Live recommendations for this run'}</Subhead>
             <Category>
               <CategoryHeading>
                 <CategoryTitle>MAJOR SYNERGIES THIS RUN</CategoryTitle>
@@ -250,7 +256,7 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
+                <EmptyState>{retrying ? 'Synergy data incomplete; retrying…' : pending ? 'Checking deck synergies…' : 'No net-positive measured card/relic interactions yet.'}</EmptyState>
               )}
             </Category>
             <Category>
@@ -276,7 +282,7 @@ export function WatchlistPanel({
                   ))}
                 </List>
               ) : (
-                <EmptyState>{pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
+                <EmptyState>{retrying ? 'Card data incomplete; retrying…' : pending ? 'Loading top cards…' : 'No card performance data available.'}</EmptyState>
               )}
             </Category>
             {smithing ? (

@@ -237,6 +237,9 @@ export interface Sts2CombatPlayerState {
   energy: number | null
   maxEnergy?: number | null
   stars?: number | null
+  orbQueue?: import('./defectOrbQueue').DefectOrbQueueObservation
+  arrows?: import('./foolArrowSlots').FoolArrowSlotsObservation
+  osty?: { status: 'unknown' | 'absent' | 'unobserved' } | { status: 'present'; currentHp: number; maxHp: number; block: number; powers: Sts2CombatPower[] }
   currentHp: number | null
   maxHp: number | null
   block: number | null
@@ -346,6 +349,9 @@ export interface Sts2SkipRecommendation {
   communitySkipOffers?: number | null
   ratedOffers?: number
   totalOffers?: number
+  /** All offers have known, settled ratings and measured deck context.
+   * Permits a qualitative card-rating heuristic, never an independent Skip score. */
+  guidanceReady?: boolean
   decision: 'UNAVAILABLE'
 }
 
@@ -465,7 +471,7 @@ export interface Sts2LayoutState {
   /** Live player gold when the current decision surface is the merchant. */
   shopGold?: number | null
   /** Optional deck-aware cards to watch for during the current run. */
-  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean }
+  watchlist?: { items: Sts2WatchlistItem[]; pending: boolean; retrying?: boolean }
   /** Skip-vs-take evaluation for the current card reward. */
   skipRecommendation?: Sts2SkipRecommendation | null
   /** True while Skip-vs-take scoring is being computed for this reward. */
@@ -631,10 +637,19 @@ export interface SpireNetRuntimeState {
 export type Sts2CombatAdvisorStepKind =
   | 'play-card' | 'use-potion' | 'discard-potion' | 'discard-card' | 'remove-card'
   | 'upgrade-card' | 'transform-card' | 'enchant-card' | 'select-card'
-  | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
+  | 'confirm-selection' | 'skip-selection' | 'cancel-selection' | 'end-turn' | 'undo-end-turn' | 'other'
 
 /** One actual SpireNet legal action, including its target or card-selection context. */
+export interface CombatAdvisorCardModifiers {
+  enchantment: { id: string; amount: number; status: 0 | 1 } | null
+  affliction: { id: string; amount: number } | null
+}
+
 export interface Sts2CombatAdvisorStep {
+  /** Null means an older or incomplete host snapshot. */
+  cardModifiers?: CombatAdvisorCardModifiers | null
+  /** Multiple legal selector rows share the displayed card model and upgrade. */
+  sameNamedSelectionOptions?: boolean
   kind: Sts2CombatAdvisorStepKind
   label: string
   verb: string
@@ -647,6 +662,8 @@ export interface Sts2CombatAdvisorStep {
   sourceId: string | null
   cardId: string | null
   cardUpgrade: number | null
+  resolvedEnergyCost?: number | 'x' | null
+  potionSlot?: number | null
   potionId: string | null
   targetId: number | null
   targetModelId: string | null
@@ -658,9 +675,45 @@ export interface Sts2CombatAdvisorStep {
   energyBefore?: number | null
   /** Engine-reported available energy at the next decision after this action. */
   energyAfter?: number | null
+  /** Foul Potion HP observed around the verified engine branch. */
+  potionHp?: { before: number; after: number }
+  potionDefeat?: boolean
+  /** A verified surviving successor has an empty slot that held a Fairy. */
+  fairyConsumed?: boolean
+  /** Engine-reported star balance immediately before this action. */
+  starsBefore?: number | null
+  /** Engine-reported star balance at a verified same-turn next decision. Never inferred from card text. */
+  starsAfter?: number | null
+}
+
+export interface Sts2MultiplayerCardComparison {
+  cardId: string
+  upgrade: number
+  handIndex: number
+  targetName: string | null
+  targetSide: 'ally' | 'enemy' | null
+  enemyHpRemoved: number
+  enemyBlockRemoved: number
+  localHpDelta: number
+  localBlockDelta: number
+  localEnergyDelta: number
+  teammateHpDelta: number
+  teammateBlockDelta: number
+  bestDamage: boolean
+  bestBlock: boolean
+}
+export interface Sts2MultiplayerComparison {
+  cards: Sts2MultiplayerCardComparison[]
+  checked: number
+  total: number
+  pending: boolean
+  localSeat: number
 }
 
 export interface Sts2HeadlessAdvisorState {
+  /** Measured local immediate co-op card outcomes; not a trained policy. */
+  multiplayerComparison?: Sts2MultiplayerComparison | null
+  diagnosticKind?: 'replay-retrying' | 'state-mismatch' | 'host-repair' | 'multiplayer'
   status: 'idle' | 'preparing' | 'verifying' | 'verified' | 'inferring' | 'searching' | 'recommended' | 'rejected' | 'unavailable' | 'error'
   detail: string | null
   replayEvents: number

@@ -30,6 +30,7 @@ interface InstalledProfile {
   hostExecutable: string
   dotnetRoot?: string
   installedAt: string
+  multiplayerPrefix?: boolean
 }
 
 const SUPPORTED: Record<string, GameProfile> = {
@@ -98,6 +99,11 @@ export class SpireNetManager {
 
   get gameDir(): string | null {
     return this.state.gameDir
+  }
+
+  get supportsMultiplayerPrefix(): boolean {
+    return this.installedProfile?.multiplayerPrefix === true &&
+      this.installedProfile.gameVersion === 'v0.115.0' && this.installedProfile.gameCommit === '5b7e59a8'
   }
 
   get gameHostDirectory(): string | null {

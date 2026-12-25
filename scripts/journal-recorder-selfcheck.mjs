@@ -100,7 +100,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts') },
+  alias: { '@shared/journal': join(repo, 'src/shared/journal.ts'), '@shared/cardBadgeBounds': join(repo, 'src/shared/cardBadgeBounds.ts') },
   external: ['electron'],
   logLevel: 'warning'
 })
@@ -262,6 +262,7 @@ function poll(over = {}) {
   const items = over.offer
     ? {
         source: over.offer.source ?? 'cardReward',
+        rewardCardCount: over.offer.rewardCardCount ?? over.offer.ids.length,
         items: over.offer.ids.map((id) => ({
           kind: 'card',
           id,
@@ -273,7 +274,7 @@ function poll(over = {}) {
         }))
       }
     : null
-  return { nGame, pile, enemies, items }
+  return { nGame, pile, enemies, items, readFailures: over.readFailures }
 }
 
 /** A recorder wired to a throwaway store, with clocks the test drives. */
@@ -672,6 +673,71 @@ await section('offers: pick inference from deck deltas', async () => {
   const adds = run.events.filter((e) => e.type === 'deck_add')
   eq('and the add is tagged with the offer', adds[0].offerEid, shown[0].eid)
   eq('no open offer left in the snapshot', run.snapshot.openOffer, null)
+})
+
+
+await section('offer evidence: held fields and incomplete rewards cannot invent a choice', async () => {
+  const h=await harness('offer-evidence',{pickDeadlineMs:2000})
+  await h.recorder.start()
+  await h.feed({floor:1},3)
+  const offer={ids:['CARNAGE','INFLAME','CLEAVE']}
+  const shown=async ()=>(await h.run()).events.filter(e=>e.type==='offer_shown')
+  await h.feed({floor:1,offer,readFailures:{items:true}},4)
+  eq('held offer polls never settle', (await shown()).length,0)
+  await h.feed({floor:1,offer:{ids:['CARNAGE','INFLAME'],rewardCardCount:3}},4)
+  eq('partial reward holders cannot settle', (await shown()).length,0)
+  await h.feed({floor:1,offer,readFailures:{pile:true}},4)
+  eq('held deck cannot authorize offer context', (await shown()).length,0)
+  await h.feed({floor:1,offer,deckPartial:true},4)
+  eq('partial deck cannot authorize offer context', (await shown()).length,0)
+  await h.feed({floor:1,offer},2)
+  eq('recovery requires three fresh offer polls', (await shown()).length,0)
+  await h.feed({floor:1,offer})
+  const observed=(await shown())[0]
+  eq('complete reward finally recorded', (await shown()).length,1)
+  eq('reward count is actual complete-holder evidence',observed.rewardCardCount,3)
+  eq('act and floor originate in actual current observation',[observed.actIndex,observed.floor],[0,1])
+  eq('deck context is from current complete poll',observed.contextFresh,true)
+
+  await h.feed({floor:1,readFailures:{items:true}})
+  h.advance(5000)
+  await h.feed({floor:1,readFailures:{items:true}},3)
+  let run=await h.run()
+  eq('failed reads cannot let the open choice expire as skipped',run.events.filter(e=>e.type==='offer_resolved').length,0)
+  eq('open choice records the evidence gap',run.snapshot.openOffer.evidenceGap,true)
+  await h.feed({floor:1})
+  h.advance(5000); await h.feed({floor:1})
+  run=await h.run()
+  const resolved=run.events.filter(e=>e.type==='offer_resolved')
+  eq('old choice eventually closes',resolved.length,1)
+  eq('closed choice is explicitly uncertain after a read gap',resolved[0].uncertain,true)
+  eq('unknown outcome is not assigned a card',resolved[0].picked,null)
+  // Two held game-over snapshots cannot close the run.
+  await h.feed({floor:1,gameOver:true,readFailures:{nGame:true}},3)
+  ok('held nGame is not game-over evidence',!!h.recorder.activeRunId)
+})
+
+await section('offer evidence: room crossing and multiple gains', async () => {
+  const h=await harness('offer-crossing',{pickDeadlineMs:2000})
+  await h.recorder.start()
+  await h.feed({floor:1},3)
+  const offer={ids:['CARNAGE','INFLAME','CLEAVE']}
+  await h.feed({floor:1,offer},3)
+  await h.feed({floor:2,deck:[...STARTER,'INFLAME#0']})
+  let run=await h.run()
+  let resolved=run.events.filter(e=>e.type==='offer_resolved')
+  eq('next-room deck gain resolves the previous offer before closing its window',resolved[0].picked,'INFLAME')
+  eq('fresh on-time observation is not marked uncertain',resolved[0].uncertain,undefined)
+  await h.feed({floor:2,offer:{ids:['CARNAGE','CLEAVE']}},3)
+  await h.feed({floor:2,deck:[...STARTER,'INFLAME#0','CARNAGE#0','CLEAVE#0']})
+  run=await h.run()
+  resolved=run.events.filter(e=>e.type==='offer_resolved')
+  eq('multiple matching gains close once',resolved.length,2)
+  eq('multi-gain ambiguity does not fabricate a chosen card',resolved[1].picked,null)
+  eq('multi-gain ambiguity is explicitly unknown',resolved[1].uncertain,true)
+  const gains=run.events.filter(e=>e.type==='deck_add'&&['CARNAGE','CLEAVE'].includes(e.id))
+  ok('actual gained cards still recorded',gains.length===2)
+  ok('ambiguous gains are not attributed to one reward choice',gains.every(e=>e.offerEid===undefined))
 })
 
 await section('offers: silence past the deadline is a skip', async () => {

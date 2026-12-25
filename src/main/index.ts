@@ -1,7 +1,9 @@
-import { app, ipcMain, globalShortcut, Menu, shell, type BrowserWindow } from 'electron'
+import { CoopTrial, type TrialMode } from './diagnostics/CoopTrial'
+import { app, ipcMain, globalShortcut, Menu, shell, dialog, type BrowserWindow } from 'electron'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
+import { createHash } from 'node:crypto'
 import { OverlayWindow } from './overlay/OverlayWindow'
 import { DashboardWindow } from './windows/DashboardWindow'
 import { WindowLifecycle } from './lifecycle'
@@ -11,6 +13,7 @@ import {
   Sts2ScryProvider,
   type ProcessState,
   type RawTapContext,
+  type RawCombatReplayTap,
   type RawTapSignal
 } from './scry/provider'
 import type { RawSnapshot } from './scry/readerProtocol'
@@ -19,8 +22,13 @@ import { RunRecorder } from './journal/RunRecorder'
 import { SaveScribe } from './journal/SaveScribe'
 import type { LiveRunSaveResult } from './scry/currentRunSaveReader'
 import { buildHeadlessLiveState } from './headless/LiveCombatState'
+import { prepareMultiplayerHostCheckpoint } from './headless/MultiplayerHostCheckpoint'
+import { evaluateMultiplayer } from './headless/MultiplayerAdvisor'
+import { HeadlessRevisionKey } from './headless/HeadlessRevisionKey'
+import { classStateProofFailure } from './headless/ClassStateProof'
+import { mergeHeadlessAdvisorState, multiplayerAdvisorUpdate, rejectedDiagnosticKind } from './headless/AdvisorPublication'
 import { HandSettlement, PendingFailure } from './headless/HandSettlement'
-import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
+import { TurnMemory, distinctOpenings, energyOf, onlyEndTurn, planTurn, policyStepAtSnapshot, rankActions, withTurnPreview, type PolicyLegalAction } from './headless/PolicyTurn'
 import { SpireNetHostPool, type SpireNetShadowRequest, type SpireNetShadowSummary } from './headless/SpireNetHostClient'
 import { SpireNetManager } from './headless/SpireNetManager'
 import { SpireAdvisorRuntime, type SpireAdvisorInference } from './headless/SpireAdvisorRuntime'
@@ -147,10 +155,20 @@ let saveScribe: SaveScribe | null = null
 let settingsStore: SettingsStore | null = null
 let updater: UpdateManager | null = null
 let usingScry = false
-let latestLiveCombatCheckpoint: { replay: Sts2CombatReplayState; save: LiveRunSaveResult | null } | null = null
+let latestLiveCombatCheckpoint: RawCombatReplayTap | null = null
 let latestRawCombatSnapshot: RawSnapshot | null = null
 let lastCheckpointTelemetryToken: string | null = null
 let spireNetHostPool: SpireNetHostPool | null = null
+let multiplayerHostPool: SpireNetHostPool | null = null
+let multiplayerBusy = false
+let multiplayerDisposal: Promise<void> | null = null
+let soloAdvisorDisposal: Promise<void> | null = null
+let multiplayerStableSince=0
+let multiplayerNextAttemptAt=0
+let multiplayerLastKey: string | null = null
+let multiplayerStableKey: string | null = null
+let multiplayerStablePolls = 0
+let multiplayerLastPoll = 0
 let spireNetManager: SpireNetManager | null = null
 let spireAdvisorRuntime: SpireAdvisorRuntime | null = null
 let headlessVerificationInFlight = false
@@ -344,79 +362,24 @@ function emitSnapshot(snap: KeyedSnapshot): void {
 }
 
 
+const coopTrial=new CoopTrial()
 function publishHeadlessAdvisor(update: Partial<Omit<Sts2HeadlessAdvisorState, 'updatedAt'>>): void {
-  const clearOldRecommendation = update.status !== undefined &&
-    update.status !== 'searching' &&
-    update.status !== 'recommended' &&
-    update.recommendation === undefined
-  headlessAdvisorState = {
-    ...headlessAdvisorState,
-    ...update,
-    ...(clearOldRecommendation ? {
-      turnNote: undefined,
-      recommendation: null,
-      alternatives: [],
-      searchNodes: 0,
-      rootActionsEvaluated: 0,
-      rootActionsTotal: 0,
-      searchDepth: 0,
-      searchElapsedMs: 0,
-      searchComplete: false,
-      confidence: null,
-      policyWinProbability: null,
-      policyValue: null,
-      policyEntropy: null,
-      policyModel: null,
-      policyModelFile: null,
-      policyCharacter: null,
-      policyInferenceMs: null
-    } : {}),
-    updatedAt: Date.now()
-  }
+  if(coopTrial.locked)update={status:'idle',detail:coopTrial.mode
+    ? 'Co-op test running · Ctrl+Shift+F10 stops immediately.'
+    : 'Co-op tests stopped · restart Reliquary for normal use.',liveStateMatch:null,
+    multiplayerComparison:null}
+  const next = mergeHeadlessAdvisorState(headlessAdvisorState, update)
+  if (next === headlessAdvisorState) return
+  headlessAdvisorState = next
   emitSnapshot({ key: 'sts2.headlessAdvisor', value: headlessAdvisorState })
 }
 
 
-function headlessRevisionHash(value: string): string {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < value.length; index++) {
-    hash ^= value.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
-}
+const headlessRevision = new HeadlessRevisionKey()
 
 /** Identifies the newest replay prefix and live combat state, including in-progress updates. */
 function currentHeadlessRevisionKey(): string | null {
-  const checkpoint = latestLiveCombatCheckpoint
-  const raw = latestRawCombatSnapshot
-  if (!checkpoint || !raw) return null
-
-  const replay = checkpoint.replay
-  const rawReplay = raw.combatReplay
-  const liveState = buildHeadlessLiveState(raw)
-  const signature = JSON.stringify({
-    replayToken: replay.replayToken,
-    replayVersion: replay.version,
-    replayCommit: replay.gitCommit,
-    replayModelIdHash: replay.modelIdHash,
-    replayEventCount: replay.eventCount,
-    replayEvents: replay.events,
-    replayHeader: {
-      nextActionId: replay.nextActionId,
-      nextChecksumId: replay.nextChecksumId,
-      nextHookId: replay.nextHookId,
-      choiceIds: replay.choiceIds,
-      rewardIds: replay.rewardIds
-    },
-    rawReplay: rawReplay ? {
-      replayToken: rawReplay.replayToken,
-      eventCount: rawReplay.eventCount,
-      deltaComplete: rawReplay.deltaComplete
-    } : null,
-    liveState: liveState.ok ? liveState.state : { invalid: liveState.reason }
-  })
-  return replay.replayToken + ':' + replay.eventCount + ':' + headlessRevisionHash(signature)
+  return headlessRevision.key(latestLiveCombatCheckpoint, latestRawCombatSnapshot)
 }
 
 function unavailableSpireNetState(): SpireNetRuntimeState {
@@ -437,7 +400,7 @@ function unavailableSpireNetState(): SpireNetRuntimeState {
   }
 }
 
-function createSpireNetHostPool(): SpireNetHostPool | null {
+function createSpireNetHostPool(privateMultiplayer = false): SpireNetHostPool | null {
   if (process.platform !== 'win32' || !spireNetManager) return null
   const runtime = spireNetManager.snapshot()
   const root = spireNetManager.hostDir
@@ -450,9 +413,11 @@ function createSpireNetHostPool(): SpireNetHostPool | null {
   if (!existsSync(executable) || !existsSync(join(vocabulary, 'vocab.json'))) return null
   const configuredWorkers = Number(process.env['RELIQUARY_SPIRENET_WORKERS'] ?? 3)
   const workers = Number.isFinite(configuredWorkers) ? Math.max(1, Math.min(4, Math.floor(configuredWorkers))) : 3
-  return new SpireNetHostPool(executable, vocabulary, workers, 45_000, {
+  return new SpireNetHostPool(executable, vocabulary, privateMultiplayer ? 1 : workers, privateMultiplayer ? 12_000 : 45_000, {
     gameDirectory,
     dotnetRoot: spireNetManager.dotnetRoot,
+    privateOutput: privateMultiplayer,
+    backgroundWork: privateMultiplayer,
     onWorkerCount: (count) => spireNetManager?.setWorkerCount(count)
   })
 }
@@ -575,9 +540,9 @@ function buildPolicyAdvisorUpdate(
   const snapshot = summary.decision_snapshot
   if (!snapshot) throw new Error('SpireNet did not return the matched legal-action snapshot.')
   const ranked = rankActions(inference, snapshot)
-  const energy = energyOf(snapshot)
+  energyOf(snapshot) // keep the existing validation even when no action is ranked
   const toRecommendation = (rankedAction: { action: PolicyLegalAction; probability: number }) => {
-    const step = policyStep(rankedAction.action, energy)
+    const step = policyStepAtSnapshot(rankedAction.action, snapshot, policyStep)
     return {
       label: step.label,
       verb: step.verb,
@@ -625,12 +590,240 @@ function buildPolicyAdvisorUpdate(
   }
 }
 
+function multiplayerRevision(): string | null {
+  const raw = latestRawCombatSnapshot, cp = latestLiveCombatCheckpoint
+  const proof = cp?.multiplayerContext
+  if (raw?.nGame?.playerCount==null||raw.nGame.playerCount<2||raw.nGame.playerCount>4||raw.nGame.roomType !== 'combat' ||
+      !proof || cp?.save?.status !== 'matched' || cp.replay.status !== 'recording') return null
+  const base = currentHeadlessRevisionKey()
+  if (!base) return null
+  // No raw IDs are returned or logged; bind any team/role/checksum change
+  // before a private result can be seen as current.
+  return createHash('sha256').update(base).update(JSON.stringify([
+    proof.savedRoster,proof.localId,proof.localSeat,proof.saveOwner,proof.liveOrder,
+    proof.metrics,proof.checksums,proof.replayToken,proof.eventCount
+  ])).digest('hex')
+}
+
+function resetMultiplayer(): void {
+  multiplayerLastKey = null
+  multiplayerStableKey = null
+  multiplayerStablePolls = 0
+  multiplayerStableSince=0
+  if (multiplayerHostPool) {
+    const pool=multiplayerHostPool
+    multiplayerHostPool=null
+    multiplayerDisposal=pool.dispose().finally(()=>{multiplayerDisposal=null})
+  }
+}
+
+// Release the other advisor engine before opening a new pool. A solo model
+// remaining resident alongside co-op replay can consume substantial RAM.
+function releaseSoloAdvisorResources():void{
+  if(soloAdvisorDisposal)return
+  const pool=spireNetHostPool
+  spireNetHostPool=null
+  soloAdvisorDisposal=Promise.allSettled([pool?.dispose(),disposeSpireAdvisorRuntimeAndWait()])
+    .then(()=>{}).finally(()=>{soloAdvisorDisposal=null})
+}
+function stopAdvisorComputation():void{
+  resetMultiplayer()
+  releaseSoloAdvisorResources()
+  lastHeadlessAttemptKey=null
+  headlessStabilityCandidateKey=null;headlessStabilityCandidatePolls=0
+  pendingFailure.clear();handSettlement.reset();drawing=false;turnMemory.begin('')
+  publishHeadlessAdvisor({status:'idle',detail:'Combat Advisor disabled.',liveStateMatch:null})
+}
+
+function tryVerifyMultiplayer(raw: RawSnapshot, cp: RawCombatReplayTap | null, pollSeq?: number): void {
+  if(settingsStore?.get().enableCombatAdvisor!==true)return
+  const replay=cp?.replay
+  const base={replayEvents:replay?.eventCount??0,gameVersion:replay?.version??null,
+    gameCommit:replay?.gitCommit??null,rngValidation:null,comparedFields:0}
+  if(raw.nGame?.roomType!=='combat'||raw.enemies?.isCombatInProgress!==true){
+    resetMultiplayer()
+    publishHeadlessAdvisor({...base,status:'idle',detail:'Waiting for co-op combat.',liveStateMatch:null})
+    return
+  }
+  if(raw.enemies?.currentSide!==1){
+    publishHeadlessAdvisor({...base,status:'idle',detail:'Waiting for your co-op turn.',liveStateMatch:null})
+    return
+  }
+  if(!spireNetManager?.supportsMultiplayerPrefix){
+    publishHeadlessAdvisor({...base,status:'unavailable',diagnosticKind:'host-repair',
+      detail:'Repair SpireNet to install the co-op beta replay engine.',liveStateMatch:null})
+    return
+  }
+  const key=multiplayerRevision()
+  if(!key||!cp||!replay||replay.modelIdHash===null){
+    multiplayerStableKey=null;multiplayerStablePolls=0
+    // Safe stage labels only. No raw player IDs, addresses, save data,
+    // error strings or teammate information are exposed in the overlay.
+    const stage = cp?.multiplayerReadStage
+    const detail = stage === 'snapshot-capture' ? 'Co-op: reading an exact combat snapshot…' :
+      stage === 'snapshot-unavailable' ? 'Co-op: the lossless Windows reader is unavailable.' :
+      stage === 'snapshot-rejected' ? 'Co-op snapshot incomplete: ' + (cp?.multiplayerSnapshotDetail ?? 'retrying') :
+      stage === 'local-identity' ? 'Co-op: waiting for an exact local player ID.' :
+      stage === 'roster-identity' ? 'Co-op: one or more exact team player IDs could not be read.' :
+      stage === 'checksums' ? 'Co-op: waiting for the recorded combat checksums.' :
+      stage === 'team-metrics' ? 'Co-op: waiting for complete live HP, energy and block readings.' :
+      stage === 'replay-header' || !replay?.headerComplete ? 'Co-op: waiting for a complete replay header.' :
+      stage === 'network-role' ? 'Co-op: could not establish whether you are host or guest.' :
+      stage === 'changed' ? 'Co-op: waiting for the live team state to settle.' :
+      cp?.multiplayerContext?.saveOwner==='guest' ? 'Waiting for the complete in-memory guest checkpoint.' :
+      !replay ? 'Co-op: waiting for the game to begin recording a combat replay.' :
+      'Waiting for the exact co-op checkpoint and live team state.'
+    publishHeadlessAdvisor({...base,status:'preparing',detail,liveStateMatch:null})
+    return
+  }
+  if (key!==multiplayerStableKey) {
+    multiplayerStableKey=key;multiplayerStablePolls=0;multiplayerStableSince=performance.now()
+    publishHeadlessAdvisor({...base,status:'preparing',detail:'Updating your co-op turn…',liveStateMatch:null})
+  }
+  if(pollSeq!==undefined&&pollSeq>multiplayerLastPoll){multiplayerLastPoll=pollSeq;multiplayerStablePolls++}
+  if(multiplayerBusy||multiplayerDisposal||soloAdvisorDisposal||headlessVerificationInFlight||multiplayerStablePolls<2||multiplayerLastKey===key||
+     performance.now()-multiplayerStableSince<1000||performance.now()<multiplayerNextAttemptAt)return
+  const prepared=prepareMultiplayerHostCheckpoint(raw,cp,replay.modelIdHash)
+  if(!prepared){
+    publishHeadlessAdvisor({...base,status:'preparing',detail:'The co-op replay, checkpoint, and team measurements are not yet consistent.',liveStateMatch:null})
+    return
+  }
+  if(!multiplayerHostPool)multiplayerHostPool=createSpireNetHostPool(true)
+  if(!multiplayerHostPool){
+    publishHeadlessAdvisor({...base,status:'unavailable',diagnosticKind:'host-repair',detail:'Repair SpireNet for co-op replay.',liveStateMatch:null})
+    return
+  }
+  const pool=multiplayerHostPool
+  multiplayerLastKey=key
+  multiplayerBusy=true
+  multiplayerNextAttemptAt=performance.now()+4000
+  scryProvider?.setCoopComputeBusy(true)
+  publishHeadlessAdvisor({...base,status:'verifying',detail:'Verifying observed team actions in one low-load co-op worker.',liveStateMatch:null})
+  const current=()=>!shuttingDown&&!changingHost&&settingsStore?.get().enableCombatAdvisor===true&&pool===multiplayerHostPool&&multiplayerRevision()===key
+  void (async()=>{
+    try{
+      const result=await evaluateMultiplayer(prepared,req=>pool.run(req),current,comparison=>{
+        if(current())publishHeadlessAdvisor({...base,status:'verified',liveStateMatch:true,
+          detail:'Verified co-op prefix. Comparing your immediate card effects only.',multiplayerComparison:comparison})
+      })
+      if(!current())return
+      if(result.ok&&result.result){
+        publishHeadlessAdvisor({...base,status:'verified',detail:result.detail,liveStateMatch:true,
+          multiplayerComparison:result.result})
+      }else{
+        publishHeadlessAdvisor({...base,status:'rejected',detail:result.detail,liveStateMatch:false})
+      }
+    }catch{
+      if(current())publishHeadlessAdvisor({...base,status:'error',
+        detail:'The isolated co-op engine did not finish. Check SpireNet repair and try another turn.',liveStateMatch:false})
+    }finally{
+      multiplayerBusy=false
+      multiplayerNextAttemptAt=Math.max(multiplayerNextAttemptAt,performance.now()+1000)
+      scryProvider?.setCoopComputeBusy(false)
+    }
+  })()
+}
+
 let blockedReplay: { token: string; event: string; since: number } | undefined
 
+
+let trialTimer:NodeJS.Timeout|undefined,trialSampler:NodeJS.Timeout|undefined
+let trialPrompt=false,trialFinishing=false
+async function finishTrial(reason:'stop'|'timeout'|'freeze'){
+  if(!coopTrial.mode||trialFinishing)return
+  trialFinishing=true
+  const report=coopTrial.stop(reason,performance.now())
+  clearTimeout(trialTimer);clearInterval(trialSampler)
+  scryProvider?.setCoopSnapshotEnabled(false)
+  stopAdvisorComputation()
+  // Stop the reader itself so even a synchronous native traversal is cancelled.
+  try{
+    await scryProvider?.stop()
+    await Promise.all([multiplayerDisposal,soloAdvisorDisposal])
+    // A stopped root has invalidated its generation, so its finally handler
+    // cannot clear busy. Reset the retained ReaderHost flag before the next test.
+    scryProvider?.setCoopComputeBusy(false)
+    const path=join(app.getPath('userData'),'coop-trial.json')
+    await writeFile(path,JSON.stringify(report,null,2))
+  }catch{await dialog.showMessageBox({type:'error',message:'The local test report could not be saved.'})}
+  finally{trialFinishing=false}
+}
+async function showTrial(){
+  if(trialPrompt||trialFinishing)return
+  trialPrompt=true
+  try{
+    if(coopTrial.mode){await finishTrial('stop');return}
+    const {response}=await dialog.showMessageBox({type:'info',title:'Co-op freeze test',
+      message:'Choose one 20-second test. No card advice is shown.',
+      detail:'At the first freeze press Ctrl+Shift+F10 to stop. Ctrl+Shift+F9 stops and opens these controls. Settings stay unchanged. Restart Reliquary after testing to resume normal use.',
+      buttons:['Cancel','Baseline — CA off','Capture only','One root replay','Open local report']})
+    if(response===4){shell.showItemInFolder(join(app.getPath('userData'),'coop-trial.json'));return}
+    if(response<1||response>3)return
+    coopTrial.locked=true
+    stopAdvisorComputation();scryProvider?.setCoopSnapshotEnabled(false)
+    await scryProvider?.stop()
+    await Promise.all([multiplayerDisposal,soloAdvisorDisposal])
+    scryProvider?.setCoopComputeBusy(false)
+    latestRawCombatSnapshot=null;latestLiveCombatCheckpoint=null
+    const mode:TrialMode=(['baseline','capture','root'] as const)[response-1]!
+    coopTrial.begin(mode,performance.now())
+    publishHeadlessAdvisor({status:'idle'})
+    scryProvider?.setCoopSnapshotEnabled(mode!=='baseline')
+    scryProvider?.start()
+    let last=performance.now(),cpu=process.cpuUsage()
+    trialSampler=setInterval(()=>{
+      const now=performance.now(),next=process.cpuUsage()
+      coopTrial.record('loop-delay',Math.max(0,now-last-250),now)
+      coopTrial.record('rss',process.memoryUsage().rss,now)
+      coopTrial.record('cpu',(next.user+next.system-cpu.user-cpu.system)/1000,now)
+      last=now;cpu=next
+    },250)
+    trialTimer=setTimeout(()=>void finishTrial('timeout'),20000)
+  }finally{trialPrompt=false}
+}
+function trialPoll(){
+  if(coopTrial.mode!=='root'||multiplayerDisposal||soloAdvisorDisposal)return
+  const raw=latestRawCombatSnapshot,cp=latestLiveCombatCheckpoint
+  if(!raw||!cp||cp.replay.modelIdHash===null)return
+  const prepared=prepareMultiplayerHostCheckpoint(raw,cp,cp.replay.modelIdHash)
+  if(!prepared||!coopTrial.claimRoot())return
+  const generation=coopTrial.generation
+  multiplayerHostPool=createSpireNetHostPool(true)
+  if(!multiplayerHostPool)return
+  scryProvider?.setCoopComputeBusy(true)
+  const started=performance.now()
+  coopTrial.record('host-start',0,started)
+  void evaluateMultiplayer(prepared,req=>multiplayerHostPool!.run(req),
+    ()=>coopTrial.generation===generation,()=>{},-1).finally(()=>{
+      if(coopTrial.generation===generation){
+        coopTrial.record('host-end',performance.now()-started,performance.now())
+        scryProvider?.setCoopComputeBusy(false)
+      }
+    }).catch(()=>{})
+}
+
 function tryVerifyLatestCombat(pollSeq?: number): void {
-  if (shuttingDown || changingHost) return
+  if(coopTrial.locked){trialPoll();return}
+  if (shuttingDown || changingHost || settingsStore?.get().enableCombatAdvisor!==true) return
   const checkpoint = latestLiveCombatCheckpoint
   const raw = latestRawCombatSnapshot
+  const multiplayer = multiplayerAdvisorUpdate(raw)
+  if (multiplayer) {
+    if(spireNetHostPool||spireAdvisorRuntime){releaseSoloAdvisorResources();return}
+    if(soloAdvisorDisposal)return
+    pendingFailure.clear()
+    handSettlement.reset()
+    drawing = false
+    turnMemory.begin('')
+    lastHeadlessAttemptKey = null
+    headlessStabilityCandidateKey = null
+    headlessStabilityCandidatePolls = 0
+    if(raw?.nGame?.playerCount!=null&&raw.nGame.playerCount>=2&&raw.nGame.playerCount<=4) tryVerifyMultiplayer(raw,checkpoint,pollSeq)
+    else { resetMultiplayer();publishHeadlessAdvisor(multiplayer) }
+    return
+  }
+  if(multiplayerHostPool||multiplayerStableKey!==null) resetMultiplayer()
+  if(multiplayerBusy||multiplayerDisposal||soloAdvisorDisposal)return
 
   if (pollSeq !== undefined && raw) {
     drawing = handSettlement.observe(raw, checkpoint?.replay.replayToken ?? null, performance.now())
@@ -733,6 +926,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
     const stalled = blockedReplay && performance.now() - blockedReplay.since >= 1500
     publishHeadlessAdvisor({
       status: stalled ? 'rejected' : 'preparing',
+      diagnosticKind: stalled ? 'replay-retrying' : undefined,
       detail: stalled ? `Advice paused. Retrying ${replay.diag}` : 'Reading combat replay…',
       replayEvents: replay.eventCount,
       comparedFields: 0,
@@ -1002,7 +1196,9 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
         })
         return
       }
-      const verified = summary.ok === true &&
+      const classProofFailure = classStateProofFailure(liveState.state, summary.decision_snapshot?.state)
+      const classProof = classProofFailure === null
+      const verified = classProof && summary.ok === true &&
         summary.status === 'decision' &&
         summary.live_state_match === true &&
         summary.decision_snapshot !== null &&
@@ -1013,11 +1209,14 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       if (!verified) {
         deferFailure(attemptKey, {
           status: 'rejected',
-          detail: [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
-            'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
+          diagnosticKind: rejectedDiagnosticKind(summary.status, summary.live_state_match, classProofFailure),
+          detail: summary.live_state_match === true && classProofFailure
+            ? classProofFailure
+            : [summary.live_state_detail, summary.detail].find(value => typeof value === 'string' && value.trim().length > 0) ??
+              'SpireNet could not verify the reconstructed state and legal-action snapshot. Policy output was not requested.',
           replayEvents: replay.eventCount,
           comparedFields: summary.live_state_fields_compared ?? 0,
-          liveStateMatch: summary.live_state_match ?? false,
+          liveStateMatch: summary.live_state_match === true && classProof,
           gameVersion: replay.version,
           gameCommit: replay.gitCommit,
           rngValidation: null,
@@ -1034,7 +1233,7 @@ function tryVerifyLatestCombat(pollSeq?: number): void {
       const advancedFrom = turnMemory.origin(rootKey)
       const forced = onlyEndTurn(snapshot)
       if (forced) {
-        const step = policyStep(forced, energyOf(snapshot))
+        const step = policyStepAtSnapshot(forced, snapshot, policyStep)
         publishHeadlessAdvisor({
           status: 'recommended', detail: 'End turn is the only legal action. No model evaluation needed.',
           liveStateMatch: true, comparedFields: summary.live_state_fields_compared ?? 0,
@@ -1315,13 +1514,16 @@ function wireScry(): void {
     },
     // The journal's real input: every poll, as read. Guarded inside the
     // provider, so a throw in here cannot cost the overlay a frame.
+    onCapturePhase:(phase,value)=>coopTrial.record(phase,value,performance.now()),
     onRaw: (raw: RawSnapshot, ctx: RawTapContext, replayCheckpoint) => {
       // The provider supplies the replay accumulator and matched save paired
       // with this exact reader message. Never use the independently published
       // onCombatReplay value here: its async save callback can advance between
       // raw polls and create a replay/live-state pair from different moments.
       latestLiveCombatCheckpoint = replayCheckpoint
-      latestRawCombatSnapshot = raw
+      latestRawCombatSnapshot = replayCheckpoint?.verifiedCoopReplay
+        ? {...raw,combatReplay:replayCheckpoint.verifiedCoopReplay} : raw
+      if(raw.trialTimings)for(const [phase,value] of Object.entries(raw.trialTimings))coopTrial.record(phase,value,performance.now())
       recorder?.observe(raw, ctx)
       tryVerifyLatestCombat(ctx.seq)
     },
@@ -1361,6 +1563,7 @@ function wireScry(): void {
       pushDiagnostics()
     }
   }, app.getPath('appData'))
+  scryProvider.setCoopSnapshotEnabled(settingsStore?.get().enableCombatAdvisor===true)
   scryProvider.start()
 }
 
@@ -1481,8 +1684,12 @@ function wireIpc(): void {
     pendingFailure.clear()
     changingHost = true
     try {
-      await spireNetHostPool?.dispose()
+      await Promise.all([spireNetHostPool?.dispose(),multiplayerHostPool?.dispose()])
       spireNetHostPool = null
+      multiplayerHostPool = null
+      multiplayerLastKey=null
+      multiplayerStableKey=null
+      multiplayerStablePolls=0
       await disposeSpireAdvisorRuntimeAndWait()
       if (shuttingDown) return manager.snapshot()
       return await (chooseDirectory ? manager.chooseGameDirectory() : manager.installOrRepair())
@@ -1510,10 +1717,17 @@ function wireIpc(): void {
     // Single owner for both live and stub modes; persists + re-emits so toggles
     // actually take effect during real play and survive relaunch.
     if (!settingsStore) return
-    telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
+    // Revoke immediately before persisting a disable (even a write failure
+    // can produce a log event), and apply the persisted setting before capture.
+    if (patch?.enableTelemetry === false) telemetry.setOptOut(true)
     const next = settingsStore.patch(patch)
-    // Applied before the snapshot so an opt-out takes effect on this very tick.
+    if(patch.enableCombatAdvisor!==undefined){
+      scryProvider?.setCoopSnapshotEnabled(!coopTrial.locked&&next.enableCombatAdvisor)
+      if(!next.enableCombatAdvisor)stopAdvisorComputation()
+      else tryVerifyLatestCombat()
+    }
     telemetry.setOptOut(!next.enableTelemetry)
+    telemetry.capture('settings_changed', { keys: Object.keys(patch ?? {}), patch })
     emitSnapshot({ key: 'sts2.settings', value: next })
   })
   on(IPC.UpdateAction, (_e, cmd: UpdateCommand) => {
@@ -1786,13 +2000,16 @@ app.on('second-instance', () => {
 
 if (hasLock)
   app.whenReady().then(async () => {
-  // Telemetry first: everything below it is worth reporting if it fails.
-  telemetry.init()
+  // Load settings before creating the reporter or enqueueing its launch event.
+  settingsStore = new SettingsStore()
+  telemetry.init(!settingsStore.get().enableTelemetry)
   telemetry.setContext({ hwa_disabled: gpuAccelerationDisabled() })
   installAppTelemetry()
 
   // No default Electron application menu on a frameless companion app.
   Menu.setApplicationMenu(null)
+  globalShortcut.register('CommandOrControl+Shift+F9',()=>void showTrial())
+  globalShortcut.register('CommandOrControl+Shift+F10',()=>void finishTrial('freeze'))
   // Capture main-process console output for the in-app Logs tab, then stream new
   // lines to every window. History is replayed per-window on RequestState.
   installLogCapture()
@@ -1800,10 +2017,6 @@ if (hasLock)
 
   // Recover from GPU/renderer crashes (the transparent-window device-loss kill).
   installGpuCrashGuard()
-
-  // Owns user settings for both modes; persists to userData.
-  settingsStore = new SettingsStore()
-  telemetry.setOptOut(!settingsStore.get().enableTelemetry)
 
   // SpireNet setup is owned by Reliquary. Its game-specific host is built into
   // userData from the user's own local game assemblies, never from bundled game files.
@@ -1976,10 +2189,12 @@ app.on('will-quit', (e) => {
   const workers = [
     scryProvider?.stop(),
     spireNetHostPool?.dispose(),
+    multiplayerHostPool?.dispose(),
     disposeSpireAdvisorRuntimeAndWait(),
     spireNetManager?.dispose()
   ]
   spireNetHostPool = null
+  multiplayerHostPool = null
   stub?.stop()
   journalDemo?.stop()
   updater?.stop()

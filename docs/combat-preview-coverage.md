@@ -41,3 +41,27 @@ recurrent policy histories. Compare outcomes only at that common boundary and
 measure real host/inference latency. No such game-backed branch fixture or live
 Windows/Scry/SpireHost session was available in this task. No adaptive search,
 calibration, horizon normalization or new strategic weights are introduced here.
+
+## Distinct current card cost and potion slots (0.10.113)
+
+SpireNet v2.2 [CombatHandler](https://github.com/YuuLuo/spirenet/blob/v2.2/host/SpireHost.Driver.Combat/CombatHandler.cs)
+and [CardSelection](https://github.com/YuuLuo/spirenet/blob/v2.2/host/SpireHost.Driver.Combat/CardSelection.cs)
+use contextual action references. A card source index is not universally a
+hand position. The host resolves a PotionSlot through the actual ordered
+inventory and uses its index for identity; only that exact kind is shown as a
+one-based slot label.
+
+The pinned [CardEnergyCost source](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Entities/Cards/CardEnergyCost.cs)
+defines GetResolved as current cost including modifiers for non-X cards;
+for X it means captured X, not the next energy spend. The decision snapshot
+therefore exposes this value only for a non-X PlayCard action, and the UI
+preserves the separate X flag or unknown if the value or flag is malformed
+or omitted. No canonical cost is substituted for current cost.
+
+Production ranking fixtures reproduce two equally discounted copies grouping
+together while a same-name full-cost copy survives as a distinct alternative.
+Identical potions in distinct valid slots survive as well. The policy order
+and existing three-line limit are unchanged; equal-cost copies with other
+mutable differences can still group. No visual hand anchors are inferred.
+Windows CI validates the host patch output and fixtures; actual native
+card/potion placement remains unverified. Repair SpireNet for this host patch.

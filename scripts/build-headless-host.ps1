@@ -418,6 +418,7 @@ if ($LASTEXITCODE -ne 0) { throw "Installed SpireNet distribution verification f
 
 $installProfile = [ordered]@{
     engine = $hostEngine
+    multiplayerPrefix = ($hostEngine -eq "SpireNet v2.2")
     gameVersion = $expectedVersion
     gameCommit = $expectedCommit
     sts2Sha256 = $actualHash

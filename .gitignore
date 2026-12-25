@@ -13,3 +13,13 @@ release/
 *plan*.md
 .claude/
 shots*/
+
+# Generated managed co-op snapshot bridge and synthetic test build products
+/resources/CoopSnapshotBridge/
+/headless/coop-snapshot-bridge/bin/
+/headless/coop-snapshot-bridge/obj/
+/scripts/fixtures/lossless-snapshot/bin/
+/scripts/fixtures/lossless-snapshot/obj/
+
+/scripts/fixtures/coop-snapshot-integration/bin/
+/scripts/fixtures/coop-snapshot-integration/obj/

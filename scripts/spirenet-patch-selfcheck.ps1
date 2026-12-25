@@ -228,6 +228,20 @@ $requiredSnapshotFields = @(
     '["target_type"] = targetType',
     '["selection_kind"] = selectionContext?.Kind.ToString()',
     '["potion_id"] = potion?.Id.Entry',
+    '["card_resolved_cost"] = card != null && action.Verb == Verb.PlayCard && !card.EnergyCost.CostsX ? card.EnergyCost.GetResolved() : (int?)null',
+    '["local_cost_state"] = CaptureLocalCostState(card.EnergyCost)',
+    'typeof(CardEnergyCost).GetField("_base", CostFields)',
+    'typeof(CardEnergyCost).GetField("_localModifiers", CostFields)',
+    '["expiration"] = (int)modifier.Expiration',
+    '["reduce_only"] = modifier.IsReduceOnly',
+    '["card_modifiers"] = card == null ? null : new JsonObject',
+    '["enchantment"] = card.Enchantment == null ? null : new JsonObject',
+    '["id"] = card.Enchantment.Id.Entry',
+    '["amount"] = card.Enchantment.Amount',
+    '["status"] = (int)card.Enchantment.Status',
+    '["affliction"] = card.Affliction == null ? null : new JsonObject',
+    '["id"] = card.Affliction.Id.Entry',
+    '["amount"] = card.Affliction.Amount',
     '["allies"] = allies'
 )
 foreach ($needle in $requiredSnapshotFields) {
@@ -238,8 +252,20 @@ foreach ($needle in $requiredSnapshotFields) {
 
 $powerLifecycleField = '["skip_next_duration_tick"] = (bool?)power.SkipNextDurationTick'
 $powerLifecycleOccurrences = ([regex]::Matches($decisionSnapshot, [regex]::Escape($powerLifecycleField))).Count
-if ($powerLifecycleOccurrences -ne 3) {
-    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for player, enemy and ally powers; found $powerLifecycleOccurrences occurrences."
+# The owner-specific Osty projection added a fourth explicit power list.
+# Retain the strict cardinality check and separately assert its scoped serializer.
+if ($powerLifecycleOccurrences -ne 4) {
+    throw "Generated ShadowDecisionSnapshot must serialize the optional lifecycle field for player, enemy, ally and local Osty powers; found $powerLifecycleOccurrences occurrences."
+}
+$ostyStart = $decisionSnapshot.IndexOf('private static JsonObject OstyState(')
+$ostyEnd = $decisionSnapshot.IndexOf('private static JsonObject CaptureOrbQueue(')
+if ($ostyStart -lt 0 -or $ostyEnd -le $ostyStart -or
+    -not $decisionSnapshot.Contains('state["player"]!["osty"] = OstyState(player.Osty)')) {
+    throw "Generated ShadowDecisionSnapshot lost the owner-specific Osty serializer."
+}
+$ostySection = $decisionSnapshot.Substring($ostyStart, $ostyEnd - $ostyStart)
+if (([regex]::Matches($ostySection, [regex]::Escape($powerLifecycleField))).Count -ne 1) {
+    throw "The local Osty power projection must retain exactly one lifecycle-field serializer."
 }
 
 $matcherPath = Join-Path $hostRoot "SpireHost.Search\ShadowLiveStateMatcher.cs"
@@ -538,3 +564,18 @@ Write-Host "OK: SpireNet v2.2 compatibility and exact policy-history patches pas
 
 Write-Host "OK: SpireNet v1.1 legacy and v2.2 pretrained-policy source adapters passed for STS2 public v0.111.1 and public-beta v0.115.0."
 
+
+# Multiplayer prefix uses the pinned game's full MCR replay, not solo policy.
+$v22PrefixReplay = Get-Content -Raw -Path (Join-Path $v22HostRoot "SpireHost.Replay\McrReplayer.cs")
+foreach ($needle in @('RunPrefix(McrFile file','_prefixLocalId ?? runState.Players[0].NetId',
+    'saveProperty.SetValue(rm, false)', '_prefixChecksums.TryGetValue(d.id, out uint digest)',
+    '_r.ChecksumsGenerated != _prefixChecksums!.Count', 'ReadyForPlayerAction(local)',
+    'public void SettlePrefixBranch()', 'prefix_verified')) {
+    if (-not $v22PrefixReplay.Contains($needle)) { throw "Missing exact multiplayer MCR prefix: $needle" }
+}
+if (-not $v22Shadow.Contains('if (op == "mp_prefix")')) { throw "Missing private multiplayer prefix wire operation." }
+foreach ($name in @("MultiplayerPrefixInput.cs","MultiplayerPrefixAdvisor.cs")) {
+    if (-not (Test-Path (Join-Path $v22HostRoot ("SpireHost.Search\" + $name)))) {
+        throw "Missing multiplayer prefix source: $name"
+    }
+}

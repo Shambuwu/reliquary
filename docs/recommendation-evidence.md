@@ -1,5 +1,12 @@
 # P0 recommendation evidence consistency — 0.10.89
 
+The compact reward and shop badges use the same units as the Codex detail
+rows. Pick and buy frequency are percentages, and historical full-run
+win-rate delta is in percentage points (pp), not a prediction for this run. **Act clear: N/A** means no per-act
+clear-rate comparison is available. The badge tooltip names the sample
+denominator supplied for the surface, such as reward offers or shop shelf
+appearances. The card rating is on a 0–100 scale.
+
 This change addresses the reported P0 audit against 0.10.85 (`72b6d10`), checked
 against the current integration branch plus PR #3. The original DOCX could not
 be materialized in this workspace (Library directory-reservation failure); the
@@ -85,3 +92,7 @@ The scoped draft PR is based on `fix/card-modifier-readability` (PR #3), preserv
 version. Nothing is merged, tagged, installed or released. CI's existing PR
 filter only targets main, so this stacked draft needs local checks until a
 maintainer deliberately runs the appropriate workflow.
+
+### Shop card anchor correction
+
+The card badge renderer consumes centre coordinates; the merchant reader previously passed the slot Control's top-left. It now adds half of the same measured width and height, matching the existing reward/Skip rectangle convention. The reader → provider → StatPanels fixture reproduces the original shifted centre and checks bottom placement, uniform viewport scaling and hidden slots; the separate Skip checks are unchanged. This corrects the coordinate convention, not a fully measured art frame. The pinned v0.115 [NMerchantCard](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Nodes/Screens/Shops/NMerchantCard.cs) distinguishes card holder and slot, while [NMerchantSlot](https://github.com/Flaaax/STS2-source/blob/838dbced3bf16b02201c549e485af8ba032b5f57/src/Core/Nodes/Screens/Shops/NMerchantSlot.cs) scales on hover and computes a separate hitbox rect. Native hover-transform, pivot, clipping and window/DPI alignment remain unverified. In a live shop, compare one card frame and badge before/during hover and again after resizing the game window; do not infer art geometry from the fixture.

@@ -2,8 +2,11 @@
 import { useMemo, useState } from 'react'
 import styled, { keyframes } from 'styled-components'
 import { createPortal } from 'react-dom'
-import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState } from '@shared/types'
+import type { Sts2Card, Sts2CardData, Sts2CombatAdvisorStep, Sts2EnemiesState, Sts2HeadlessAdvisorState, Sts2MultiplayerComparison } from '@shared/types'
 import { getCardArtUrl } from './theme'
+import { isRegentCharacter, observedStarBalance } from '@shared/starBalance'
+import { isDefectCharacter } from '@shared/defectOrbQueue'
+import { isFoolCharacter } from '@shared/foolArrowSlots'
 import { useHudPanel, PanelCorner } from './PanelChrome'
 import { planCombat } from './combatPlanner'
 import {
@@ -34,6 +37,7 @@ export function CombatAdvisor({
   drawPileCount,
   cardData,
   enemiesState,
+  characterId,
   currentSide,
   mode,
   headlessState
@@ -42,6 +46,7 @@ export function CombatAdvisor({
   drawPileCount: number
   cardData: Sts2CardData | null
   enemiesState: Sts2EnemiesState
+  characterId: string | null
   currentSide?: number
   mode: 'live' | 'stub'
   headlessState: Sts2HeadlessAdvisorState | null
@@ -57,6 +62,14 @@ export function CombatAdvisor({
   const cardRules = isStub ? STUB_COMBAT_CARD_RULES : VERIFIED_COMBAT_CARD_RULES
   const powerRules = VERIFIED_COMBAT_POWER_RULES
   const player = enemiesState.player ?? null
+  const showStars = !isStub && isRegentCharacter(characterId)
+  const liveStars = showStars ? observedStarBalance(player?.stars) : null
+  // The main planner already rejects stale replay/state revisions. Do not
+  // attach a star preview to an unverified root or an explicitly different
+  // policy character, and the sequence checks its starting balance again.
+  const previewStars = headlessState?.status === 'recommended' && headlessState.liveStateMatch === true &&
+    (headlessState.policyCharacter == null || isRegentCharacter(headlessState.policyCharacter))
+    ? liveStars : null
   const supportedCardCount = hand.filter((card) => cardRules[card.id]?.supported).length
 
   const plan = useMemo(() => {
@@ -149,11 +162,18 @@ export function CombatAdvisor({
 
       {!collapsed ? (
         <Body>
-          <StateGrid>
+          {!isStub && player?.osty?.status === 'unobserved' ? (
+            <EngineStatusDetail>Osty state inferred from replay; not independently verified.</EngineStatusDetail>
+          ) : null}
+          <StateGrid $showStars={showStars}>
             <StateValue>
               <StateLabel>ENERGY</StateLabel>
               <strong>{player?.energy ?? '—'}</strong>
             </StateValue>
+            {showStars && <StateValue aria-label="Live star balance">
+              <StateLabel>STARS</StateLabel>
+              <strong>{liveStars ?? '—'}</strong>
+            </StateValue>}
             <StateValue>
               <StateLabel>PLAYER HP</StateLabel>
               <strong>
@@ -169,8 +189,27 @@ export function CombatAdvisor({
               <strong>{hand.length}</strong>
             </StateValue>
           </StateGrid>
+          {!isStub && isDefectCharacter(characterId) && player?.orbQueue?.status !== 'observed' && (
+            <Warnings>
+              <Warning>{player?.orbQueue?.status === 'incomplete'
+                ? 'Orb queue read incomplete · waiting for a stable snapshot'
+                : 'Orb queue not independently observed · replay only'}</Warning>
+            </Warnings>
+          )}
 
-          {headlessState?.recommendation ? (
+          {!isStub && isFoolCharacter(characterId) && (
+            <Warnings>
+              <Warning>{player?.arrows?.status === 'observed'
+                ? 'Arrow slots observed · melodies and impale counters still replay only'
+                : player?.arrows?.status === 'incomplete'
+                  ? 'Arrow slots incomplete · waiting for a stable snapshot'
+                  : 'Arrow slots not independently observed · replay only'}</Warning>
+            </Warnings>
+          )}
+
+          {headlessState?.multiplayerComparison ? (
+            <MultiplayerOptions comparison={headlessState.multiplayerComparison} cardData={cardData}/>
+          ) : headlessState?.recommendation ? (
             <RecommendedSequence
               key={headlessState.replayEvents}
               recommendation={headlessState.recommendation}
@@ -178,6 +217,7 @@ export function CombatAdvisor({
               cardData={cardData}
               note={headlessState.turnNote}
               advancedFrom={headlessState.advancedFrom}
+              currentStars={previewStars}
             />
           ) : isStub && plan && plan.actions.length > 0 ? (
             <>
@@ -225,17 +265,25 @@ export function CombatAdvisor({
           ) : null}
           {!isStub ? (
             <Disclosure open={['error', 'unavailable', 'rejected'].includes(headlessState?.status ?? '')}>
-              <summary>{headlessState?.recommendation ? 'Engine details' :
+              <summary>{headlessState?.recommendation || headlessState?.multiplayerComparison ? 'Engine details' :
                 headlessState?.detail === 'Drawing cards…' ? 'Drawing cards…' :
-                headlessState?.status === 'rejected' ? 'Replay mismatch' :
+                headlessState?.diagnosticKind === 'replay-retrying' ? 'Retrying replay read' :
+                headlessState?.diagnosticKind === 'state-mismatch' ? 'Replay mismatch' :
+                headlessState?.diagnosticKind === 'host-repair' ? 'Repair SpireNet' :
+                headlessState?.diagnosticKind === 'multiplayer' ? 'Multiplayer unsupported' :
+                headlessState?.status === 'rejected' ? 'Advice paused' :
                 headlessState?.status === 'idle' ? 'Waiting for combat' :
                 headlessState?.status === 'unavailable' ? 'Engine unavailable' :
                 headlessState?.status === 'error' ? 'Engine error' : 'Checking turn…'}</summary>
-              <EngineStatus $status={headlessState?.status ?? 'idle'}>
+              <EngineStatus $status={headlessState?.status ?? 'idle'} role="status">
               <EngineStatusTop>
                 <span>SPIRENET ENGINE</span>
                 <EngineStatusValue>
-                  {headlessState?.status === 'recommended'
+                  {headlessState?.diagnosticKind === 'replay-retrying' ? 'RETRYING READ' :
+                    headlessState?.diagnosticKind === 'state-mismatch' ? 'STATE MISMATCH' :
+                    headlessState?.diagnosticKind === 'host-repair' ? 'REPAIR NEEDED' :
+                    headlessState?.multiplayerComparison ? 'CO-OP LOCAL EFFECTS' :
+                  headlessState?.status === 'recommended'
                     ? headlessState.confidence === 'policy' ? 'POLICY READY' : 'ONLY LEGAL MOVE'
                     : headlessState?.status === 'inferring'
                       ? 'RUNNING PRETRAINED POLICY'
@@ -248,7 +296,7 @@ export function CombatAdvisor({
                             : headlessState?.status === 'preparing'
                               ? 'PREPARING'
                               : headlessState?.status === 'unavailable'
-                                ? 'NOT INSTALLED'
+                                ? 'UNAVAILABLE'
                                 : headlessState?.status === 'rejected'
                                   ? 'STATE REJECTED'
                                   : headlessState?.status === 'error'
@@ -259,6 +307,15 @@ export function CombatAdvisor({
               <EngineStatusDetail>
                 {headlessState?.detail ?? 'Waiting for an exact live combat replay.'}
               </EngineStatusDetail>
+              {headlessState && ['rejected', 'error', 'unavailable'].includes(headlessState.status) ? (
+                <EngineStatusDetail>
+                  {headlessState.gameVersion && /^v?\d+(?:\.\d+){1,3}$/.test(headlessState.gameVersion)
+                    ? 'Game ' + headlessState.gameVersion + ' · ' : ''}
+                  {Number.isSafeInteger(headlessState.replayEvents) && headlessState.replayEvents >= 0
+                    ? headlessState.replayEvents + (headlessState.replayEvents === 1 ? ' replay event' : ' replay events')
+                    : 'Replay event count unavailable'}
+                </EngineStatusDetail>
+              ) : null}
               {headlessState?.liveStateMatch === true ? (
                 <EngineStatusDetail>
                   Matched {headlessState.comparedFields} state fields across {headlessState.replayEvents} replay events. RNG replayed from checkpoint, not directly compared.
@@ -306,6 +363,7 @@ interface SequenceStepView {
   tag: string
   target: string | null
   selection: string | null
+  stars: { before: number; after: number } | null
 }
 
 function humanizeId(id: string | null | undefined): string {
@@ -322,6 +380,7 @@ function actionTag(step: Sts2CombatAdvisorStep): string {
     case 'transform-card': return 'TRANSFORM'
     case 'enchant-card': return 'ENCHANT'
     case 'select-card': return 'SELECT'
+    case 'confirm-selection': return 'CONFIRM'
     case 'skip-selection': return 'SKIP'
     case 'cancel-selection': return 'CANCEL'
     case 'end-turn': return 'END TURN'
@@ -347,7 +406,9 @@ function targetLabel(step: Sts2CombatAdvisorStep): string | null {
     default: return null
   }
 }
-function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: string,cardData: Sts2CardData | null): SequenceStepView {
+function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: string,cardData: Sts2CardData | null,showStars: boolean): SequenceStepView {
+  const before = observedStarBalance(action.starsBefore)
+  const after = observedStarBalance(action.starsAfter)
   const info = action.cardId ? cardData?.[action.cardId] : undefined
   const name = info?.name ?? (action.cardId ? humanizeId(action.cardId)
     : action.potionId ? humanizeId(action.potionId) : action.label)
@@ -356,21 +417,60 @@ function sequenceStepView(action: Sts2CombatAdvisorStep,index: number,group: str
     action, name, upgrade: action.cardUpgrade ?? 0, info,
     art: action.cardId ? getCardArtUrl(info?.color ?? 'colorless', action.cardId) : null,
     tag: actionTag(action), target: targetLabel(action),
+    stars: showStars && action.kind !== 'end-turn' && action.verb !== 'EndTurn' &&
+      before !== null && after !== null ? { before, after } : null,
     selection: action.selectionKind
       ? humanizeId(action.selectionKind) + (action.selectionPile ? ' · ' + humanizeId(action.selectionPile) : '')
       : null
   }
 }
 
+/** Same visual card tiles as the solo advisor, but independent measured
+ * options rather than a fictitious recommended full-turn sequence. */
+export function MultiplayerOptions({comparison,cardData}: {
+  comparison:Sts2MultiplayerComparison;cardData:Sts2CardData|null
+}):JSX.Element {
+  const signed=(n:number)=>n>0?'+'+n:String(n)
+  const rows=comparison.cards
+  return <RecommendedPanel aria-label="Verified local co-op card options">
+    <RecommendedHeader><span>YOUR TURN</span><RecommendedConfidence $defeat={false}>CO-OP · LOW LOAD</RecommendedConfidence></RecommendedHeader>
+    <PreviewCoverage>{comparison.checked}/{comparison.total} options checked{comparison.pending?' · testing…':''} · Immediate effects only; not a sequence.</PreviewCoverage>
+    {rows.length===0 ? <EmptyNote>{comparison.pending?'Checking local actions…':'No settled deterministic card effect to compare.'}</EmptyNote> :
+      <CoopOptionsStrip role="list" aria-label="Independent local card options">
+        {rows.map((row,i)=>{
+          const info=cardData?.[row.cardId], name=info?.name??humanizeId(row.cardId)
+          const label=row.bestDamage&&row.bestBlock?'DMG / BLOCK':row.bestDamage?'DAMAGE':row.bestBlock?'BLOCK':'OPTION'
+          const target=row.targetName?(row.targetSide==='ally'?'Ally · ':'Target · ')+humanizeId(row.targetName):null
+          return <SequenceTile as="div" role="listitem" key={row.handIndex+'-'+row.targetName+'-'+i}
+            $active={row.bestDamage||row.bestBlock} $compact={false} $defeat={false}>
+            <Thumb $art={getCardArtUrl(info?.color??'colorless',row.cardId)}><SequenceNumber>{label}</SequenceNumber></Thumb>
+            <StepText><strong>{name}{row.upgrade>0?'+'+(row.upgrade>1?row.upgrade:''):''}</strong>
+              {target&&<small>{target}</small>}
+              <small>{row.enemyHpRemoved} HP dmg · {signed(row.localBlockDelta)} block</small>
+              <Energy $gain={row.localEnergyDelta>0}>{signed(row.localEnergyDelta)} E</Energy>
+              {row.enemyBlockRemoved!==0&&<small>{row.enemyBlockRemoved} enemy block removed</small>}
+              {row.localHpDelta!==0&&<small>HP {signed(row.localHpDelta)}</small>}
+              {row.teammateHpDelta!==0&&<small>Allies HP {signed(row.teammateHpDelta)}</small>}
+              {row.teammateBlockDelta!==0&&<small>Allies block {signed(row.teammateBlockDelta)}</small>}
+            </StepText>
+          </SequenceTile>
+        })}
+      </CoopOptionsStrip>}
+    {comparison.checked<comparison.total&&<PreviewCoverage>Partial comparison · highlights are best among measured options only.</PreviewCoverage>}
+  </RecommendedPanel>
+}
+
 /** Visual SpireNet action order, including targets, potions and card-selection choices. */
 export function RecommendedSequence({
-  recommendation, alternatives, cardData, note, advancedFrom
+  recommendation, alternatives, cardData, note, advancedFrom, currentStars
 }: {
   recommendation: Recommendation
   alternatives: SequenceAlternative[]
   cardData: Sts2CardData | null
   note?: string
   advancedFrom?: number
+  /** Live Regent balance, supplied only for a verified root. */
+  currentStars?: number | null
 }): JSX.Element {
   const [preview, setPreview] = useState<{ key: string; top: number; right: number } | null>(null)
   const showPreview = (key: string, tile: HTMLButtonElement): void => {
@@ -379,51 +479,84 @@ export function RecommendedSequence({
     setPreview({ key, top: Math.max(8, Math.min(rect.top, window.innerHeight - 230)),
       right: Math.min(window.innerWidth - 258, window.innerWidth - edge + 8) })
   }
-  const lines = [recommendation, ...alternatives].map((line, row) =>
-    line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData)))
+  const liveStars = observedStarBalance(currentStars)
+  const lines = [recommendation, ...alternatives].map((line, row) => {
+    const rootStars = observedStarBalance(line.sequence[0]?.starsBefore)
+    const showStars = liveStars !== null && rootStars === liveStars
+    return line.sequence.slice(0, 3).map((step, index) => sequenceStepView(step, index, String(row), cardData, showStars))
+  })
   const active = lines.flat().find(step => step.key === preview?.key)
   const promoted = advancedFrom != null && advancedFrom > 0
+  const projectedDefeat = (line: Recommendation): boolean => line.preview?.note === 'Projected defeat'
   const coverage = (line: Recommendation, fallback?: string): string => {
     const reason = line.preview?.note ?? fallback ?? 'Opening only · continuation not evaluated'
-    const label = reason === 'End turn' ? 'End turn planned · outcome not simulated' : reason
+    const label = reason === 'End turn' ? 'End turn planned · outcome not simulated'
+      : reason === 'Projected defeat' ? 'Projected defeat · do not follow this line' : reason
     return label + (line.sequence.length > 3 ? ' · showing 3 of ' + line.sequence.length + ' steps' : '')
   }
 
-  const strip = (steps: SequenceStepView[], row: number): JSX.Element => (
+  const strip = (steps: SequenceStepView[], row: number, defeat: boolean): JSX.Element => (
     <SequenceStrip $from={row === 0 ? advancedFrom : undefined}
-      aria-label={row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
-      {steps.map(({ key, name, upgrade, art, tag, action, target, selection }, index) => (
-        <SequenceTile key={key} type="button" $active={index === 0} $compact={row > 0}
-          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}`}
+      aria-label={defeat ? 'Projected defeat, avoid this line' : row === 0 ? 'Recommended action sequence' : 'Alternative ' + row}>
+      {steps.map(({ key, name, upgrade, art, tag, action, target, selection, stars }, index) => (
+        <SequenceTile key={key} type="button" $active={index === 0 && !defeat} $compact={row > 0} $defeat={defeat}
+          aria-label={`Step ${index + 1}, ${action.label}${target ? ', ' + target : ''}${stars ? ', engine stars: ' + stars.before + ' to ' + stars.after : ''}${action.sameNamedSelectionOptions ? ', multiple matching options, check in game' : ''}${defeat ? ', projected defeat, avoid this line' : ''}`}
           onMouseEnter={event => showPreview(key, event.currentTarget)} onMouseLeave={() => setPreview(null)}
           onFocus={event => showPreview(key, event.currentTarget)} onBlur={() => setPreview(null)}
           onClick={event => showPreview(key, event.currentTarget)}>
           <Thumb $art={art}>
             {!art && <span>{action.kind === 'end-turn' ? '✓' : '◆'}</span>}
-            <SequenceNumber>{index === 0 ? row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
+            <SequenceNumber>{index === 0 ? defeat ? 'AVOID' : row === 0 ? 'NOW' : 'ALT ' + row : index + 1}</SequenceNumber>
           </Thumb>
           <StepText>
             <strong>{action.kind !== 'play-card' && (action.cardId || action.potionId) ? tag + ' · ' : ''}
               {name}{upgrade ? '+' + (upgrade > 1 ? upgrade : '') : ''}</strong>
             {target || selection ? <small>{target ?? selection}</small> : null}
+            {action.fairyConsumed ? <small>Fairy in a Bottle consumed</small> : null}
+            {action.sameNamedSelectionOptions ? <small>Multiple matching options · check in game</small> : null}
+            {action.cardModifiers === null ? <small>Modifiers unknown</small> : null}
+            {action.cardModifiers?.enchantment ? <small>
+              Enchantment · {humanizeId(action.cardModifiers.enchantment.id)} ×{action.cardModifiers.enchantment.amount}
+              {action.cardModifiers.enchantment.status === 1 ? ' · Disabled' : ''}
+            </small> : null}
+            {action.cardModifiers?.affliction ? <small>
+              Affliction · {humanizeId(action.cardModifiers.affliction.id)} ×{action.cardModifiers.affliction.amount}
+            </small> : null}
+            {action.kind === 'play-card' && (
+              <small>{action.resolvedEnergyCost === 'x' ? 'Cost X' :
+                action.resolvedEnergyCost == null ? 'Current cost unknown' : 'Cost ' + action.resolvedEnergyCost + ' E'}</small>
+            )}
+            {(action.kind === 'use-potion' || action.kind === 'discard-potion') && (
+              <small>{action.potionSlot == null ? 'Potion slot unknown' : 'Potion slot ' + (action.potionSlot + 1)}</small>
+            )}
+            {action.kind === 'use-potion' && action.potionId === 'FOUL_POTION' ? (
+              <PotionRisk $danger={!!action.potionDefeat || !action.potionHp || action.potionHp.after < action.potionHp.before}>
+                {action.potionDefeat ? 'Projected defeat' : action.potionHp
+                  ? 'HP ' + action.potionHp.before + ' → ' + action.potionHp.after
+                  : 'Can harm you · HP outcome unknown'}
+              </PotionRisk>
+            ) : null}
             {row === 0 && action.energyBefore != null && action.energyAfter != null ? (
               <Energy $gain={action.energyAfter > action.energyBefore}>
                 {action.energyBefore} → {action.energyAfter} E
               </Energy>
             ) : null}
+            {stars ? <StarChange $gain={stars.after > stars.before} title="Engine-observed star balance">
+              ★ {stars.before} → {stars.after}
+            </StarChange> : null}
           </StepText>
         </SequenceTile>
       ))}
     </SequenceStrip>
   )
   return (
-    <RecommendedPanel aria-label="SpireNet recommended action sequence">
+    <RecommendedPanel aria-label={projectedDefeat(recommendation) ? 'SpireNet policy preview, projected defeat' : 'SpireNet recommended action sequence'}>
       <RecommendedHeader>
-        <span>{promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
-        <RecommendedConfidence>{coverage(recommendation, note)}</RecommendedConfidence>
+        <span>{projectedDefeat(recommendation) ? 'AVOID THIS LINE' : promoted ? 'FROM ALT ' + advancedFrom : 'THIS TURN'}</span>
+        <RecommendedConfidence $defeat={projectedDefeat(recommendation)}>{coverage(recommendation, note)}</RecommendedConfidence>
       </RecommendedHeader>
       <PreviewCoverage>Policy previews · outcomes not compared</PreviewCoverage>
-      {strip(lines[0]!, 0)}
+      {strip(lines[0]!, 0, projectedDefeat(recommendation))}
       {active && preview ? createPortal(
         <SequencePreview role="tooltip" style={{ top: preview.top, right: preview.right }}>
           {active.art ? <SequencePreviewArt $art={active.art}/> : null}
@@ -433,6 +566,7 @@ export function RecommendedSequence({
             {typeof active.action.energyBefore === 'number' && typeof active.action.energyAfter === 'number' ? (
               <SequencePreviewMeta>Energy: {active.action.energyBefore} → {active.action.energyAfter}</SequencePreviewMeta>
             ) : null}
+            {active.stars ? <SequencePreviewMeta>Engine stars: {active.stars.before} → {active.stars.after}</SequencePreviewMeta> : null}
             {active.target ? <SequencePreviewMeta>Target: {active.target}</SequencePreviewMeta> : null}
             {active.selection ? <SequencePreviewMeta>Choice: {active.selection}</SequencePreviewMeta> : null}
             {active.action.selectionPrompt ? <SequencePreviewMeta>Prompt: {humanizeId(active.action.selectionPrompt.split('/').pop())}</SequencePreviewMeta> : null}
@@ -448,7 +582,7 @@ export function RecommendedSequence({
       ) : null}
       {alternatives.length > 0 && <>
         <OtherLines>Other plays</OtherLines>
-        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1)}<PreviewCoverage>{coverage(alternatives[index]!)}</PreviewCoverage></div>)}
+        {lines.slice(1).map((steps, index) => <div key={index}>{strip(steps, index + 1, projectedDefeat(alternatives[index]!))}<PreviewCoverage>{coverage(alternatives[index]!)}</PreviewCoverage></div>)}
       </>}
     </RecommendedPanel>
   )
@@ -580,6 +714,8 @@ const EngineStatusTop = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   color: #c4a878;
   font-size: 10px;
   font-weight: 800;
@@ -592,14 +728,15 @@ const EngineStatusValue = styled.strong`
 `
 
 const EngineStatusDetail = styled.div`
+  overflow-wrap: anywhere;
   color: rgba(255, 243, 220, 0.76);
   font-size: 9px;
   line-height: 1.35;
 `
 
-const StateGrid = styled.div`
+const StateGrid = styled.div<{ $showStars: boolean }>`
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(${p => p.$showStars ? 2 : 3}, minmax(0, 1fr));
   gap: 5px;
 `
 
@@ -778,8 +915,8 @@ const RecommendedHeader = styled.div`
   color: #e9c987; font-size: 10px; font-weight: 800; letter-spacing: 0.8px;
   > span:first-child { white-space: nowrap; }
 `
-const RecommendedConfidence = styled.span`
-  color: #addcc7; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
+const RecommendedConfidence = styled.span<{ $defeat: boolean }>`
+  color: ${p => p.$defeat ? '#ffaaa1' : '#addcc7'}; font-size: 9px; font-weight: 600; letter-spacing: 0; text-align: right;
 `
 // Translate a tile by exactly one column plus the gap. The strip stays
 // stationary, clipping the incoming third card without a scrollable track.
@@ -809,13 +946,17 @@ const SequenceStrip = styled.div<{ $from?: number }>`
     }
   }
 `
-const SequenceTile = styled.button<{ $active: boolean; $compact: boolean }>`
+const CoopOptionsStrip=styled.div`
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-items:stretch;
+  > div {cursor:default;}
+`
+const SequenceTile = styled.button<{ $active: boolean; $compact: boolean; $defeat: boolean }>`
   display: flex; flex-direction: column; text-align: left;
   min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; cursor: help;
   font: inherit; color: #fff1d2;
   --art-height: ${p => p.$compact ? '32px' : '76px'};
   --name-size: ${p => p.$compact ? '9px' : '11px'};
-  border: 1px solid ${p => p.$active ? p.$compact ? '#917c61' : '#f5cb7f' : '#ffffff29'};
+  border: 1px solid ${p => p.$defeat ? '#d0645b' : p.$active ? p.$compact ? '#917c61' : '#f5cb7f' : '#ffffff29'};
   background: ${p => p.$active && !p.$compact ? '#443126' : '#292338'};
   &:hover, &:focus-visible { border-color: #e8c992; }
 `
@@ -833,8 +974,15 @@ const StepText = styled.span`
   font-size: var(--name-size); line-height: 1.2; overflow-wrap: anywhere;
   small { font-size: 9px; color: #ecdabe; }
 `
+const PotionRisk = styled.small<{ $danger: boolean }>`
+  && { color: ${p => p.$danger ? '#ffaaa1' : '#ecdabe'}; font-weight: 700; }
+`
 const Energy = styled.span<{ $gain: boolean }>`
   color: ${p => p.$gain ? '#a0ebca' : '#ebc985'};
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+`
+const StarChange = styled.span<{ $gain: boolean }>`
+  color: ${p => p.$gain ? '#b7eee8' : '#9ad9ef'};
   font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
 `
 const OtherLines = styled.div`

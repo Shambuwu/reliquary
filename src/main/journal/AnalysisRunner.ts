@@ -1,5 +1,6 @@
 import {
   cohortLabel,
+  journalOfferOutcome,
   runCohort,
   type AnalysisStatus,
   type CatalogEntry,
@@ -73,7 +74,7 @@ const DEFAULT_REPLAY_SPACING_MS = 4500
 const DEFAULT_MAX_FINDINGS = 6
 
 /**
- * Grades are 0–100 (the draft-advice probability, ×100). A pick that trails the
+ * Grades are 0–100 (the draft-advice heuristic rating, ×100). A pick that trails the
  * best option by less than this is inside the model's own noise and is not a
  * mistake worth naming.
  */
@@ -591,7 +592,7 @@ export class AnalysisRunner {
     offers: OfferRecord[],
     state: RunAnalysis
   ): Promise<void> {
-    const wanted = offers.filter((o) => o.advice === null && o.offered.length > 0)
+    const wanted = offers.filter((o) => isReviewableOffer(o) && o.advice === null && o.offered.length > 0)
     if (!wanted.length) return
     const queue = [...wanted].sort(replayPriority)
 
@@ -722,6 +723,8 @@ export interface OfferRecord {
   picked: string | null
   /** True when pick inference could not choose between two identical gains. */
   ambiguous: boolean
+  /** Includes unreliable reads, across-gap guesses and unknown resolution. */
+  uncertain: boolean
   resolved: boolean
   roomIndex: number | null
   act: number | null
@@ -764,6 +767,7 @@ export function collectOffers(run: RunFile): OfferRecord[] {
           deckBefore: strings(event, 'deckBefore'),
           picked: null,
           ambiguous: false,
+          uncertain: false,
           resolved: false,
           roomIndex,
           act,
@@ -778,14 +782,11 @@ export function collectOffers(run: RunFile): OfferRecord[] {
         const eid = num(event, 'eid')
         const record = eid === null ? undefined : byEid.get(eid)
         if (!record) break
-        const picked = str(event, 'picked')
+        const outcome = journalOfferOutcome(event, record.offered)
         record.resolved = true
-        if (picked && picked.startsWith('ambiguous:')) {
-          record.picked = picked.slice('ambiguous:'.length)
-          record.ambiguous = true
-        } else {
-          record.picked = picked
-        }
+        record.picked = outcome.picked
+        record.ambiguous = outcome.ambiguous
+        record.uncertain = !outcome.known
         break
       }
       default:
@@ -931,7 +932,7 @@ export function countShops(run: RunFile): { shops: number; removalsPassed: numbe
 
 // ── grading & severity ───────────────────────────────────────────────────────
 
-/** draft-advice scores are 0–1 probabilities; the report speaks in 0–100. */
+/** draft-advice scores are 0–1 heuristic ratings; the report speaks in 0–100. */
 export function grade(advice: DraftAdvice | undefined): number | null {
   if (!advice || !Number.isFinite(advice.score)) return null
   return Math.round(advice.score * 100)
@@ -961,7 +962,7 @@ export function severityForPass(score: number): FindingSeverity | null {
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = { severe: 0, major: 1, noted: 2 }
 
-/** One step harsher — a card the run then proved dead earns the escalation. */
+/** One step harsher — a card the run never played earns the escalation. */
 function escalate(severity: FindingSeverity): FindingSeverity {
   return severity === 'noted' ? 'major' : 'severe'
 }
@@ -1018,6 +1019,12 @@ function replayPriority(a: OfferRecord, b: OfferRecord): number {
   return (SOURCE_RANK[a.source] ?? 3) - (SOURCE_RANK[b.source] ?? 3)
 }
 
+/** Do not spend a review request or grade a decision we did not observe. */
+function isReviewableOffer(offer: OfferRecord): boolean {
+  return offer.resolved && !offer.ambiguous && !offer.uncertain &&
+    (offer.picked === null || offer.offered.includes(offer.picked))
+}
+
 /**
  * One finding per offer whose recorded pick was not the best-graded option.
  * Offers with no advice produce nothing — an ungraded offer is not evidence of
@@ -1032,7 +1039,7 @@ export function buildOfferFindings(
   const found: Array<{ finding: AnalysisFinding; weight: number }> = []
 
   for (const offer of offers) {
-    if (!offer.advice) continue
+    if (!isReviewableOffer(offer) || !offer.advice) continue
     let bestId: string | null = null
     let bestScore = -1
     for (const id of offer.offered) {
@@ -1053,7 +1060,7 @@ export function buildOfferFindings(
     let severity = takenScore === null ? severityForPass(bestScore) : severityForGap(gap)
     if (severity === null) continue
     // The run's own verdict on the card that was taken: a card that never got
-    // played proved the grade right, and the finding says so one step louder.
+    // played is an additional observation, not proof of the counterfactual.
     const takenDead = takenId !== null && use.neverUsed.some((r) => r.id === takenId)
     if (takenDead) severity = escalate(severity)
 
@@ -1132,7 +1139,7 @@ function verdictFor(input: {
   const gap = `${input.gap} point${input.gap === 1 ? '' : 's'}`
   if (input.takenDead) {
     const drawn = input.drawn ?? 0
-    return `${taken} graded ${gap} below ${best}, then proved it by never being played across ${drawn} draw${drawn === 1 ? '' : 's'}.`
+    return `${taken} graded ${gap} below ${best}, and was never played across ${drawn} draw${drawn === 1 ? '' : 's'}.`
   }
   return `${taken} graded ${gap} below ${best} with the deck you were holding at the time.`
 }

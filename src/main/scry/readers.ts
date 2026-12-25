@@ -11,11 +11,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { GodotContext } from './godot'
+import type { NGlobalUi } from './models'
+import type { DefectOrbQueueObservation } from '../../shared/defectOrbQueue'
+import type { FoolArrowSlotsObservation } from '../../shared/foolArrowSlots'
+import type { IroncladRelicObservation } from '../../shared/ironcladRelicState'
 
 // Per-reader-process cursor for incremental reads from the game's live MCR list.
 let lastCombatReplayToken: string | null = null
 let lastCombatReplayEventCount = 0
 let lastCombatInventoryDiagnostic: string | null = null
+let ostyPetsAccessorObserved = false
 
 function resetCombatReplayCursor(): void {
   lastCombatReplayToken = null
@@ -92,6 +97,8 @@ import { List, ScryObject } from './scryObject'
 import {
   CombatManager,
   CombatReplayEventModel,
+  Creature,
+  readReplayNetCardIndex,
   NCombatRoom,
   NEventRoom,
   NGame,
@@ -109,6 +116,8 @@ import {
   findLocalPlayer,
   readPlayers,
   type CardModel,
+  type Player,
+  type PlayerCombatState,
   type IOverlayScreen
 } from './models'
 
@@ -181,6 +190,11 @@ export interface RawCard {
   costsX: boolean | null
   cost: number | null
   defaultCost: number | null
+  /** Optional direct Regent observations, separate from required pile completeness. */
+  regentState?: import('./models').RegentCardObservation
+  /** Optional per-instance replay counters, not an estimated play count. */
+  replayState?: import('./models').CardReplayObservation
+  geneticBlock?: import('./models').GeneticBlockObservation | null
   isPermanent: boolean
   baseAddress: any
   /**
@@ -231,7 +245,7 @@ function stableInstanceAddress(value: any): string {
   return address
 }
 
-export function toCardData(card: CardModel | null | undefined): RawCard | null {
+export function toCardData(card: CardModel | null | undefined, observeRegent = false, observeReplay = false): RawCard | null {
   if (!card) return null
   try {
     const energyCost = card._energyCost
@@ -252,6 +266,9 @@ export function toCardData(card: CardModel | null | undefined): RawCard | null {
       costsX: energyCost ? energyCost.CostsX : null,
       cost: energyCost?.getCurrentCost() ?? null,
       defaultCost: energyCost?.Canonical ?? meta?.canonicalCost ?? null,
+      ...(observeRegent ? { regentState: card.observeRegentState(id) } : {}),
+      ...(observeReplay ? { replayState: card.observeReplayCounts() } : {}),
+      ...(observeReplay && id === 'GENETIC_ALGORITHM' ? { geneticBlock: card.observeGeneticBlock() } : {}),
       isPermanent: card._deckVersion !== null,
       baseAddress: card.baseAddress
     }
@@ -283,6 +300,7 @@ export interface RawPileState {
     stackCount: number | null
     isWax: boolean | null
     isMelted: boolean | null
+    ironcladState?: IroncladRelicObservation
   }> | null
   relicInstancesComplete: boolean
   potionSlots: Array<{ id: string | null; readable: boolean }> | null
@@ -316,17 +334,17 @@ export interface RawPileState {
    * materialised, or null when the deck could not be reached at all this poll
    * (no local player, no `Deck` object, or the read threw).
    *
-   * `deck.length` alone cannot be trusted as the deck size: `List.map` walks
-   * `0..length-1` over a `_version`-keyed `_items` array and the mapper above
-   * drops slots that read back empty, so a read racing a game-side mutation
-   * returns a short list of *real* cards. Carrying the size lets a consumer
+   * `deck.length` alone cannot be trusted as the deck size: a slot that
+   * reads back empty is dropped, so a partial read can return a short list
+   * of *real* cards. Carrying the size lets a consumer
    * tell a 9-card read of a 12-card deck from a genuine 9-card deck.
    */
   deckSize: number | null
   /**
    * True when this deck read is known to be incomplete — either nothing was
    * readable (`deckSize === null`, where the empty array is an absence rather
-   * than an empty deck) or fewer cards materialised than `_size` promised.
+   * than an empty deck), a changed list revision/size, or fewer cards
+   * materialised than `_size` promised.
    *
    * Anything deriving run identity from the deck must discard such a poll
    * outright: a truncated deck hashes to a plausible-looking wrong value, and a
@@ -343,24 +361,10 @@ export function readPileState(context: GodotContext): RawPileState | null {
   if (!scene || (scene as any).className !== NRun.ClassName) return null
   const run = scene as NRun
 
-  const cards = (list: { length: number; at: (index: number) => CardModel | undefined } | undefined | null): RawCard[] => {
-    if (!list) return []
-    const result: RawCard[] = []
-    let length = 0
-    try { length = list.length } catch { return result }
-    for (let index = 0; index < length; index++) {
-      try {
-        const card = toCardData(list.at(index))
-        if (card) result.push(card)
-      } catch {
-        // Keep reading later slots; composition availability will expose the gap.
-      }
-    }
-    return result
-  }
-
   const readPileCards = (
-    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null
+    list: { version: number; number: (key: string) => number | null; items: { at: (index: number) => CardModel | undefined } } | undefined | null,
+    observeRegent = false,
+    observeCombatReplay = true
   ): { cards: RawCard[]; count: number | null; complete: boolean } => {
     if (!list) return { cards: [], count: null, complete: false }
     try {
@@ -373,14 +377,17 @@ export function readPileState(context: GodotContext): RawPileState | null {
       const result: RawCard[] = []
       for (let index = 0; index < count; index++) {
         try {
-          const card = toCardData(items.at(index))
+          const card = toCardData(items.at(index), observeRegent, observeCombatReplay)
           if (card) result.push(card)
         } catch {
           // Keep the readable prefix/slots. Composition will be marked incomplete.
         }
       }
       const versionAfter = list.version
-      const stable = versionBefore === versionAfter
+      const stable = versionBefore === versionAfter &&
+        // The owned deck can change in place without changing its size (e.g.
+        // a transformation). Require a real revision and a stable size there.
+        (observeCombatReplay || (Number.isSafeInteger(versionBefore) && list.number('_size') === count))
       if (!stable) return { cards: [], count: null, complete: false }
       return {
         cards: result,
@@ -397,13 +404,14 @@ export function readPileState(context: GodotContext): RawPileState | null {
   let deck: RawCard[] = []
   let relics: string[] | null = null
   let relicsComplete = false
-  let relicInstances: Array<{ id: string; status: number | null; stackCount: number | null; isWax: boolean | null; isMelted: boolean | null }> | null = null
+  let relicInstances: RawPileState['relicInstances'] = null
   let relicInstancesComplete = false
   let potionSlots: Array<{ id: string | null; readable: boolean }> | null = null
   let potionSlotsComplete = false
   let relicsFailure: string | null = null
   let potionsFailure: string | null = null
   let deckSize: number | null = null
+  let deckComplete = false
   try {
     const player = findLocalPlayer(context, run)
     if (!player) {
@@ -459,7 +467,8 @@ export function readPileState(context: GodotContext): RawPileState | null {
             relicInstancesComplete = false
             relicsFailure ??= 'Relics[' + relicIndex + '].IsMelted: ' + readErrorMessage(error)
           }
-          relicInstances.push({ id, status, stackCount, isWax, isMelted })
+          const ironcladState = relic.observeIroncladState(id)
+          relicInstances.push({ id, status, stackCount, isWax, isMelted, ...(ironcladState ? { ironcladState } : {}) })
         }
         if (relicList.version !== relicVersion) {
           relicsComplete = false
@@ -509,13 +518,12 @@ export function readPileState(context: GodotContext): RawPileState | null {
       potionsFailure ??= 'Player.PotionSlots list access: ' + readErrorMessage(error)
     }
     const pile = player?.Deck
-    // Take the list's `_size` BEFORE materialising, so a mutation that lands
-    // between the two shows up as a mismatch instead of passing silently.
-    const list = pile?._cards ?? null
-    if (list) {
-      deckSize = list.length
-      deck = cards(list)
-    }
+    // Fence the owned list just like combat piles; count equality alone does
+    // not detect replacement/reordering. Owned cards need no combat counters.
+    const owned = readPileCards(pile?._cards ?? null, false, false)
+    deckSize = owned.count
+    deck = owned.cards
+    deckComplete = owned.complete
     if (process.env['SPECTRA_DEBUG']) {
       console.log(
         `[reader] deck read: player=${player ? 'yes' : 'NO'} pile=${pile ? 'yes' : 'NO'} ` +
@@ -530,7 +538,7 @@ export function readPileState(context: GodotContext): RawPileState | null {
       console.log(`[reader] deck read failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  const deckPartial = deckSize === null || deck.length !== deckSize
+  const deckPartial = !deckComplete
 
   const currentRoom = run.getCurrentRoom()
   if (!currentRoom || (currentRoom as any).className !== NCombatRoom.ClassName) {
@@ -572,11 +580,15 @@ export function readPileState(context: GodotContext): RawPileState | null {
   const exhaust = combatState?.ExhaustPile._cards ?? null
   const play = combatState?.PlayPile._cards ?? null
 
-  const drawRead = readPileCards(draw)
-  const handRead = readPileCards(hand)
-  const discardRead = readPileCards(discard)
-  const exhaustRead = readPileCards(exhaust)
-  const playRead = readPileCards(play)
+  // Scope additional native reads to the Regent's active combat piles.
+  // Class detection failure must not make an otherwise readable pile vanish.
+  const character = safeReplay(() => localPlayer?.Character.Id.Entry ?? '', '').replace(/^THE_/, '').toUpperCase()
+  const observeRegent = character === 'REGENT'
+  const drawRead = readPileCards(draw, observeRegent)
+  const handRead = readPileCards(hand, observeRegent)
+  const discardRead = readPileCards(discard, observeRegent)
+  const exhaustRead = readPileCards(exhaust, observeRegent)
+  const playRead = readPileCards(play, observeRegent)
   const drawCards = drawRead.cards
   const handCards = handRead.cards
   const discardCards = discardRead.cards
@@ -631,9 +643,14 @@ export function readPileState(context: GodotContext): RawPileState | null {
 export interface RawCombatPower {
   id: string
   amount: number
+  jugglingAttacksPlayedThisTurn?: number | null
   /** Public PowerModel lifecycle getter, nullable when this field cannot be read. */
   skipNextDurationTick: boolean | null
 }
+
+export type RawOstyState =
+  | { status: 'unknown' | 'absent' | 'unobserved' }
+  | { status: 'present'; currentHp: number; maxHp: number; block: number; powers: RawCombatPower[] }
 
 export interface RawEnemiesState {
   enemiesComplete: boolean
@@ -661,6 +678,10 @@ export interface RawEnemiesState {
     energy: number | null
     maxEnergy: number | null
     stars: number | null
+    /** Defect-only observation, distinguishing unavailable shape from partial read. */
+    orbQueue?: DefectOrbQueueObservation
+    arrows?: FoolArrowSlotsObservation
+    osty?: RawOstyState
     currentHp: number | null
     maxHp: number | null
     block: number | null
@@ -763,17 +784,46 @@ function replayBooleanField(owner: ScryObject, name: string): ReplayFieldRead<bo
   }
 }
 
-function replayIdField(owner: ScryObject, name: string): ReplayFieldRead<string> {
+/**
+ * NetUsePotionAction represents combat target and player target independently
+ * as CLR Nullable<uint>/Nullable<ulong>. A native get() may expose either the
+ * unboxed primitive/null or the explicit hasValue/value members. Unlike the
+ * generic field helpers, do not collapse undefined/missing into a valid
+ * absent target, or treat a present wrapper with unreadable payload as null.
+ */
+function replayNullableTarget<T>(owner: ScryObject, name: string,
+  decode: (value: unknown) => T | null): ReplayFieldRead<T> {
   try {
-    const value = owner.field(name, true);
-    if (value === null || value === undefined) return { ok: true, value: null };
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
-      return { ok: false, value: null };
+    let value: unknown = owner.unsafe(name);
+    if (value === null) return { ok: true, value: null };
+    if (value !== null && typeof value === "object") {
+      const wrapped = new ScryObject(value);
+      const hasValue = wrapped.unsafe("hasValue");
+      if (hasValue === false) return { ok: true, value: null };
+      if (hasValue !== true) return { ok: false, value: null };
+      value = wrapped.unsafe("value");
     }
-    return { ok: true, value: String(value) };
+    const decoded = decode(value);
+    return decoded === null ? { ok: false, value: null } : { ok: true, value: decoded };
   } catch {
     return { ok: false, value: null };
   }
+}
+
+function replayPotionTargetId(value: unknown): number | null {
+  const numeric = typeof value === "bigint" ? Number(value) : value;
+  return typeof numeric === "number" && Number.isSafeInteger(numeric) &&
+    numeric >= 0 && numeric <= 0xffffffff ? numeric : null;
+}
+
+function replayPotionPlayerId(value: unknown): string | null {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return null;
+  if (typeof value === "string" && !/^\d+$/.test(value)) return null;
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") return null;
+  try {
+    const id = BigInt(value);
+    return id >= 0n && id <= 0xffffffffffffffffn ? id.toString() : null;
+  } catch { return null; }
 }
 
 function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<ScryObject> {
@@ -787,7 +837,7 @@ function replayObjectField(owner: ScryObject, name: string): ReplayFieldRead<Scr
   }
 }
 
-function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
+export function replayEvent(event: CombatReplayEventModel, index: number): RawCombatReplayEvent {
   const base: RawCombatReplayEvent = {
     index,
     kind: "unknown",
@@ -818,7 +868,7 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
 
   try {
     const eventType = event.EventType;
-    const playerId = eventType === 3 ? null : event.PlayerId;
+    const playerId = eventType === 3 ? null : safeReplay(() => event.PlayerId, null);
     switch (eventType) {
       case 1: { // CombatReplayEventType.GameAction
         const action = event.Action;
@@ -832,13 +882,13 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
         if (actionType === "NetPlayCardAction") {
           const cardRead = replayObjectField(action, "card");
           const modelRead = replayObjectField(action, "modelId");
-          const targetRead = replayNumberField(action, "targetId");
+          const targetRead = replayNullableTarget(action, "targetId", replayPotionTargetId);
           const missing: string[] = [];
           let cardIndex: number | null = null;
           let modelId: string | null = null;
 
           if (cardRead.ok && cardRead.value) {
-            cardIndex = safeReplay(() => cardRead.value!.number("CombatCardIndex", true), null);
+            cardIndex = safeReplay(() => readReplayNetCardIndex(cardRead.value!, "CombatCardIndex"), null);
             if (!Number.isInteger(cardIndex)) {
               cardIndex = null;
               missing.push("card.CombatCardIndex");
@@ -874,18 +924,23 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
 
         if (actionType === "NetUsePotionAction") {
           const potionIndex = replayNumberField(action, "potionIndex");
-          const targetId = replayNumberField(action, "targetId");
-          const targetPlayerId = replayIdField(action, "targetPlayerId");
+          const targetId = replayNullableTarget(action, "targetId", replayPotionTargetId);
+          const targetPlayerId = replayNullableTarget(action, "targetPlayerId", replayPotionPlayerId);
           const enqueuedInCombat = replayBooleanField(action, "enqueuedInCombat");
+          const missing: string[] = [];
+          if (!potionIndex.ok || potionIndex.value === null ||
+              replayPotionTargetId(potionIndex.value) === null) missing.push("potionIndex");
+          if (!targetId.ok) missing.push("targetId");
+          if (!targetPlayerId.ok) missing.push("targetPlayerId");
+          if (!enqueuedInCombat.ok || typeof enqueuedInCombat.value !== "boolean") missing.push("enqueuedInCombat");
           return {
             ...common,
             potionIndex: potionIndex.value,
             targetId: targetId.value,
             targetPlayerId: targetPlayerId.value,
             enqueuedInCombat: enqueuedInCombat.value,
-            complete: potionIndex.ok && Number.isInteger(potionIndex.value) &&
-              targetId.ok && targetPlayerId.ok && enqueuedInCombat.ok &&
-              typeof enqueuedInCombat.value === "boolean"
+            diagnostic: missing.length > 0 ? "NetUsePotionAction unreadable fields: " + missing.join(", ") : null,
+            complete: missing.length === 0
           };
         }
 
@@ -923,42 +978,48 @@ function replayEvent(event: CombatReplayEventModel, index: number): RawCombatRep
       }
 
       case 2: { // CombatReplayEventType.HookAction
-        const hookId = event.HookId;
-        const gameActionType = event.GameActionType;
+        const hookId = safeReplay(() => event.HookId, null);
+        const gameActionType = safeReplay(() => event.GameActionType, null);
+        const missing = [
+          playerId === null ? "playerId" : null,
+          hookId === null ? "hookId" : null,
+          gameActionType === null ? "gameActionType" : null
+        ].filter((field): field is string => field !== null);
         return {
           ...base,
           kind: "hook-action",
           playerId,
           hookId,
           gameActionType,
-          complete: playerId !== null &&
-            Number.isInteger(hookId) &&
-            Number.isInteger(gameActionType)
+          complete: missing.length === 0,
+          diagnostic: missing.length ? "HookAction unreadable fields: " + missing.join(", ") : null
         };
       }
 
       case 3: { // CombatReplayEventType.ResumeAction
-        const actionId = event.ActionId;
+        const actionId = safeReplay(() => event.ActionId, null);
         return {
           ...base,
           kind: "resume-action",
           actionId,
-          complete: Number.isInteger(actionId)
+          complete: actionId !== null,
+          diagnostic: actionId === null ? "ResumeAction unreadable field: actionId" : null
         };
       }
 
       case 4: { // CombatReplayEventType.PlayerChoice
         const choiceId = safeReplay(() => event.ChoiceId, null);
-        const choice = safeReplay(() => event.ChoiceResult, null);
+        const result = event.readChoiceResult();
+        const choice = result.choice;
         const choiceType = choice?.ChoiceType ?? null;
         const choiceIndexes = choiceType === 6 ? choice!.ChoiceIndexes : null;
         const choiceCombatCardIndexes = choiceType === 2 ? choice!.ChoiceCombatCardIndexes : null;
         const choiceDeckCardIndexes = choiceType === 3 ? choice!.ChoiceDeckCardIndexes : null;
         const choiceCanonicalCardIds = choiceType === 1 ? choice!.ChoiceCanonicalCardIds : null;
-        const choicePlayerId = choice && choiceType === 5 ? replayIdField(choice, "playerId").value : null;
+        const choicePlayerId = choice && choiceType === 5 ? replayNullableTarget(choice, "playerId", replayPotionPlayerId).value : null;
         const missing = !playerId ? "playerId" :
           choiceId === null || choiceId < 0 || choiceId > 0xffffffff ? "choiceId" :
-          !choice ? "playerChoiceResult" :
+          !choice ? (result.diagnostic ?? "playerChoiceResult") :
           choiceType === 1 ? (choiceCanonicalCardIds ? null : "canonicalCards") :
           choiceType === 2 ? (choiceCombatCardIndexes ? null : "combatCards") :
           choiceType === 3 ? (choiceDeckCardIndexes ? null : "deckCards") :
@@ -1243,6 +1304,7 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
           powers.push({
             id,
             amount,
+            ...(id === 'JUGGLING_POWER' ? { jugglingAttacksPlayedThisTurn: power.JugglingAttacksPlayedThisTurn } : {}),
             // Lifecycle remains optional; the wrapper reads the PowerModel backing field.
             skipNextDurationTick: readBoolean(() => power.SkipNextDurationTick)
           })
@@ -1261,6 +1323,52 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       reportCombatPowerDiagnostic(label, label + ' power list access failed: ' + readErrorMessage(error))
       return { powers: null, complete: false }
     }
+  }
+
+  // v0.115 Flaaax/STS2-source @ 838dbced3bf16b02201c549e485af8ba032b5f57:
+  // PlayerCombatState._pets is the actual backing list behind Player.Osty.
+  // Never pick the first Osty from combat allies: co-op can have several.
+  const readOsty = (localPlayer: Player, combatState: PlayerCombatState | null): RawOstyState => {
+    try {
+      if (!combatState) return { status: 'unknown' }
+      // Only a missing native member is a compatibility fallback. Once the
+      // member has materialized in this reader process, even a later missing
+      // member is a fault, not permission to stop verifying an observed field.
+      let nativePets: unknown
+      try {
+        nativePets = combatState.unsafe('_pets')
+        ostyPetsAccessorObserved = true
+      } catch (error) {
+        const missingMember = /^reading member '_pets' on [^:]+: No such property(?:[: ]+_pets)?\.?$/i.test(readErrorMessage(error))
+        return { status: !ostyPetsAccessorObserved && missingMember ? 'unobserved' : 'unknown' }
+      }
+      if (!nativePets || typeof nativePets !== 'object') return { status: 'unknown' }
+      const list = new List(nativePets, Creature)
+      const version = list.version
+      const count = list.number('_size')
+      if (!Number.isSafeInteger(version) || count === null || !Number.isSafeInteger(count) || count < 0 || count > 128)
+        return { status: 'unknown' }
+      const ownerAddress = stableInstanceAddress(localPlayer.baseAddress)
+      const items = count > 0 ? list.items : null
+      let result: RawOstyState = { status: 'absent' }
+      for (let i = 0; i < count; i++) {
+        const pet = items?.at(i)
+        if (!pet) return { status: 'unknown' }
+        const identity = pet.Monster?.Id.Entry
+        if (!identity) return { status: 'unknown' }
+        if (identity !== 'OSTY') continue
+        if (result.status === 'present' || stableInstanceAddress(pet.PetOwner?.baseAddress) !== ownerAddress)
+          return { status: 'unknown' }
+        const currentHp = pet._currentHp, maxHp = pet._maxHp, block = pet._block
+        if (![currentHp, maxHp, block].every(value => Number.isSafeInteger(value) && value >= 0) || currentHp > maxHp)
+          return { status: 'unknown' }
+        const powers = readPowers(pet, 'Osty')
+        if (!powers.complete || !powers.powers) return { status: 'unknown' }
+        result = { status: 'present', currentHp, maxHp, block, powers: powers.powers }
+      }
+      if (list.version !== version || list.number('_size') !== count) return { status: 'unknown' }
+      return result
+    } catch { return { status: 'unknown' } }
   }
 
   const enemies: RawEnemiesState['enemies'] = []
@@ -1381,12 +1489,16 @@ export function readEnemiesState(context: GodotContext): RawEnemiesState | null 
       const creature = localPlayer.Creature
       const combatState = localPlayer.PlayerCombatState
       const powers = readPowers(creature, 'Player')
+      const character = readString(() => localPlayer.getCharacterId())
       player = {
         energy: combatState
           ? readNumber(() => combatState._energy) ?? readNumber(() => combatState.Energy)
           : null,
         maxEnergy: readNumber(() => localPlayer.MaxEnergy),
         stars: combatState ? readNumber(() => combatState.Stars) : null,
+        ...(['DEFECT', 'THE_DEFECT', 'ROBOT'].includes(character?.trim().toUpperCase() ?? '') ? { orbQueue: combatState?.observeDefectOrbQueue() ?? { status: 'unavailable' as const, queue: null } } : {}),
+        ...(['FOOL', 'THE_FOOL'].includes(character?.trim().toUpperCase() ?? '') ? { arrows: combatState?.observeFoolArrowSlots() ?? { status: 'unavailable' as const, slots: null } } : {}),
+        ...(['NECROBINDER', 'THE_NECROBINDER'].includes(character ?? '') ? { osty: readOsty(localPlayer, combatState) } : {}),
         currentHp: readNumber(() => creature._currentHp),
         maxHp: readNumber(() => creature._maxHp),
         block: readNumber(() => creature._block),
@@ -1463,11 +1575,28 @@ export interface RawNGameState {
   totalFloor: number | null
 }
 
+/** Preserve read failure separately for the optional local map probe. The
+ * normal renderer still treats unknown flags as false, unchanged. */
+export type MapScreenFlagObservation = { open: boolean | null; traveling: boolean | null }
+export function readMapScreenFlags(ui: NGlobalUi): MapScreenFlagObservation {
+  const screen = safe(() => ui.MapScreen, null)
+  return {
+    open: screen ? safe(() => screen.IsOpen, null) : null,
+    traveling: screen ? safe(() => screen.IsTraveling, null) : null
+  }
+}
+
 /** Top-level UI/room state used to gate which overlays are visible. */
-export function readNGameState(context: GodotContext): RawNGameState | null {
+export function readNGameState(context: GodotContext, observeMapFlags?: (flags: MapScreenFlagObservation) => void): RawNGameState | null {
   const nGame = NGame.getInstance(context)
   const scene = nGame.getCurrentScene()
-  if (!scene || (scene as any).className !== NRun.ClassName) return null
+  if (!scene) return null
+  if (scene.className !== NRun.ClassName) {
+    // A positively identified non-run scene closes the map; missing scene
+    // or global UI during a transition is unknown, not a budget reset.
+    observeMapFlags?.({ open: false, traveling: false })
+    return null
+  }
   const run = scene as NRun
   const globalUi = run.GlobalUi
   if (!globalUi) return null
@@ -1514,19 +1643,17 @@ export function readNGameState(context: GodotContext): RawNGameState | null {
     false
   )
 
-  // One walk of the player list answers three questions at once: who we are,
-  // how many of us there are, and who the others are. Unguarded, exactly as the
-  // bare findLocalPlayer call it replaces — a throw here must keep costing the
-  // whole nGame read (and raising the reader's error streak) rather than
-  // degrading into a state that looks identical to standing on the main menu.
+  // Count remains available when the reader cannot establish local ownership.
   const players = readPlayers(context, run)
   const localPlayer = players?.local ?? null
+  const mapFlags = readMapScreenFlags(globalUi)
+  observeMapFlags?.(mapFlags)
 
   return {
     roomType,
     screen: { roomClass, overlayClass, overlayHandled },
-    isMapOpen: safe(() => globalUi.MapScreen.IsOpen, false),
-    isTraveling: safe(() => globalUi.MapScreen.IsTraveling, false),
+    isMapOpen: mapFlags.open === true,
+    isTraveling: mapFlags.traveling === true,
     isSubMenuOpen: safe(() => globalUi.SubmenuStack.Stack._submenus.count > 0, false),
     isGameOver,
     capstoneScreen: safe(() => globalUi.CapstoneContainer.CurrentCapstoneScreen !== null, false),
@@ -1552,10 +1679,10 @@ export interface RawItem {
   cost?: number
   isHovered: boolean
   /**
-   * Anchor as a fraction [0..1] of the game window. This is the item's CENTRE:
-   * StS2 item controls are centre-anchored, so getGlobalPosition() returns the
-   * centre, not the top-left. Consumers must offset by w/h to place a tip beside
-   * the item (mirrors the original's getCanvasItemData + useHoverTipPosition).
+   * Anchor as a fraction of the game window, expected by consumers to be the
+   * item's centre. Control global positions for card and Skip rectangles are
+   * top-left and require the half-size offset. A measured slot rectangle is
+   * not necessarily the rendered card-art/hitbox transform (e.g. shop hover).
    */
   cx: number
   cy: number
@@ -1574,6 +1701,8 @@ export interface RawVisibleItems {
    */
   source: 'cardReward' | 'chooseACard' | 'grid' | 'merchant' | 'ancient' | 'event' | 'campfire'
   items: RawItem[]
+  /** Total reward holders, including hidden/unreadable choices during transitions. */
+  rewardCardCount?: number
   /** Current gold, attached only to merchant screens. */
   gold?: number | null
 }
@@ -1700,7 +1829,7 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
           }
         }
       }
-      return { source, items }
+      return { source, items, ...(source === 'cardReward' ? { rewardCardCount: holders.length } : {}) }
     }
   }
 
@@ -1716,7 +1845,8 @@ export function readVisibleItems(context: GodotContext): RawVisibleItems | null 
       const control = slot.getControl()
       if (!control.isVisible()) continue
       const { cx, cy, w, h } = itemFraction(screenSize, control, control)
-      items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx, cy, w, h })
+      // The measured slot position is top-left; card badge panels consume centres.
+      items.push({ kind: 'card', id, cost: safe(() => slot.getCost(), undefined), isHovered: safe(() => slot._isHovered, false), cx: cx + w / 2, cy: cy + h / 2, w, h })
     }
     for (const slot of inv.getRelicSlots()) {
       const id = safe(() => slot.getRelicId(), null)

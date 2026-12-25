@@ -66,6 +66,7 @@ The typed choice adapter currently supports canonical-card, combat-card, deck-ca
 The main process connects the live reader, current-run save matcher, SpireNet process pool and overlay:
 
 - It only submits a request after the accumulated replay and raw Scry poll refer to the same replay token/event count, the pinned game profile matches, the single-player checkpoint metadata matches the current save, and every required live state field/list is complete.
+- [Revision-key profiling](headless-revision-profile.md): cache exact immutable replay prefixes, hash only new appended events when possible, and invalidate pending results on changed readiness or checkpoint content without relaxing any host proof.
 - The initial `decision` request reconstructs the live decision boundary. A result is accepted only when the worker reports `status=decision`, `ok=true`, a successful live-state match and a decision snapshot.
 - `CombatSearchPlanner.ts` then runs a bounded beam search over the host's real legal actions and successor snapshots. Defaults are a 9-second wall-clock budget, 112 visited nodes, beam width 10 and maximum depth 7. Search termination and confidence are surfaced; an approximate recommendation is not represented as a proof of optimality.
 - The process pool serializes requests per worker and sends different branches to independent host processes. This avoids concurrent use of one process's game singletons. It is an architectural isolation boundary, not a substitute for empirical repeatability/branch-isolation tests.
